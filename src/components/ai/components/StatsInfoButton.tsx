@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 import type { ResponseStats } from '../types';
+import { useLocale } from '../../../i18n';
 
 const STATS_TOOLTIP_MAX_WIDTH = 280;
 const STATS_TOOLTIP_GAP = 8;
@@ -17,6 +18,7 @@ function hasAnyStat(stats: ResponseStats): boolean {
 }
 
 export function StatsInfoButton({ stats }: { stats: ResponseStats }): React.ReactElement | null {
+  const { t } = useLocale();
   const [hovered, setHovered] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
@@ -104,25 +106,25 @@ export function StatsInfoButton({ stats }: { stats: ResponseStats }): React.Reac
           }}
           className="pointer-events-none rounded-lg border border-border bg-surface px-2.5 py-1.5 text-left text-xs leading-5 text-fg shadow-lg"
         >
-          {typeof stats.ttft === 'number' && <div>TTFT: {stats.ttft}ms</div>}
+          {typeof stats.ttft === 'number' && <div>{t('TTFT:')}{' '}{stats.ttft}ms</div>}
           {typeof stats.tokensPerSecond === 'number' && (
-            <div>Speed: {stats.tokensPerSecond.toFixed(2)} t/s</div>
+            <div>{t('Speed:')}{' '}{stats.tokensPerSecond.toFixed(2)} t/s</div>
           )}
           {typeof stats.cachedTokens === 'number' && (
             <div>
-              <span className="text-fg-muted">Cache: </span>
-              {stats.cachedTokens > 0 ? `hit (${stats.cachedTokens.toLocaleString()} tokens)` : 'miss'}
+              <span className="text-fg-muted">{t('Cache:')}{' '}</span>
+              {stats.cachedTokens > 0 ? t('hit ({value1} tokens)', { value1: stats.cachedTokens.toLocaleString() }) : t('miss')}
             </div>
           )}
           {stats.modelId && (
             <div className="break-all">
-              <span className="text-fg-muted">Model: </span>
+              <span className="text-fg-muted">{t('Model:')}{' '}</span>
               {stats.modelId}
             </div>
           )}
           {stats.providerId && (
             <div className="break-all">
-              <span className="text-fg-muted">Provider: </span>
+              <span className="text-fg-muted">{t('Provider:')}{' '}</span>
               {stats.providerId}
             </div>
           )}
@@ -143,7 +145,7 @@ export function StatsInfoButton({ stats }: { stats: ResponseStats }): React.Reac
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         className="rounded-full p-0.5 text-fg-subtle transition-colors hover:bg-hover hover:text-fg focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-        aria-label="Response stats"
+        aria-label={t('Response stats')}
         aria-expanded={isOpen}
       >
         <Info className="h-3 w-3" />

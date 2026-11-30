@@ -1,5 +1,6 @@
 import React from 'react';
 import { DEFAULT_SPLIT_RATIO, clampSplitRatio } from './useCreatorNotesPreviewPrefs';
+import { useLocale } from '../../i18n';
 
 const SIDE_BY_SIDE_QUERY = '(min-width: 1024px)';
 const KEYBOARD_STEP = 0.05;
@@ -30,6 +31,7 @@ function useSideBySide(): boolean {
 
 /** Drag, arrow-key, or double-click (reset) divider between two flex panes. Matches the `lg` row/column switch. */
 export function SplitDivider({ containerRef, ratio, label, onDrag, onCommit }: SplitDividerProps): React.ReactElement {
+  const { t } = useLocale();
   const sideBySide = useSideBySide();
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -93,7 +95,7 @@ export function SplitDivider({ containerRef, ratio, label, onDrag, onCommit }: S
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(ratio * 100)}
-      title="Drag to resize · double-click to reset"
+      title={t('Drag to resize · double-click to reset')}
       onPointerDown={handlePointerDown}
       onKeyDown={handleKeyDown}
       onDoubleClick={() => onCommit(DEFAULT_SPLIT_RATIO)}

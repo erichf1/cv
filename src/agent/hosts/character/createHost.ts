@@ -1,4 +1,5 @@
 import type { AgentSkill, CharacterBook, CharacterSpec } from '../../../db/characterTypes';
+import type { Language } from '../../../i18n/languages';
 import { formatCustomContextChunk } from '../../../services/CustomContextService';
 import type { ActionResult, AgentHost, AgentToolSpec, ParsedAction } from '../../core/types';
 import type { CharacterReviewPayload } from '../../review/types';
@@ -50,6 +51,7 @@ export interface CharacterHostPersist {
 }
 
 export interface CharacterHostIO {
+  cardTargetLanguage?: Language;
   getSpec: () => CharacterSpec;
   getBook: () => CharacterBook;
   persist: (update: CharacterHostPersist) => Promise<void>;
@@ -120,7 +122,7 @@ export function createCharacterHost(io: CharacterHostIO): AgentHost {
     tools: characterAgentToolSpecs(skills),
 
     buildSystemPrompt(input: { extraChunks: string[] }): string {
-      return buildCharacterAgentSystemPrompt(input.extraChunks, skills);
+      return buildCharacterAgentSystemPrompt(input.extraChunks, skills, io.cardTargetLanguage);
     },
 
     async extraContextChunks(): Promise<string[]> {

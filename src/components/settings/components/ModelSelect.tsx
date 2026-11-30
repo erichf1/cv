@@ -19,12 +19,13 @@ import {
 import type { AIModelInfo } from '../../../db/characterTypes';
 import { useFocusOnOpen, useModalSheet } from '../hooks/useModalSheet';
 import { isImeComposing } from '../../../utils/imeComposing';
+import { useLocale } from '../../../i18n';
 
 interface ModelSelectProps {
   models: AIModelInfo[];
   selectedModelId: string;
   onSelect: (modelId: string) => void;
-  onFetch: () => void;
+  onFetch?: () => void;
   isFetching: boolean;
   disabled?: boolean;
 }
@@ -41,6 +42,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
   isFetching,
   disabled = false,
 }) => {
+  const { t } = useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -81,7 +83,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
       <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center">
         <button
           type="button"
-          aria-label="Close model picker"
+          aria-label={t('Close model picker')}
           className="absolute inset-0 bg-overlay backdrop-blur-sm animate-in fade-in"
           onClick={closePicker}
         />
@@ -95,19 +97,19 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
             <div className="mx-auto sm:hidden w-10 h-1 rounded-full bg-border absolute left-1/2 -translate-x-1/2 top-2" />
             <div className="min-w-0 pt-2 sm:pt-0">
               <h3 id={titleId} className="text-base font-semibold text-fg truncate">
-                Choose model
+                {t('Choose model')}
               </h3>
               <p className="text-xs text-fg-muted mt-0.5">
                 {models.length > 0
-                  ? `${models.length} model${models.length === 1 ? '' : 's'} available`
-                  : 'Fetch models if the list is empty'}
+                  ? t('{length} model{value2} available', { length: models.length, value2: models.length === 1 ? '' : 's' })
+                  : t('Fetch models if the list is empty')}
               </p>
             </div>
             <button
               type="button"
               onClick={closePicker}
               className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 touch-manipulation"
-              aria-label="Close"
+              aria-label={t('Close')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -131,7 +133,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
                     handleSelect(filteredModels[0].id);
                   }
                 }}
-                placeholder="Search models…"
+                placeholder={t('Search models…')}
                 className={`${fieldClass} pl-10 focus:border-accent/40`}
               />
             </div>
@@ -141,12 +143,12 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
             {filteredModels.length === 0 ? (
               <div className="px-2 py-10 text-sm text-fg-muted text-center space-y-1">
                 <p className="font-medium text-fg">
-                  {models.length === 0 ? 'No models loaded' : 'No matches'}
+                  {models.length === 0 ? t('No models loaded') : t('No matches')}
                 </p>
                 <p className="text-xs">
                   {models.length === 0
-                    ? 'Tap Fetch models, then try again.'
-                    : `Nothing matched “${searchTerm}”`}
+                    ? t('Tap Fetch models, then try again.')
+                    : t('Nothing matched “{searchTerm}”', { searchTerm })}
                 </p>
               </div>
             ) : (
@@ -214,7 +216,7 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
         <span className="p-1.5 rounded-md bg-muted text-fg-muted">
           <Brain className="w-4 h-4" />
         </span>
-        Model
+        {t('Model')}
       </label>
       <div className="flex flex-col sm:flex-row gap-2">
         <button
@@ -236,13 +238,13 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
                 selectedModelId ? 'font-medium' : 'text-fg-subtle'
               }`}
             >
-              {selectedModel?.name || 'Select a model…'}
+              {selectedModel?.name || t('Select a model…')}
             </span>
           </span>
           <ChevronDown className="w-4 h-4 text-fg-subtle shrink-0" />
         </button>
 
-        <button
+        {onFetch && <button
           type="button"
           onClick={onFetch}
           disabled={isFetching || disabled}
@@ -253,8 +255,8 @@ export const ModelSelect: React.FC<ModelSelectProps> = ({
           ) : (
             <RefreshCw className="w-4 h-4" />
           )}
-          Fetch models
-        </button>
+          {t('Fetch models')}
+        </button>}
       </div>
       {modelPicker}
     </div>

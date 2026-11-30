@@ -3,7 +3,11 @@
  * @module @services/providers/types
  */
 
-import type { AIConfig, AIModelInfo } from '../../db/characterTypes';
+import type { AIConfig, AIEndpointMode, AIModelInfo } from '../../db/characterTypes';
+
+export interface MessagesEndpoint {
+  url: string;
+}
 
 /** A single provider option for a model */
 export interface ModelProvider {
@@ -71,10 +75,15 @@ export interface IProviderAdapter {
   maySupportProviderSelection(modelId: string): boolean;
 
   /** Get any extra headers to attach to chat completion requests */
-  getChatHeaders(config: AIConfig): Record<string, string>;
+  getChatHeaders(config: AIConfig, sessionId?: string): Record<string, string>;
+
+  getRequestBaseUrl?(config: AIConfig): string;
+  getMessagesEndpoint?(config: AIConfig): MessagesEndpoint | undefined;
 }
 
 export interface FetchModelsOptions {
+  endpointMode?: AIEndpointMode;
+  sessionId?: string;
   subscriptionOnly?: boolean;
   detailed?: boolean;
   signal?: AbortSignal;

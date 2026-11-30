@@ -1,0 +1,78 @@
+import type { Language } from './languages';
+
+const koreanGlosses = {
+  female: '여성',
+  male: '남성',
+  human: '인간',
+  non_human: '비인간',
+  mature: '성숙함',
+  young_adult: '젊은 성인',
+  'non-binary': '논바이너리',
+  transgender: '트랜스젠더',
+  androgynous: '중성적',
+  gay: '게이',
+  lesbian: '레즈비언',
+  bisexual: '양성애',
+  pansexual: '범성애',
+  korean: '한국인',
+  elf: '엘프',
+  robot: '로봇',
+  android: '안드로이드',
+  alien: '외계인',
+  vampire: '흡혈귀',
+  demon: '악마',
+  monster: '괴물',
+  dragon: '용',
+  ghost: '유령',
+  angel: '천사',
+  fairy: '요정',
+  mage: '마법사',
+  knight: '기사',
+  witch: '마녀',
+  detective: '탐정',
+  doctor: '의사',
+  musician: '음악가',
+  artist: '예술가',
+  hero: '영웅',
+  villain: '악당',
+  fantasy: '판타지',
+  dark_fantasy: '다크 판타지',
+  horror: '공포',
+  sci_fi: '공상 과학',
+  mystery: '미스터리',
+  romance: '로맨스',
+  adventure: '모험',
+  slice_of_life: '일상물',
+  supernatural: '초자연',
+  historical: '역사물',
+  medieval: '중세',
+  modern_day: '현대',
+  magic: '마법',
+  cyberpunk: '사이버펑크',
+  dystopian: '디스토피아',
+  survival: '생존',
+  wholesome: '따뜻함',
+  shy: '수줍음',
+  caring: '다정함',
+  arrogant: '거만함',
+  playful: '장난기 많음',
+  confident: '자신감',
+  enemies_to_lovers: '적에서 연인으로',
+  friends_to_lovers: '친구에서 연인으로',
+  first_person: '1인칭',
+  second_person: '2인칭',
+  third_person: '3인칭',
+  first_person_you: '1인칭과 2인칭 호칭',
+  present_tense: '현재 시제',
+  past_tense: '과거 시제',
+} satisfies Record<string, string>;
+
+const glosses: Readonly<Record<string, string>> = koreanGlosses;
+
+export function displayTag(tag: string, language: Language, fallback = tag): string {
+  const key = tag.toLowerCase();
+  if (language === 'ko' && Object.hasOwn(glosses, key)) {
+    return `${tag} (${glosses[key]})`;
+  }
+  return fallback;
+}

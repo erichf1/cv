@@ -14,6 +14,7 @@ import { characterSnapshotService, shouldComputePayloadHash, type CharacterHashe
 import type { Character, SnapshotMetadata, SnapshotDiffEntry } from '../../db/characterTypes';
 import { SnapshotChangeList } from './SnapshotChangeList';
 import { buildSnapshotChangeGroups } from './snapshotChanges';
+import { useLocale } from '../../i18n';
 
 interface CharacterHistoryModalProps {
   isOpen: boolean;
@@ -91,6 +92,7 @@ function ConfirmationDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const config = action.kind === 'delete'
     ? {
       eyebrow: 'Delete revision',
@@ -143,7 +145,7 @@ function ConfirmationDialog({
             disabled={isBusy}
             className="rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 border-border text-fg hover:bg-hover"
           >
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -175,6 +177,7 @@ function TimelineCard({
   onSelect: () => void;
   onDelete: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div
       className={`rounded-xl border px-3 py-2.5 transition-all ${
@@ -195,13 +198,13 @@ function TimelineCard({
             type="button"
             onClick={onDelete}
             className="shrink-0 rounded p-1.5 text-fg-subtle transition-colors hover:bg-hover hover:text-danger"
-            title="Delete revision"
+            title={t('Delete revision')}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         ) : null}
         {hasChanges && (
-          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title="Has changes" />
+          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title={t('Has changes')} />
         )}
       </div>
     </div>
@@ -264,6 +267,7 @@ function SnapshotSummary({
   onRestore,
   onUpdateBaseline,
 }: SnapshotSummaryProps): React.ReactElement {
+  const { t } = useLocale();
   const restoreDisabledReason = isSnapshotMissing
     ? 'Snapshot data is missing or corrupted'
     : changedSectionCount === 0
@@ -286,11 +290,11 @@ function SnapshotSummary({
               type="button"
               onClick={onUpdateBaseline}
               disabled={isBusy || !canUpdateBaseline}
-              title={canUpdateBaseline ? undefined : 'Accept the current draft as the new base card'}
+              title={canUpdateBaseline ? undefined : t('Accept the current draft as the new base card')}
               className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm font-medium text-warning-soft-fg transition-colors touch-manipulation hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:w-auto sm:justify-start sm:py-2"
             >
               <Check className="h-4 w-4 shrink-0" />
-              Update base card
+              {t('Update base card')}
             </button>
           )}
           <button
@@ -301,14 +305,14 @@ function SnapshotSummary({
             className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-fg transition-colors touch-manipulation hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:w-auto sm:justify-start sm:py-2"
           >
             <RotateCcw className="h-4 w-4 shrink-0" />
-            Restore card
+            {t('Restore card')}
           </button>
         </div>
       </div>
 
       {isSnapshotMissing && hasAttemptedLoad && (
         <div className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning-soft-fg">
-          <span className="font-medium">Warning:</span> This revision's snapshot data could not be loaded. It may have been corrupted or failed to save properly.
+          <span className="font-medium">{t('Warning:')}</span>{' '}{t('This revision\'s snapshot data could not be loaded. It may have been corrupted or failed to save properly.')}
         </div>
       )}
 
@@ -317,9 +321,9 @@ function SnapshotSummary({
           <Clock3 className="h-3.5 w-3.5" />
           {new Date(metadata.createdAt).toLocaleString()}
         </span>
-        <span>{changedSectionCount} {changedSectionCount === 1 ? 'section' : 'sections'} changed</span>
+        <span>{changedSectionCount} {changedSectionCount === 1 ? t('section') : t('sections')}{' '}{t('changed')}</span>
         {hasActiveSectionDiff && (
-          <span className="text-info">Includes active section</span>
+          <span className="text-info">{t('Includes active section')}</span>
         )}
       </div>
     </div>
@@ -331,6 +335,7 @@ export function CharacterHistoryModal({
   onClose,
   onToast,
 }: CharacterHistoryModalProps): React.ReactElement {
+  const { t } = useLocale();
   const {
     currentCharacter,
     activeSection,
@@ -652,9 +657,9 @@ export function CharacterHistoryModal({
     try {
       const result = await createManualSnapshot();
       if (result === 'created') {
-        onToast('success', 'Revision saved', 'A new manual revision was added to local history.');
+        onToast('success', t('Revision saved'), t('A new manual revision was added to local history.'));
       } else {
-        onToast('info', 'No new revision', 'No changes were detected since the latest revision.');
+        onToast('info', t('No new revision'), t('No changes were detected since the latest revision.'));
       }
     } finally {
       setIsBusy(false);
@@ -671,14 +676,14 @@ export function CharacterHistoryModal({
     try {
       if (confirmAction.kind === 'delete') {
         await deleteSnapshot(confirmAction.metadata.id);
-        onToast('success', 'Revision deleted', 'The selected revision was removed from local history.');
+        onToast('success', t('Revision deleted'), t('The selected revision was removed from local history.'));
       } else if (confirmAction.kind === 'restore-whole') {
         await restoreSnapshot(confirmAction.metadata.id, 'whole');
-        onToast('success', 'Card restored', 'The full card was restored from the selected revision.');
+        onToast('success', t('Card restored'), t('The full card was restored from the selected revision.'));
         closeModal();
       } else if (confirmAction.kind === 'update-baseline') {
         await updateBaselineSnapshot(confirmAction.metadata.id);
-        onToast('success', 'Base card updated', 'The "Opened card" baseline was overwritten with the current draft.');
+        onToast('success', t('Base card updated'), t('The "Opened card" baseline was overwritten with the current draft.'));
         if (selectedSnapshotId) {
           const reloadGeneration = ++confirmReloadGenerationRef.current;
           setIsLoadingDiff(true);
@@ -699,7 +704,7 @@ export function CharacterHistoryModal({
         }
       } else {
         await restoreSnapshot(confirmAction.metadata.id, 'section', confirmAction.entry.section);
-        onToast('success', 'Section restored', `${confirmAction.entry.label} was restored from the selected revision.`);
+        onToast('success', t('Section restored'), t('{label} was restored from the selected revision.', { label: confirmAction.entry.label }));
         if (selectedSnapshotId) {
           const reloadGeneration = ++confirmReloadGenerationRef.current;
           setIsLoadingDiff(true);
@@ -721,13 +726,13 @@ export function CharacterHistoryModal({
       setConfirmAction(null);
     } catch {
       if (confirmAction.kind === 'delete') {
-        onToast('error', 'Delete failed', 'The revision could not be deleted.');
+        onToast('error', t('Delete failed'), t('The revision could not be deleted.'));
       } else if (confirmAction.kind === 'restore-whole') {
-        onToast('error', 'Restore failed', 'The full card could not be restored from this revision.');
+        onToast('error', t('Restore failed'), t('The full card could not be restored from this revision.'));
       } else if (confirmAction.kind === 'update-baseline') {
-        onToast('error', 'Update failed', 'The base card snapshot could not be overwritten.');
+        onToast('error', t('Update failed'), t('The base card snapshot could not be overwritten.'));
       } else {
-        onToast('error', 'Restore failed', `${confirmAction.entry.label} could not be restored from this revision.`);
+        onToast('error', t('Restore failed'), t('{label} could not be restored from this revision.', { label: confirmAction.entry.label }));
       }
     } finally {
       setIsBusy(false);
@@ -761,7 +766,7 @@ export function CharacterHistoryModal({
         {/* Header - Flattened */}
         <div className="flex items-center justify-between gap-4 border-b px-4 py-3 backdrop-blur-xl border-border bg-bg/90 sm:px-6">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">Revisions</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{t('Revisions')}</p>
             <h2 id="character-history-title" className="text-lg font-semibold text-fg">{currentCharacter.name}</h2>
           </div>
 
@@ -773,14 +778,14 @@ export function CharacterHistoryModal({
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-fg transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-              Save snapshot
+              {t('Save snapshot')}
             </button>
             <button
               type="button"
               onClick={requestClose}
               disabled={isBusy}
               className="rounded-lg border p-2 transition-colors disabled:cursor-not-allowed disabled:opacity-50 border-border text-fg-muted hover:bg-hover hover:text-fg"
-              title="Close"
+              title={t('Close')}
             >
               <X className="h-5 w-5" />
             </button>
@@ -791,7 +796,7 @@ export function CharacterHistoryModal({
           {/* Sidebar - Flattened */}
           <aside className="hidden min-h-0 w-full max-w-xs shrink-0 border-r border-border bg-bg/50 md:flex md:flex-col">
             <div className="flex items-center justify-between border-b px-4 py-2.5 border-border">
-              <span className="text-sm font-medium text-fg">{snapshotMetadata.length} revisions</span>
+              <span className="text-sm font-medium text-fg">{snapshotMetadata.length}{' '}{t('revisions')}</span>
             </div>
             <div className={`flex-1 overflow-y-auto p-3 transition-opacity duration-200 ${isContentReady ? 'opacity-100' : 'opacity-0'}`}>
               {isSnapshotsLoading && snapshotMetadata.length === 0 ? (
@@ -808,7 +813,7 @@ export function CharacterHistoryModal({
                 </div>
               ) : snapshotMetadata.length === 0 ? (
                 <div className="rounded-xl border-dashed p-4 text-center text-sm border-border bg-surface text-fg-muted">
-                  No revisions available yet.
+                  {t('No revisions available yet.')}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -848,9 +853,9 @@ export function CharacterHistoryModal({
               {!selectedSnapshotId ? (
                 <div className="animate-fade-in flex min-h-full items-center justify-center rounded-2xl border-dashed p-8 text-center border-border bg-muted">
                   <div className="max-w-md">
-                    <h3 className="text-lg font-semibold text-fg">Select a revision</h3>
+                    <h3 className="text-lg font-semibold text-fg">{t('Select a revision')}</h3>
                     <p className="mt-1 text-sm text-fg-muted">
-                      Choose a save point from the timeline to review changes against your current draft.
+                      {t('Choose a save point from the timeline to review changes against your current draft.')}
                     </p>
                   </div>
                 </div>
@@ -858,7 +863,7 @@ export function CharacterHistoryModal({
                 <div className="flex min-h-full items-center justify-center">
                   <div className="text-center">
                     <LoaderCircle className="mx-auto h-8 w-8 animate-spin text-fg-subtle" />
-                    <p className="mt-2 text-sm text-fg-muted">Loading diff...</p>
+                    <p className="mt-2 text-sm text-fg-muted">{t('Loading diff...')}</p>
                   </div>
                 </div>
               ) : (
@@ -880,7 +885,7 @@ export function CharacterHistoryModal({
                   {changedSectionCount === 0 ? (
                     snapshotLoaded && (
                       <p className="text-sm text-fg-muted">
-                        This snapshot already matches the current draft. No restore action is needed.
+                        {t('This snapshot already matches the current draft. No restore action is needed.')}
                       </p>
                     )
                   ) : (

@@ -11,6 +11,8 @@ export {
 } from '../../../utils/aiBaseUrl';
 
 import type { CustomBaseUrlPreset } from '../../../db/characterTypes';
+import { ZAI_CODING_PLAN_BASE_URL } from '../../../services/providers/ZaiCodingPlanProvider';
+import { OPENCODE_GO_BASE_URL } from '../../../services/providers/OpenCodeGoProvider';
 import { defaultPresetLabel, normalizeBaseUrl } from '../../../utils/aiBaseUrl';
 
 export const SAVED_PRESET_PREFIX = 'saved:';
@@ -91,9 +93,16 @@ export const AI_BASE_URL_PRESETS: AIBaseUrlPreset[] = [
   {
     id: 'zai-coding',
     label: 'Z.ai Coding Plan',
-    baseUrl: 'https://api.z.ai/api/coding/paas/v4',
-    helper: 'GLM models on your Coding Plan quota. Uses a normal Z.ai API key.',
+    baseUrl: ZAI_CODING_PLAN_BASE_URL,
+    helper: 'GLM models on your Coding Plan quota. Cross-origin requests or the required User-Agent can be blocked by browsers, so a proxy may be needed.',
     keyUrl: 'https://z.ai/manage-apikey/apikey-list',
+  },
+  {
+    id: 'opencode-go',
+    label: 'OpenCode Go',
+    baseUrl: OPENCODE_GO_BASE_URL,
+    helper: 'Use an API key from your Go subscription. Browser inference requires a trusted proxy to forward the session ID and set the required User-Agent. The OpenCode guide says Go is intended for coding-agent traffic. CharacterVault sends character-card and lorebook requests. The provider may decline this workload.',
+    keyUrl: 'https://opencode.ai/auth',
   },
   {
     id: 'deepseek',

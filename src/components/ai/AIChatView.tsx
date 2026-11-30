@@ -21,6 +21,7 @@ import { MentionHighlights } from './MentionHighlights';
 import { CHAT_UI_HARD_WINDOW } from '../../services/ChatHistoryService';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { isImeComposing } from '../../utils/imeComposing';
+import { useLocale } from '../../i18n';
 
 export interface AIChatViewProps {
   title: string;
@@ -119,6 +120,7 @@ export function AIChatView({
   processingIndicator,
   contextUsage,
 }: AIChatViewProps): React.ReactElement {
+  const { t } = useLocale();
   const [askQuestion, setAskQuestion] = useState('');
   const [composerTextRequest, setComposerTextRequest] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -217,8 +219,8 @@ export function AIChatView({
               type="button"
               onClick={() => setIsConfirmingNewChat(true)}
               className="p-1.5 text-fg-muted hover:text-accent hover:bg-accent-soft rounded-lg transition-colors"
-              title="Start a new chat"
-              aria-label="New chat"
+              title={t('Start a new chat')}
+              aria-label={t('New chat')}
             >
               <MessageSquarePlus className="w-4 h-4" />
             </button>
@@ -228,8 +230,8 @@ export function AIChatView({
               type="button"
               onClick={onClose}
               className="p-1.5 text-fg-muted hover:text-accent hover:bg-accent-soft rounded-lg transition-colors"
-              title="Close"
-              aria-label="Close AI chat"
+              title={t('Close')}
+              aria-label={t('Close AI chat')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -242,7 +244,7 @@ export function AIChatView({
           type="button"
           onClick={() => setContextExpanded((v) => !v)}
           className="w-full flex items-start gap-2 text-left rounded-lg hover:bg-hover/40 -mx-1 px-1 py-0.5 transition-colors"
-          title={contextExpanded ? 'Collapse context details' : 'Expand context details'}
+          title={contextExpanded ? t('Collapse context details') : t('Expand context details')}
         >
           <Layers
             className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${hasContext ? 'text-accent' : 'text-fg-subtle'}`}
@@ -252,9 +254,9 @@ export function AIChatView({
               <>
                 <p className="text-xs text-fg-muted">
                   <span className="font-medium text-fg">
-                    {contextSourceCount} source{contextSourceCount === 1 ? '' : 's'}
+                    {contextSourceCount}{' '}{t('source')}{contextSourceCount === 1 ? '' : 's'}
                   </span>{' '}
-                  in AI context
+                  {t('in AI context')}
                 </p>
                 {contextExpanded && (
                   <div className="flex flex-wrap gap-1 mt-1.5">
@@ -275,7 +277,7 @@ export function AIChatView({
             {contextUsage && (
               <div className="mt-2 space-y-1">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-fg-subtle">Context</span>
+                  <span className="text-fg-subtle">{t('Context')}</span>
                   <span
                     className={`font-medium tabular-nums ${
                       contextUsage.status === 'good'
@@ -310,7 +312,7 @@ export function AIChatView({
       {error && (
         <div className="mx-3 mt-3 p-3 bg-danger-soft border border-danger/30 rounded-xl flex items-start gap-2 text-danger text-sm shrink-0">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="flex-1 min-w-0">{error}</span>
+          <span className="flex-1 min-w-0">{error && t(error)}</span>
           {canRetry && !isProcessing && (
             <button
               type="button"
@@ -318,14 +320,14 @@ export function AIChatView({
               className="inline-flex items-center gap-1 px-1.5 py-0.5 -my-0.5 text-xs font-medium text-danger hover:bg-danger/10 rounded-md transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Retry
+              {t('Retry')}
             </button>
           )}
           <button
             type="button"
             onClick={clearError}
             className="p-0.5 text-danger/70 hover:text-danger rounded transition-colors"
-            title="Dismiss"
+            title={t('Dismiss')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -352,7 +354,7 @@ export function AIChatView({
               disabled={isProcessing}
               className="text-[11px] text-fg-subtle hover:text-accent px-2 py-1 rounded-lg hover:bg-accent-soft disabled:opacity-40 disabled:pointer-events-none transition-colors"
             >
-              Load earlier messages
+              {t('Load earlier messages')}
             </button>
           </div>
         )}
@@ -411,7 +413,7 @@ export function AIChatView({
           <div className="flex justify-start">
             <div className="max-w-[90%] bg-surface border border-border rounded-xl rounded-bl-md px-3 py-2 message-animate shadow-sm">
               {streamingReasoning && showReasoning && (
-                <FoldedText label="Thinking" defaultOpen>
+                <FoldedText label={t('Thinking')} defaultOpen>
                   {streamingReasoning}
                 </FoldedText>
               )}
@@ -433,7 +435,7 @@ export function AIChatView({
             <div className="flex justify-start">
               <div className="bg-surface border border-border rounded-xl rounded-bl-md px-3 py-2 flex items-center gap-2 message-animate shadow-sm">
                 <Loader2 className="w-4 h-4 animate-spin text-fg-muted" />
-                <span className="text-sm text-fg-muted">Thinking…</span>
+                <span className="text-sm text-fg-muted">{t('Thinking…')}</span>
               </div>
             </div>
           ))}
@@ -444,7 +446,7 @@ export function AIChatView({
           {mentions.matches.length > 0 && (
             <ul
               role="listbox"
-              aria-label="Mentions"
+              aria-label={t('Mentions')}
               className="absolute bottom-full left-0 right-12 z-10 mb-2 rounded-xl border border-border bg-surface py-1 shadow-lg"
             >
               {mentions.matches.map((option, index) => (
@@ -529,12 +531,12 @@ export function AIChatView({
             `}
             title={
               isProcessing
-                ? 'Stop'
+                ? t('Stop')
                 : composerDisabled
                   ? effectiveHint
                   : retriesOnSend
-                    ? 'Retry'
-                    : 'Send'
+                    ? t('Retry')
+                    : t('Send')
             }
           >
             {isProcessing ? <Square className="w-4 h-4" /> : <Send className="w-4 h-4" />}
@@ -544,9 +546,9 @@ export function AIChatView({
       </div>
       <ConfirmDialog
         open={isConfirmingNewChat}
-        title="Start a new chat?"
-        message="This clears the saved conversation for this panel."
-        confirmLabel="New chat"
+        title={t('Start a new chat?')}
+        message={t('This clears the saved conversation for this panel.')}
+        confirmLabel={t('New chat')}
         onConfirm={() => {
           setIsConfirmingNewChat(false);
           handleNewChat();

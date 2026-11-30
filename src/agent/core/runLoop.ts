@@ -5,6 +5,7 @@ import type {
   ActionResult,
   AgentHost,
   AgentMessage,
+  CompleterResult,
   NativeToolCall,
   ParsedAction,
   RunLoopOptions,
@@ -93,12 +94,14 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
     ...history.filter((message) => message.role !== 'system'),
     { role: 'user', content: userMessage },
   ];
+  let pinnedPrefixLength = 0;
   // Re-pruning from the full list every turn would move the cut each time and miss the prompt cache.
   const holdBudget = () => {
     if (maxInputTokens == null || !measurePrompt) return;
     const budget = messageBudget(maxInputTokens);
     const pruned = pruneMessagesToBudget(messages, budget, measurePrompt, {
       dropTo: Math.floor(budget * PRUNE_HOLD_SHARE),
+      pinnedPrefixLength,
     });
     if (pruned !== messages) messages.splice(0, messages.length, ...pruned);
   };
@@ -119,6 +122,7 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
 
     let content: string;
     let reasoning: string | undefined;
+    let anthropicContent: CompleterResult['anthropicContent'];
     let toolCalls: NativeToolCall[] = [];
     try {
       holdBudget();
@@ -126,6 +130,7 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
       const result = await complete(messages, onChunk);
       content = result.content ?? '';
       reasoning = result.reasoning;
+      anthropicContent = result.anthropicContent;
       toolCalls = result.toolCalls ?? [];
     } catch (err) {
       if (isAborted()) {
@@ -208,7 +213,10 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
       content: content || '',
       tool_calls: toolCalls,
       ...(reasoning ? { reasoning_content: reasoning } : {}),
+      ...(anthropicContent && { anthropicContent }),
     });
+    // Replaying signed thinking requires all preceding messages to match the generating request.
+    if (anthropicContent?.length && toolCalls.length) pinnedPrefixLength = messages.length;
     for (const call of toolCalls) {
       const result = nativeResultById.get(call.id);
       if (result) {

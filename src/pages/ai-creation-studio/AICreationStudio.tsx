@@ -41,8 +41,12 @@ import {
 import type { GenerationField } from './types';
 import type { InputMode } from './types';
 import { GENERATION_FIELDS } from './types';
+import { useLocale } from '../../i18n';
+import { displayTag } from '../../i18n/tagGlossary';
+import { CardTargetLanguageSelect } from '../../components/settings/components/CardTargetLanguageSelect';
 
 export const AICreationStudio: React.FC = () => {
+  const { language, t } = useLocale();
   const navigate = useNavigate();
   const { createCharacter, closeCharacter } = useCharacterContext();
   const { closeLorebook } = useLorebookContext();
@@ -58,6 +62,8 @@ export const AICreationStudio: React.FC = () => {
     isConfigured,
     isLoading,
     enabledFields,
+    cardTargetLanguage,
+    setCardTargetLanguage,
     start,
     abort,
     retryField,
@@ -268,13 +274,13 @@ export const AICreationStudio: React.FC = () => {
     } catch (error) {
       showEphemeralToast({
         type: 'error',
-        title: 'Could not save to vault',
-        message: error instanceof Error && error.message ? error.message : 'Please try again.',
+        title: t('Could not save to vault'),
+        message: error instanceof Error && error.message ? error.message : t('Please try again.'),
       });
     } finally {
       setIsSaving(false);
     }
-  }, [state.generatedData, createCharacter, tagSelections, enabledFields, allCategories]);
+  }, [state.generatedData, createCharacter, tagSelections, enabledFields, allCategories, t]);
 
   const handleOpenCharacter = useCallback(() => {
     if (savedCharacterId) {
@@ -357,10 +363,10 @@ export const AICreationStudio: React.FC = () => {
     <div className="h-dvh flex flex-col bg-bg text-fg overflow-hidden">
       <ConfirmDialog
         open={pendingDiscard !== null}
-        title="Discard this character?"
-        message="The generated character hasn't been saved to your vault. Save it first if you want to keep it."
-        confirmLabel="Discard"
-        cancelLabel="Keep"
+        title={t('Discard this character?')}
+        message={t('The generated character hasn\'t been saved to your vault. Save it first if you want to keep it.')}
+        confirmLabel={t('Discard')}
+        cancelLabel={t('Keep')}
         variant="danger"
         onConfirm={handleConfirmDiscard}
         onCancel={handleCancelDiscard}
@@ -381,13 +387,13 @@ export const AICreationStudio: React.FC = () => {
             <button
               onClick={handleBackToLibrary}
               className="p-2 rounded-lg transition-all duration-200 active:scale-95 text-fg-muted hover:text-accent hover:bg-accent-soft"
-              title="Back to Library"
+              title={t('Back to Library')}
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-accent" />
-              <h1 className="text-lg font-semibold">AI Creation Studio</h1>
+              <h1 className="text-lg font-semibold">{t('AI Creation Studio')}</h1>
             </div>
           </div>
 
@@ -396,11 +402,11 @@ export const AICreationStudio: React.FC = () => {
               <button
                 onClick={handleOpenSettings}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-warning-soft-fg bg-warning-soft border border-warning/30 rounded-lg hover:opacity-90 transition-opacity"
-                title="Configure your AI provider and model"
+                title={t('Configure your AI provider and model')}
               >
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span className="sm:hidden">Set up AI</span>
-                <span className="hidden sm:inline">AI not configured</span>
+                <span className="sm:hidden">{t('Set up AI')}</span>
+                <span className="hidden sm:inline">{t('AI not configured')}</span>
               </button>
             )}
             <button
@@ -408,7 +414,7 @@ export const AICreationStudio: React.FC = () => {
               className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors"
             >
               <Settings2 className="w-4 h-4" />
-              <span className="hidden sm:inline">Settings</span>
+              <span className="hidden sm:inline">{t('Settings')}</span>
             </button>
           </div>
         </div>
@@ -425,13 +431,13 @@ export const AICreationStudio: React.FC = () => {
                   <CheckCircle className="w-7 h-7 text-success" />
                 </div>
                 <h2 className="text-xl font-bold text-success-soft-fg mb-2">
-                  Character Saved!
+                  {t('Character Saved!')}
                 </h2>
                 <p className="text-success mb-6">
                   <span className="font-medium text-success-soft-fg">
                     {state.generatedData.name}
                   </span>{' '}
-                  has been added to your vault.
+                  {t('has been added to your vault.')}
                 </p>
                 <div className="flex flex-col sm:flex-row gap-3 justify-center max-w-md mx-auto">
                   <button
@@ -439,21 +445,21 @@ export const AICreationStudio: React.FC = () => {
                     className="flex-1 flex items-center justify-center gap-2 px-6 py-2.5 bg-accent text-accent-fg font-medium rounded-xl hover:opacity-90 transition-opacity"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    Open Character
+                    {t('Open Character')}
                   </button>
                   <button
                     onClick={handleCreateAnother}
                     className="flex items-center justify-center gap-2 px-6 py-2.5 border border-border-strong text-fg-muted font-medium rounded-xl hover:bg-hover transition-colors"
                   >
                     <Sparkles className="w-4 h-4" />
-                    Create Another
+                    {t('Create Another')}
                   </button>
                   <button
                     onClick={handleBackToLibrary}
                     className="flex items-center justify-center gap-2 px-6 py-2.5 text-fg-muted hover:text-fg transition-colors"
                   >
                     <Library className="w-4 h-4" />
-                    Library
+                    {t('Library')}
                   </button>
                 </div>
               </div>
@@ -465,6 +471,14 @@ export const AICreationStudio: React.FC = () => {
             <div className={`grid gap-6 ${hasGeneratedContent ? 'grid-cols-1 lg:grid-cols-2' : 'max-w-2xl mx-auto'}`}>
               {/* Left Panel - Input & Progress */}
               <div className="space-y-6">
+                <div className="space-y-1 rounded-2xl border border-border bg-surface px-5 py-3">
+                  <CardTargetLanguageSelect
+                    value={cardTargetLanguage}
+                    onChange={setCardTargetLanguage}
+                    disabled={isLoading}
+                  />
+                  <p className="text-xs text-fg-muted">{t('Applies to this Studio session.')}</p>
+                </div>
                 {/* Concept Input — hidden during generation or when results exist */}
                 {showEmptyState && (
                   <div 
@@ -504,28 +518,28 @@ export const AICreationStudio: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm font-semibold text-fg">
-                          Generating character...
+                          {t('Generating character...')}
                         </p>
                         <p className="text-xs text-fg-muted">
-                          This may take a moment.
+                          {t('This may take a moment.')}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={handleAbort}
                           className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-danger border border-danger/40 rounded-lg hover:bg-danger-soft active:scale-[0.98] transition-all"
-                          title="Stop generation and keep what's been generated"
+                          title={t('Stop generation and keep what\'s been generated')}
                         >
                           <X className="w-4 h-4" />
-                          Stop
+                          {t('Stop')}
                         </button>
                         <button
                           onClick={handleGoBack}
                           className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-fg-muted border border-border-strong rounded-lg hover:bg-hover active:scale-[0.98] transition-all"
-                          title="Cancel and return to concept input"
+                          title={t('Cancel and return to concept input')}
                         >
                           <RotateCcw className="w-4 h-4" />
-                          Go Back
+                          {t('Go Back')}
                         </button>
                       </div>
                     </div>
@@ -534,7 +548,7 @@ export const AICreationStudio: React.FC = () => {
                     {inputMode === 'tags' && (
                       <div className="pt-3 border-t border-border">
                         <p className="font-semibold text-fg-muted uppercase tracking-wider mb-2">
-                          Tags used
+                          {t('Tags used')}
                         </p>
                         <div className="flex flex-wrap gap-1.5">
                           {allCategories.flatMap((cat) =>
@@ -543,7 +557,7 @@ export const AICreationStudio: React.FC = () => {
                                 key={`${cat.key}-${tag}`}
                                 className="inline-flex items-center px-2 py-0.5 font-medium rounded-md bg-accent-soft text-accent border border-accent"
                               >
-                                {formatTag(tag)}
+                                {displayTag(tag, language, formatTag(tag))}
                               </span>
                             ))
                           )}
@@ -554,7 +568,7 @@ export const AICreationStudio: React.FC = () => {
                     {inputMode === 'write' && concept && (
                       <div className="pt-3 border-t border-border">
                         <p className="font-semibold text-fg-muted uppercase tracking-wider mb-1">
-                          Concept
+                          {t('Concept')}
                         </p>
                         <p className="text-sm text-fg-muted italic">
                           &ldquo;{concept}&rdquo;
@@ -572,28 +586,28 @@ export const AICreationStudio: React.FC = () => {
                         {state.status === 'error' ? (
                           <>
                             <p className="text-sm font-semibold text-danger-soft-fg">
-                              Generation Failed
+                              {t('Generation Failed')}
                             </p>
                             <p className="text-xs text-danger mt-0.5">
-                              {state.error || 'Something went wrong during generation.'}
+                              {state.error || t('Something went wrong during generation.')}
                             </p>
                           </>
                         ) : hasRemainingFields ? (
                           <>
                             <p className="text-sm font-semibold text-fg">
-                              Partially Complete
+                              {t('Partially Complete')}
                             </p>
                             <p className="text-xs text-fg-muted">
-                              {remainingFields.length} field{remainingFields.length > 1 ? 's' : ''} remaining: {remainingFields.map((f) => f.label).join(', ')}.
+                              {remainingFields.length}{' '}{t('field')}{remainingFields.length > 1 ? 's' : ''}{' '}{t('remaining:')}{' '}{remainingFields.map((f) => f.label).join(', ')}.
                             </p>
                           </>
                         ) : (
                           <>
                             <p className="text-sm font-semibold text-fg">
-                              Character Complete
+                              {t('Character Complete')}
                             </p>
                             <p className="text-xs text-fg-muted">
-                              Review or save your character, or start over.
+                              {t('Review or save your character, or start over.')}
                             </p>
                           </>
                         )}
@@ -603,19 +617,19 @@ export const AICreationStudio: React.FC = () => {
                           <button
                             onClick={() => void continueGeneration()}
                             className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-accent bg-accent-soft border border-accent rounded-lg hover:bg-accent hover:text-accent-fg active:scale-[0.98] transition-all"
-                            title="Continue generating remaining fields"
+                            title={t('Continue generating remaining fields')}
                           >
                             <Sparkles className="w-4 h-4" />
-                            Continue
+                            {t('Continue')}
                           </button>
                         )}
                         <button
                           onClick={handleGoBack}
                           className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-fg-muted border border-border-strong rounded-lg hover:bg-hover active:scale-[0.98] transition-all"
-                          title="Start a new character"
+                          title={t('Start a new character')}
                         >
                           <RotateCcw className="w-4 h-4" />
-                          Go Back
+                          {t('Go Back')}
                         </button>
                       </div>
                     </div>
@@ -624,7 +638,7 @@ export const AICreationStudio: React.FC = () => {
                     {inputMode === 'tags' && Object.values(tagSelections).some((t) => t.length > 0) && (
                       <div className="pt-3 mt-3 border-t border-border">
                         <p className="font-semibold text-fg-muted uppercase tracking-wider mb-2">
-                          Tags used
+                          {t('Tags used')}
                         </p>
                         <div className="flex flex-wrap gap-1.5">
                           {allCategories.flatMap((cat) =>
@@ -633,7 +647,7 @@ export const AICreationStudio: React.FC = () => {
                                 key={`${cat.key}-${tag}`}
                                 className="inline-flex items-center px-2 py-0.5 font-medium rounded-md bg-accent-soft text-accent border border-accent"
                               >
-                                {formatTag(tag)}
+                                {displayTag(tag, language, formatTag(tag))}
                               </span>
                             ))
                           )}
@@ -643,7 +657,7 @@ export const AICreationStudio: React.FC = () => {
                     {inputMode === 'write' && concept && (
                       <div className="pt-3 mt-3 border-t border-border">
                         <p className="font-semibold text-fg-muted uppercase tracking-wider mb-1">
-                          Concept
+                          {t('Concept')}
                         </p>
                         <p className="text-sm text-fg-muted italic">
                           &ldquo;{concept}&rdquo;
@@ -692,7 +706,7 @@ export const AICreationStudio: React.FC = () => {
                         ) : (
                           <Save className="w-4 h-4" />
                         )}
-                        {isSaving ? 'Saving...' : 'Save to Vault'}
+                        {isSaving ? t('Saving...') : t('Save to Vault')}
                       </button>
                     </div>
                   )}

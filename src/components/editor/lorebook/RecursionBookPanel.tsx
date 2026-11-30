@@ -32,6 +32,7 @@ import {
 import { RecursionFlagChips } from './RecursionFlagChips';
 import { RecursionKeyChips } from './RecursionKeyChips';
 import { RecursionWebView } from './RecursionWebView';
+import { useLocale } from '../../../i18n';
 
 export type RecursionBookPanelProps = {
   focusEntryId: number | null;
@@ -128,6 +129,7 @@ function LinkRow({
   onInspect: () => void;
   onChangeOwnerKeys: (keys: string[]) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div className="flex items-start gap-2 rounded-xl border border-border bg-surface px-2.5 py-2">
       <div
@@ -152,8 +154,8 @@ function LinkRow({
         </button>
         <p className="mt-0.5 text-[11px] text-fg-muted">
           {direction === 'in'
-            ? 'Mentions these keys in its content'
-            : 'These keys match in this content'}
+            ? t('Mentions these keys in its content')
+            : t('These keys match in this content')}
         </p>
         {edge.matchedKeys.length > 0 && (
           <div className="mt-1">
@@ -162,7 +164,7 @@ function LinkRow({
               displayKeys={edge.matchedKeys}
               onChange={onChangeOwnerKeys}
               aria-label={
-                direction === 'in' ? 'This entry’s matched keys' : 'That entry’s matched keys'
+                direction === 'in' ? t('This entry’s matched keys') : t('That entry’s matched keys')
               }
             />
           </div>
@@ -188,6 +190,7 @@ function FlagToggleRow({
   pendingValue: boolean | null;
   onSet: (value: boolean) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div
       className={`flex flex-col gap-1 rounded-lg sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
@@ -199,7 +202,7 @@ function FlagToggleRow({
         <p className="text-[11px] leading-snug text-fg-subtle">{hint}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {state === 'mixed' && <span className="mr-1 text-[10px] text-fg-subtle">mixed</span>}
+        {state === 'mixed' && <span className="mr-1 text-[10px] text-fg-subtle">{t('mixed')}</span>}
         <button
           type="button"
           onClick={() => onSet(true)}
@@ -211,7 +214,7 @@ function FlagToggleRow({
                 : 'border-border bg-surface text-fg-muted hover:bg-hover hover:text-fg'
           }`}
         >
-          On
+          {t('On')}
         </button>
         <button
           type="button"
@@ -224,7 +227,7 @@ function FlagToggleRow({
                 : 'border-border bg-surface text-fg-muted hover:bg-hover hover:text-fg'
           }`}
         >
-          Off
+          {t('Off')}
         </button>
       </div>
     </div>
@@ -252,13 +255,14 @@ function InspectorBody({
   onPatchEntry: (id: number, patch: RecursionEntryPatch) => void;
   onInspect: (id: number) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <>
       <div className="rounded-xl border border-accent/40 bg-accent-soft/30 p-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-accent">
-              Inspecting
+              {t('Inspecting')}
             </p>
             <p className="truncate text-base font-semibold text-fg">
               {entryDisplayName(inspectedEntry)}
@@ -273,14 +277,14 @@ function InspectorBody({
               onClick={() => onToggleSelect(inspectedEntry.id)}
               className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[11px] font-medium text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
             >
-              {inspectedSelected ? 'Remove from selection' : 'Select'}
+              {inspectedSelected ? t('Remove from selection') : t('Select')}
             </button>
             <button
               type="button"
               onClick={onClearInspected}
               className="rounded-lg border border-border bg-surface p-1.5 text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
-              aria-label="Stop inspecting"
-              title="Stop inspecting"
+              aria-label={t('Stop inspecting')}
+              title={t('Stop inspecting')}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -288,16 +292,16 @@ function InspectorBody({
         </div>
         <div className="mt-2">
           <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">
-            Keys
+            {t('Keys')}
           </p>
           <RecursionKeyChips
             keys={inspectedEntry.keys ?? []}
             onChange={(nextKeys) => onPatchEntry(inspectedEntry.id, { keys: nextKeys })}
-            placeholder="Add a key"
-            aria-label="Primary keys for this entry"
+            placeholder={t('Add a key')}
+            aria-label={t('Primary keys for this entry')}
           />
           <p className="mt-1 text-[10px] leading-snug text-fg-subtle">
-            Edits write to this entry and update the map immediately.
+            {t('Edits write to this entry and update the map immediately.')}
           </p>
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -322,21 +326,20 @@ function InspectorBody({
           })}
         </div>
         <p className="mt-2 text-[10px] leading-snug text-fg-subtle">
-          These toggles apply immediately to this entry. Select entries below to stage a
-          change across many.
+          {t('These toggles apply immediately to this entry. Select entries below to stage a change across many.')}
         </p>
       </div>
 
       <section className="space-y-2">
         <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
           <ArrowDownToLine className="h-3.5 w-3.5 text-accent" />
-          Unlocked by ({inbound.length})
+          {t('Unlocked by (')}{inbound.length})
         </h3>
         {inbound.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border px-3 py-3 text-xs leading-relaxed text-fg-muted">
             {inspectedEntry.excludeRecursion
-              ? 'Non-recursable is on: nothing can unlock this via recursion.'
-              : 'No other entry’s content mentions this entry’s keys.'}
+              ? t('Non-recursable is on: nothing can unlock this via recursion.')
+              : t('No other entry’s content mentions this entry’s keys.')}
           </p>
         ) : (
           <ul className="space-y-2">
@@ -365,13 +368,13 @@ function InspectorBody({
       <section className="space-y-2">
         <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
           <ArrowUpFromLine className="h-3.5 w-3.5 text-success" />
-          Unlocks ({outbound.length})
+          {t('Unlocks (')}{outbound.length})
         </h3>
         {outbound.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border px-3 py-3 text-xs leading-relaxed text-fg-muted">
             {inspectedEntry.preventRecursion
-              ? 'Prevent further recursion is on: this entry will not unlock others.'
-              : 'This entry’s content does not mention other entries’ keys.'}
+              ? t('Prevent further recursion is on: this entry will not unlock others.')
+              : t('This entry’s content does not mention other entries’ keys.')}
           </p>
         ) : (
           <ul className="space-y-2">
@@ -439,6 +442,7 @@ function SelectionBarBody({
   onOpenFlags: () => void;
   onHideFlags: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const showFlags = !compact || flagsExpanded;
   const noun = selectedCount === 1 ? 'entry' : 'entries';
 
@@ -446,7 +450,7 @@ function SelectionBarBody({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <p className="text-xs font-semibold text-fg">
-          {selectedCount} {noun} selected
+          {selectedCount} {noun}{' '}{t('selected')}
         </p>
         <div className="flex flex-wrap gap-1">
           <button
@@ -454,7 +458,7 @@ function SelectionBarBody({
             onClick={onSelectAll}
             className="rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-medium text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
           >
-            All
+            {t('All')}
           </button>
           {(query.trim() || filter !== 'all') && (
             <button
@@ -463,7 +467,7 @@ function SelectionBarBody({
               disabled={visibleCount === 0}
               className="rounded-md border border-border bg-surface px-2 py-1 text-[10px] text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-40 touch-manipulation"
             >
-              Visible ({visibleCount})
+              {t('Visible (')}{visibleCount})
             </button>
           )}
           <button
@@ -471,7 +475,7 @@ function SelectionBarBody({
             onClick={onSelectLinked}
             className="rounded-md border border-border bg-surface px-2 py-1 text-[10px] text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
           >
-            Linked
+            {t('Linked')}
           </button>
           <button
             type="button"
@@ -479,7 +483,7 @@ function SelectionBarBody({
             className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface px-2 py-1 text-[10px] text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
           >
             <X className="h-3 w-3" />
-            Clear
+            {t('Clear')}
           </button>
         </div>
         {compact && (
@@ -489,7 +493,7 @@ function SelectionBarBody({
             aria-expanded={showFlags}
             className="ml-auto inline-flex items-center gap-0.5 rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-medium text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
           >
-            {showFlags ? 'Hide flags' : 'Edit flags'}
+            {showFlags ? t('Hide flags') : t('Edit flags')}
             <ChevronDown className={`h-3 w-3 transition-transform ${showFlags ? 'rotate-180' : ''}`} />
           </button>
         )}
@@ -523,15 +527,15 @@ function SelectionBarBody({
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-border bg-muted/40 text-fg-muted hover:bg-hover hover:text-fg'
               }`}
-              title="Stage Non-recursable ON + Prevent further recursion ON for the selection"
+              title={t('Stage Non-recursable ON + Prevent further recursion ON for the selection')}
             >
-              Isolate: block both directions
+              {t('Isolate: block both directions')}
             </button>
             {pendingPatch ? (
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[11px] text-fg-muted">
-                  Pending: <span className="font-medium text-fg">{pendingLabel(pendingPatch)}</span>{' '}
-                  → {pendingPatch.value ? 'ON' : 'OFF'} for {selectedCount} {noun}
+                  {t('Pending:')}{' '}<span className="font-medium text-fg">{pendingLabel(pendingPatch)}</span>{' '}
+                  → {pendingPatch.value ? t('ON') : t('OFF')}{' '}{t('for')}{' '}{selectedCount} {noun}
                 </p>
                 <button
                   type="button"
@@ -543,22 +547,22 @@ function SelectionBarBody({
                   }`}
                 >
                   {selectedCount > ARM_THRESHOLD && !applyArmed
-                    ? `Apply to ${selectedCount} entries…`
+                    ? t('Apply to {selectedCount} entries…', { selectedCount })
                     : applyArmed
-                      ? 'Confirm apply'
-                      : 'Apply'}
+                      ? t('Confirm apply')
+                      : t('Apply')}
                 </button>
                 <button
                   type="button"
                   onClick={onDiscard}
                   className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
                 >
-                  Discard
+                  {t('Discard')}
                 </button>
               </div>
             ) : (
               <p className="text-[10px] text-fg-subtle">
-                Nothing staged; pick On/Off above, then Apply.
+                {t('Nothing staged; pick On/Off above, then Apply.')}
               </p>
             )}
           </div>
@@ -568,8 +572,8 @@ function SelectionBarBody({
       {compact && !showFlags && pendingPatch && (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[11px] text-fg-muted">
-            Pending: <span className="font-medium text-fg">{pendingLabel(pendingPatch)}</span> →{' '}
-            {pendingPatch.value ? 'ON' : 'OFF'}
+            {t('Pending:')}{' '}<span className="font-medium text-fg">{pendingLabel(pendingPatch)}</span> →{' '}
+            {pendingPatch.value ? t('ON') : t('OFF')}
           </p>
           <button
             type="button"
@@ -581,17 +585,17 @@ function SelectionBarBody({
             }`}
           >
             {selectedCount > ARM_THRESHOLD && !applyArmed
-              ? `Apply to ${selectedCount} entries…`
+              ? t('Apply to {selectedCount} entries…', { selectedCount })
               : applyArmed
-                ? 'Confirm apply'
-                : 'Apply'}
+                ? t('Confirm apply')
+                : t('Apply')}
           </button>
           <button
             type="button"
             onClick={onDiscard}
             className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg touch-manipulation"
           >
-            Discard
+            {t('Discard')}
           </button>
         </div>
       )}
@@ -606,6 +610,7 @@ export function RecursionBookPanel({
   onUpdateEntries,
   onPatchEntry,
 }: RecursionBookPanelProps): React.ReactElement {
+  const { t } = useLocale();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [inspectedId, setInspectedId] = useState<number | null>(() =>
     focusEntryId != null && entries.some((e) => e.id === focusEntryId) ? focusEntryId : null,
@@ -778,14 +783,14 @@ export function RecursionBookPanel({
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <div className="flex items-center gap-3 text-[11px] text-fg-subtle">
           <span>
-            <span className="font-semibold tabular-nums text-fg">{stats.edgeCount}</span> paths
+            <span className="font-semibold tabular-nums text-fg">{stats.edgeCount}</span>{' '}{t('paths')}
           </span>
           <span>
             <span className="font-semibold tabular-nums text-fg">{stats.linkedCount}</span>
-            <span className="text-fg-subtle">/{stats.entryCount}</span> in web
+            <span className="text-fg-subtle">/{stats.entryCount}</span>{' '}{t('in web')}
           </span>
           <span>
-            <span className="font-semibold tabular-nums text-fg">{stats.isolatedCount}</span> standalone
+            <span className="font-semibold tabular-nums text-fg">{stats.isolatedCount}</span>{' '}{t('standalone')}
           </span>
         </div>
         {viewMode === 'list' && (
@@ -796,7 +801,7 @@ export function RecursionBookPanel({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search entries…"
+                placeholder={t('Search entries…')}
                 className="w-full rounded-lg border border-border bg-surface py-1.5 pl-8 pr-2 text-xs text-fg placeholder:text-fg-subtle outline-none focus:ring-2 focus:ring-accent/20"
               />
             </div>
@@ -825,7 +830,7 @@ export function RecursionBookPanel({
           </>
         )}
         {!isCompact && (
-          <div className="ml-auto flex gap-1 rounded-lg border border-border p-0.5" role="group" aria-label="View mode">
+          <div className="ml-auto flex gap-1 rounded-lg border border-border p-0.5" role="group" aria-label={t('View mode')}>
             {(
               [
                 ['web', 'Web', GitFork],
@@ -853,8 +858,7 @@ export function RecursionBookPanel({
 
       {preferList && viewMode === 'web' && (
         <p className="shrink-0 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-fg-muted">
-          This book is large ({stats.entryCount} entries · {stats.edgeCount} links). The web view
-          may feel slow, the list view is usually easier here.
+          {t('This book is large (')}{stats.entryCount}{' '}{t('entries ·')}{' '}{stats.edgeCount}{' '}{t('links). The web view may feel slow, the list view is usually easier here.')}
         </p>
       )}
 
@@ -876,7 +880,7 @@ export function RecursionBookPanel({
           <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-muted/20">
             <ul className="min-h-0 flex-1 overflow-y-auto">
               {sortedEntries.length === 0 ? (
-                <li className="px-3 py-6 text-center text-xs text-fg-muted">No matching entries.</li>
+                <li className="px-3 py-6 text-center text-xs text-fg-muted">{t('No matching entries.')}</li>
               ) : (
                 sortedEntries.map(({ entry, inbound: inN, outbound: outN }) => {
                   const active = inspectedId === entry.id;
@@ -892,9 +896,9 @@ export function RecursionBookPanel({
                           type="button"
                           onClick={() => toggleSelect(entry.id)}
                           className="flex shrink-0 items-center px-2.5 text-fg-muted hover:text-fg touch-manipulation md:px-2"
-                          aria-label={checked ? 'Deselect' : 'Select for bulk edit'}
+                          aria-label={checked ? t('Deselect') : t('Select for bulk edit')}
                           aria-pressed={checked}
-                          title="Select for bulk flag edit"
+                          title={t('Select for bulk flag edit')}
                         >
                           {checked ? (
                             <CheckSquare className="h-4 w-4 text-accent" />
@@ -913,14 +917,14 @@ export function RecursionBookPanel({
                           </p>
                           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-fg-muted">
                             {inN + outN === 0 ? (
-                              <span className="text-fg-subtle">standalone</span>
+                              <span className="text-fg-subtle">{t('standalone')}</span>
                             ) : (
                               <>
-                                <span className="inline-flex items-center gap-0.5" title="Unlocked by">
+                                <span className="inline-flex items-center gap-0.5" title={t('Unlocked by')}>
                                   <ArrowDownToLine className="h-3 w-3 text-accent" />
                                   {inN}
                                 </span>
-                                <span className="inline-flex items-center gap-0.5" title="Unlocks">
+                                <span className="inline-flex items-center gap-0.5" title={t('Unlocks')}>
                                   <ArrowUpFromLine className="h-3 w-3 text-success" />
                                   {outN}
                                 </span>
@@ -951,7 +955,7 @@ export function RecursionBookPanel({
             )}
             {isCompact && !inspectedEntry && activeSelectedIds.size === 0 && (
               <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] text-fg-subtle">
-                Tap a row to inspect it
+                {t('Tap a row to inspect it')}
               </p>
             )}
             {isCompact && activeSelectedIds.size > 0 && (
@@ -990,7 +994,7 @@ export function RecursionBookPanel({
             {!inspectedEntry ? (
               <div className="flex flex-1 items-end justify-end">
                 <p className="rounded-lg border border-dashed border-border bg-surface/85 px-3 py-2 text-[11px] text-fg-subtle backdrop-blur-sm">
-                  Click a {viewMode === 'web' ? 'node' : 'row'} to inspect it
+                  {t('Click a')}{' '}{viewMode === 'web' ? t('node') : t('row')}{' '}{t('to inspect it')}
                 </p>
               </div>
             ) : (

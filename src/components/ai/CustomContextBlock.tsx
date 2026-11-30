@@ -10,6 +10,7 @@ import type { CustomContextOwner } from '../../services/CustomContextService';
 import { estimateCustomContextTokensFromCharLength } from '../../services/CustomContextService';
 import { CustomContextModal } from './CustomContextModal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { useLocale } from '../../i18n';
 
 export interface CustomContextBlockProps {
   ownerId: string;
@@ -36,10 +37,11 @@ export function CustomContextBlock({
   onClear,
   density = 'default',
 }: CustomContextBlockProps): React.ReactElement {
+  const { t } = useLocale();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isConfirmingClear, setIsConfirmingClear] = useState(false);
   const compact = density === 'compact';
-  const noun = ownerNoun(owner);
+  const noun = t(ownerNoun(owner));
 
   const hasCustomContext = meta.charLength > 0;
   const customContextEnabled = meta.enabled && hasCustomContext;
@@ -66,7 +68,7 @@ export function CustomContextBlock({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-fg-muted uppercase tracking-wide">
-          Custom
+          {t('Custom')}
         </span>
         {hasCustomContext && (
           <button
@@ -74,7 +76,7 @@ export function CustomContextBlock({
             onClick={handleClear}
             className="text-xs text-fg-subtle hover:text-danger transition-colors"
           >
-            Remove
+            {t('Remove')}
           </button>
         )}
       </div>
@@ -87,9 +89,9 @@ export function CustomContextBlock({
         >
           <Plus className="w-4 h-4 shrink-0" />
           <span className="min-w-0">
-            <span className={`block font-medium ${titleClass}`}>Add custom context…</span>
+            <span className={`block font-medium ${titleClass}`}>{t('Add custom context…')}</span>
             <span className="block text-xs text-fg-subtle mt-0.5">
-              Paste notes or reference text for this {noun}
+              {t('Paste notes or reference text for this {noun}', { noun })}
             </span>
           </span>
         </button>
@@ -109,7 +111,7 @@ export function CustomContextBlock({
                 ? 'border-accent bg-accent text-accent-fg'
                 : 'border-border-strong bg-surface'
             }`}
-            title={customContextEnabled ? 'Exclude from AI context' : 'Include in AI context'}
+            title={customContextEnabled ? t('Exclude from AI context') : t('Include in AI context')}
             aria-pressed={customContextEnabled}
           >
             {customContextEnabled && <Check className="w-3 h-3" strokeWidth={3} />}
@@ -122,20 +124,20 @@ export function CustomContextBlock({
                   customContextEnabled ? 'text-accent' : 'text-fg'
                 }`}
               >
-                Custom context
+                {t('Custom context')}
               </span>
             </div>
             <p className="text-xs text-fg-muted mt-0.5">
               ~{estimateCustomContextTokensFromCharLength(meta.charLength).toLocaleString()}{' '}
-              tokens
-              {!meta.enabled && ' · off'}
+              {t('tokens')}
+              {!meta.enabled && t(' · off')}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setIsModalOpen(true)}
             className="p-1.5 rounded-lg text-fg-muted hover:text-accent hover:bg-accent-soft transition-colors shrink-0"
-            title="Edit custom context"
+            title={t('Edit custom context')}
           >
             <Pencil className="w-3.5 h-3.5" />
           </button>
@@ -153,8 +155,8 @@ export function CustomContextBlock({
       />
       <ConfirmDialog
         open={isConfirmingClear}
-        title={`Remove custom context?`}
-        message={`Remove custom context for this ${noun}? This cannot be undone.`}
+        title={t('Remove custom context?')}
+        message={t('Remove custom context for this {noun}? This cannot be undone.', { noun })}
         variant="danger"
         onConfirm={handleConfirmClear}
         onCancel={() => setIsConfirmingClear(false)}

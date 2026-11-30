@@ -32,6 +32,7 @@ import {
 } from '../config/aiBaseUrlPresets';
 import { useFocusOnOpen, useModalSheet } from '../hooks/useModalSheet';
 import { isImeComposing } from '../../../utils/imeComposing';
+import { useLocale } from '../../../i18n';
 
 const DEFAULT_ENDPOINT = '__default__';
 
@@ -79,6 +80,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
   heading = 'Model for this prompt',
   bare = false,
 }) => {
+  const { t } = useLocale();
   const [isModelOpen, setIsModelOpen] = useState(false);
   const [pickedOption, setPickedOption] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -91,7 +93,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
 
   const endpointOptions = useMemo(() => {
     const options: { value: string; label: string }[] = [
-      { value: DEFAULT_ENDPOINT, label: 'Default (AI Config)' },
+      { value: DEFAULT_ENDPOINT, label: t('Default (AI Config)') },
     ];
 
     for (const preset of AI_BASE_URL_PRESETS) {
@@ -129,7 +131,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
     }
 
     for (const url of extraUrls) {
-      options.push({ value: url, label: `Custom: ${url}` });
+      options.push({ value: url, label: t('Custom: {url}', { url }) });
     }
 
     if (
@@ -138,12 +140,12 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
     ) {
       options.push({
         value: selectedEndpoint,
-        label: `Saved: ${selectedEndpoint}`,
+        label: t('Saved: {url}', { url: selectedEndpoint }),
       });
     }
 
     return options;
-  }, [globalAi, selectedEndpoint]);
+  }, [globalAi, selectedEndpoint, t]);
 
   const savedPresets = useMemo(
     () => globalAi.customBaseUrlPresets ?? [],
@@ -227,7 +229,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
   const globalSummary =
     globalAi.modelId?.trim()
       ? `${endpointLabel(globalAi.baseUrl, globalAi)} · ${globalAi.modelId}`
-      : 'No global model selected';
+      : t('No global model selected');
 
   const optionClass = (selected: boolean) =>
     selected
@@ -241,7 +243,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
       <div className="fixed inset-0 z-200 flex items-end sm:items-center justify-center">
         <button
           type="button"
-          aria-label="Close model picker"
+          aria-label={t('Close model picker')}
           className="absolute inset-0 bg-overlay backdrop-blur-sm animate-in fade-in"
           onClick={closeModelPicker}
         />
@@ -255,12 +257,12 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
             <div className="mx-auto sm:hidden w-10 h-1 rounded-full bg-border absolute left-1/2 -translate-x-1/2 top-2" />
             <div className="min-w-0 pt-2 sm:pt-0">
               <h3 id={titleId} className="text-base font-semibold text-fg truncate">
-                Choose model
+                {t('Choose model')}
               </h3>
               <p className="text-xs text-fg-muted truncate mt-0.5">
                 {endpointLabel(selectedEndpoint, globalAi)}
                 {models.length > 0
-                  ? ` · ${models.length} model${models.length === 1 ? '' : 's'}`
+                  ? t(' · {length} model{value2}', { length: models.length, value2: models.length === 1 ? '' : 's' })
                   : ''}
               </p>
             </div>
@@ -268,7 +270,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
               type="button"
               onClick={closeModelPicker}
               className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 touch-manipulation"
-              aria-label="Close"
+              aria-label={t('Close')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -292,7 +294,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
                     handleSelectModel(filteredModels[0].id);
                   }
                 }}
-                placeholder="Search models…"
+                placeholder={t('Search models…')}
                 className={`${fieldClass} pl-10 focus:border-accent/40`}
               />
             </div>
@@ -302,12 +304,12 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
             {filteredModels.length === 0 ? (
               <div className="px-2 py-10 text-sm text-fg-muted text-center space-y-1">
                 <p className="font-medium text-fg">
-                  {models.length === 0 ? 'No models loaded' : 'No matches'}
+                  {models.length === 0 ? t('No models loaded') : t('No matches')}
                 </p>
                 <p className="text-xs">
                   {models.length === 0
-                    ? 'Use Fetch on the previous screen, or type a model ID there.'
-                    : `Nothing matched “${searchTerm}”`}
+                    ? t('Use Fetch on the previous screen, or type a model ID there.')
+                    : t('Nothing matched “{searchTerm}”', { searchTerm })}
                 </p>
               </div>
             ) : (
@@ -373,12 +375,12 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
     <div className={bare ? 'space-y-3' : 'mt-3 pt-3 border-t border-border space-y-3'}>
       <div className="flex items-center gap-2 text-xs font-semibold text-fg-muted uppercase tracking-wide">
         <Brain className="w-3.5 h-3.5 shrink-0" />
-        {heading}
+        {t(heading)}
       </div>
 
       <div className="space-y-1.5">
         <label className="text-xs font-medium text-fg-muted">
-          Endpoint
+          {t('Endpoint')}
         </label>
         <select
           value={selectValue}
@@ -391,7 +393,7 @@ export const PromptModelBindingSelect: React.FC<PromptModelBindingSelectProps> =
             </option>
           ))}
           {savedPresets.length > 0 && (
-            <optgroup label="Saved">
+            <optgroup label={t('Saved')}>
               {savedPresets.map((preset, index) => (
                 <option
                   key={`${preset.baseUrl}
@@ -406,7 +408,7 @@ ${preset.modelId ?? ''}`}
         </select>
         {selectedEndpoint === DEFAULT_ENDPOINT && (
           <p className="text-xs text-fg-muted wrap-break-word">
-            Uses default: {globalSummary}
+            {t('Uses default:')}{' '}{globalSummary}
           </p>
         )}
       </div>
@@ -415,7 +417,7 @@ ${preset.modelId ?? ''}`}
         <div className="space-y-3">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-fg-muted">
-              Model
+              {t('Model')}
             </label>
             {/* Stack on narrow screens so touch targets stay full-width */}
             <div className="flex flex-col sm:flex-row gap-2">
@@ -433,7 +435,7 @@ ${preset.modelId ?? ''}`}
                       selectedModelId ? 'font-medium' : 'text-fg-subtle'
                     }`}
                   >
-                    {selectedModel?.name || 'Select a model…'}
+                    {selectedModel?.name || t('Select a model…')}
                   </span>
                 </span>
                 <ChevronDown className="w-4 h-4 text-fg-subtle shrink-0" />
@@ -443,7 +445,7 @@ ${preset.modelId ?? ''}`}
                 type="button"
                 onClick={() => void onFetch(selectedEndpoint)}
                 disabled={isFetching}
-                title="Fetch models for this endpoint"
+                title={t('Fetch models for this endpoint')}
                 className="min-h-11 px-4 py-2.5 bg-muted hover:bg-accent-soft hover:text-accent disabled:opacity-50 disabled:cursor-not-allowed text-fg-muted rounded-xl transition-all flex items-center justify-center gap-2 text-base sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 shrink-0 touch-manipulation"
               >
                 {isFetching ? (
@@ -451,14 +453,14 @@ ${preset.modelId ?? ''}`}
                 ) : (
                   <RefreshCw className="w-4 h-4" />
                 )}
-                Fetch models
+                {t('Fetch models')}
               </button>
             </div>
           </div>
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-fg-muted">
-              Or type model ID
+              {t('Or type model ID')}
             </label>
             <input
               type="text"
@@ -471,20 +473,20 @@ ${preset.modelId ?? ''}`}
                 if (selectedEndpoint === DEFAULT_ENDPOINT) return;
                 onChange({ baseUrl: selectedEndpoint, modelId: e.target.value });
               }}
-              placeholder="e.g. gpt-oss-120b"
+              placeholder={t('e.g. gpt-oss-120b')}
               className={fieldClass}
             />
           </div>
 
           {fetchError && !isFetching && (
             <p role="alert" className="text-xs text-danger">
-              Couldn't load models: {fetchError}
+              {t('Couldn\'t load models:')}{' '}{t(fetchError)}
             </p>
           )}
 
           {!selectedModelId && (
             <p className="text-xs text-warning">
-              Select or enter a model ID.
+              {t('Select or enter a model ID.')}
             </p>
           )}
         </div>

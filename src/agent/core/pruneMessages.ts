@@ -22,6 +22,8 @@ export interface PruneMessagesOptions {
   hogFraction?: number;
   /** Keep dropping older exchanges down to this size. Trimming the newest exchange still only fits `budget`. */
   dropTo?: number;
+  /** Keep this many leading messages intact and only trim tool results that follow them. */
+  pinnedPrefixLength?: number;
 }
 
 function messageTokens(message: AgentMessage, measure: PromptMeasure): number {
@@ -55,6 +57,26 @@ function withTruncatedBody(
     }
   }
   return { ...message, content: message.content.slice(0, lo) + TRUNCATION_SUFFIX };
+}
+
+function trimToolResults(
+  messages: AgentMessage[],
+  start: number,
+  budget: number,
+  measure: PromptMeasure,
+): AgentMessage[] {
+  let overage = measure(messages) - budget;
+  if (overage <= 0) return messages;
+
+  return messages.map((message, index) => {
+    if (index < start || overage <= 0 || !isTruncatable(message)) return message;
+    const tokens = messageTokens(message, measure);
+    if (tokens <= NEWEST_TRUNCATE_FLOOR_TOKENS) return message;
+    const target = Math.max(NEWEST_TRUNCATE_FLOOR_TOKENS, tokens - overage);
+    const next = withTruncatedBody(message, target, measure);
+    overage -= tokens - messageTokens(next, measure);
+    return next;
+  });
 }
 
 /**
@@ -107,6 +129,7 @@ export function pruneMessagesToBudget(
 ): AgentMessage[] {
   if (messages.length < 2 || budget <= 0) return messages;
   if (measure(messages) <= budget) return messages;
+  if (options.pinnedPrefixLength) return trimToolResults(messages, options.pinnedPrefixLength, budget, measure);
 
   const { maxHogTokens = DEFAULT_MAX_HOG_TOKENS, hogFraction = DEFAULT_HOG_FRACTION } = options;
   const hogCap = Math.min(maxHogTokens, Math.floor(budget * hogFraction));
@@ -157,22 +180,5 @@ export function pruneMessagesToBudget(
   }
 
   const pruned = assemble(groups);
-  if (measure(pruned) <= budget) return pruned;
-
-  let overage = measure(pruned) - budget;
-  const trimToFit = (message: AgentMessage): AgentMessage => {
-    if (overage <= 0 || !isTruncatable(message)) return message;
-    const tokens = messageTokens(message, measure);
-    if (tokens <= NEWEST_TRUNCATE_FLOOR_TOKENS) return message;
-    const target = Math.max(NEWEST_TRUNCATE_FLOOR_TOKENS, tokens - overage);
-    const next = withTruncatedBody(message, target, measure);
-    overage -= tokens - messageTokens(next, measure);
-    return next;
-  };
-  return [
-    pinnedFirst,
-    ...groups.slice(0, -1).flat(),
-    ...(groups.at(-1) ?? []).map(trimToFit),
-    trimToFit(pinnedLast),
-  ];
+  return trimToolResults(pruned, pruned.length - 1 - (groups.at(-1)?.length ?? 0), budget, measure);
 }

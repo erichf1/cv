@@ -13,16 +13,18 @@ import { SettingsCard } from '../components/SettingsCard';
 import { SettingsToggle } from '../components/SettingsToggle';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import type { SettingsTabProps } from '../types';
+import { useLocale } from '../../../i18n';
 
 type SettingsBackup = ReturnType<typeof parseSettingsBackup>;
 
-function describeBackupDate(backup: SettingsBackup): string {
+function describeBackupDate(backup: SettingsBackup, language: string): string {
   return Number.isNaN(Date.parse(backup.exportedAt))
     ? 'unknown date'
-    : new Date(backup.exportedAt).toLocaleString();
+    : new Date(backup.exportedAt).toLocaleString(language);
 }
 
 export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) => {
+  const { language, t } = useLocale();
   const [includeKeys, setIncludeKeys] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -40,11 +42,11 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
       addToast?.(
         'success',
         includeKeys
-          ? 'Settings exported with API keys. Store the file somewhere private.'
-          : 'Settings exported without API keys.'
+          ? t('Settings exported with API keys. Store the file somewhere private.')
+          : t('Settings exported without API keys.')
       );
     } catch {
-      addToast?.('error', 'Failed to export settings');
+      addToast?.('error', t('Failed to export settings'));
     } finally {
       setIsExporting(false);
     }
@@ -71,7 +73,7 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
     const backup = pendingBackup;
     setPendingBackup(null);
     setDraft((prev) => applyBackupToDraft(prev, backup));
-    setAppliedNotice(`Restored settings from the backup of ${describeBackupDate(backup)}.`);
+    setAppliedNotice(t('Restored settings from the backup of {date}.', { date: t(describeBackupDate(backup, language)) }));
   };
 
   return (
@@ -79,18 +81,17 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-2 flex items-center gap-2">
           <Download className="w-4 h-4" />
-          Export settings
+          {t('Export settings')}
         </h3>
         <p className="text-xs text-fg-muted mb-4 leading-relaxed">
-          Downloads AI config, sampler, prompts, studio, favorited studio tags, workspace,
-          and layout preferences as a JSON file.
+          {t('Downloads AI config, sampler, prompts, studio, favorited studio tags, workspace, and layout preferences as a JSON file.')}
         </p>
         <SettingsToggle
           stacked
           checked={includeKeys}
           onChange={setIncludeKeys}
-          label="Include API keys"
-          description="Off by default. Only turn on to move your own setup between browsers."
+          label={t('Include API keys')}
+          description={t('Off by default. Only turn on to move your own setup between browsers.')}
         />
         {includeKeys && (
           <div
@@ -99,9 +100,8 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
           >
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <p>
-              <span className="font-semibold">This file will contain live API keys.</span>{' '}
-              Anyone with it can spend your AI quota. Store it somewhere private and never share
-              it publicly.
+              <span className="font-semibold">{t('This file will contain live API keys.')}</span>{' '}
+              {t('Anyone with it can spend your AI quota. Store it somewhere private and never share it publicly.')}
             </p>
           </div>
         )}
@@ -116,25 +116,24 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
           ) : (
             <Download className="h-4 w-4" />
           )}
-          {includeKeys ? 'Export with API keys' : 'Export settings'}
+          {includeKeys ? t('Export with API keys') : t('Export settings')}
         </button>
       </SettingsCard>
 
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-2 flex items-center gap-2">
           <Upload className="w-4 h-4" />
-          Import settings
+          {t('Import settings')}
         </h3>
         <p className="text-xs text-fg-muted mb-4 leading-relaxed">
-          Replaces your current settings with a backup. You will be asked to confirm first. A
-          backup without keys keeps your current keys.
+          {t('Replaces your current settings with a backup. You will be asked to confirm first. A backup without keys keeps your current keys.')}
         </p>
         <input
           ref={fileRef}
           type="file"
           accept=".json,application/json"
           className="hidden"
-          aria-label="Choose a settings backup file"
+          aria-label={t('Choose a settings backup file')}
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) void handleFile(file);
@@ -151,7 +150,7 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
           ) : (
             <Upload className="h-4 w-4" />
           )}
-          Choose backup file
+          {t('Choose backup file')}
         </button>
         {appliedNotice && (
           <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-success">
@@ -162,21 +161,19 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
         {importError && (
           <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-danger">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            {importError}
+            {t(importError)}
           </p>
         )}
       </SettingsCard>
       <ConfirmDialog
         open={pendingBackup !== null}
-        title="Restore settings from backup?"
+        title={t('Restore settings from backup?')}
         message={
           pendingBackup
-            ? `Your current settings will be replaced with the backup from ${describeBackupDate(pendingBackup)}${
-                pendingBackup.includeKeys ? ', including its API keys' : ''
-              }. This cannot be undone.`
+            ? t('Your current settings will be replaced with the backup from {value1}{value2}. This cannot be undone.', { value1: t(describeBackupDate(pendingBackup, language)), value2: pendingBackup.includeKeys ? t(', including its API keys') : '' })
             : ''
         }
-        confirmLabel="Restore"
+        confirmLabel={t('Restore')}
         variant="danger"
         onConfirm={applyPendingBackup}
         onCancel={() => setPendingBackup(null)}

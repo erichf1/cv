@@ -6,6 +6,7 @@ import type {
 } from '../db/characterTypes';
 import { characterDb } from '../db';
 import { showEphemeralToast } from '../utils/ephemeralToast';
+import { createProviderSessionId } from './providers/OpenCodeGoProvider';
 
 export const CHAT_UI_PAGE_SIZE = 80;
 export const CHAT_UI_OLDER_PAGE_SIZE = 40;
@@ -181,6 +182,17 @@ export function clipChatHistoryWindow<T>(items: T[], max = CHAT_UI_MAX_WINDOW): 
 }
 
 export class ChatHistoryService {
+  async getOrCreateProviderSessionId(thread: ChatThreadRef): Promise<string> {
+    await pendingWrites(thread);
+    return characterDb.transaction('rw', characterDb.chatThreads, async () => {
+      const saved = await characterDb.chatThreads.get([thread.ownerType, thread.ownerId, thread.panel]);
+      if (saved) return saved.providerSessionId;
+      const providerSessionId = createProviderSessionId();
+      await characterDb.chatThreads.add({ ...thread, providerSessionId });
+      return providerSessionId;
+    });
+  }
+
   async loadTail(
     thread: ChatThreadRef,
     limit: number = CHAT_UI_PAGE_SIZE,
@@ -257,10 +269,11 @@ export class ChatHistoryService {
 
   clear(thread: ChatThreadRef): Promise<void> {
     return enqueue(thread, async () => {
-      await characterDb.chatMessages
-        .where('[ownerType+ownerId+panel]')
-        .equals([thread.ownerType, thread.ownerId, thread.panel])
-        .delete();
+      const key: [ChatOwnerType, string, ChatPanel] = [thread.ownerType, thread.ownerId, thread.panel];
+      await characterDb.transaction('rw', [characterDb.chatMessages, characterDb.chatThreads], async () => {
+        await characterDb.chatMessages.where('[ownerType+ownerId+panel]').equals(key).delete();
+        await characterDb.chatThreads.delete(key);
+      });
     });
   }
 }

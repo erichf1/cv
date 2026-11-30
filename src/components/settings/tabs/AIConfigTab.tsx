@@ -45,12 +45,17 @@ import {
   type ReasoningEffort,
 } from '../../../db/characterTypes';
 import {
+  getKnownZaiModels,
   getOpenRouterPinnedHost,
   isOpenRouterBaseUrl,
   meetsOpenRouterQuantFilter,
 } from '../../../services/providers';
+import { getAIEndpointMode, setAIEndpointMode } from '../../../utils/aiBaseUrl';
 import { getHiddenChainOfThoughtNote } from '../../../services/reasoning/hiddenChainOfThought';
+import { usesOpenCodeGoMessages } from '../../../services/providers/OpenCodeGoProvider';
+import { getAnthropicThinkingMode } from '../../../services/providers/anthropicThinking';
 import type { SettingsTabProps } from '../types';
+import { useLocale } from '../../../i18n';
 
 const QUANT_FLOOR_LABELS: Record<OpenRouterQuantFloor, { bits: string; quants: string }> = {
   fp4: { bits: '4-bit', quants: 'fp4, int4, nvfp4, mxfp4' },
@@ -64,6 +69,7 @@ const smallButtonClass =
   'inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50';
 
 export const AIConfigTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helpers }) => {
+  const { t } = useLocale();
   const [naming, setNaming] = React.useState<{ key: string; label: string } | null>(null);
   const [removingKey, setRemovingKey] = React.useState<string | null>(null);
 
@@ -118,6 +124,13 @@ export const AIConfigTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helpe
   const currentModel = localAIConfig.modelId;
   const builtinPreset = builtinPresetForUrl(currentUrl);
   const builtinId = builtinPreset?.id;
+  const proxyField = builtinId === 'zai-coding' ? 'zaiCodingPlanProxyUrl'
+    : builtinId === 'opencode-go' ? 'openCodeGoProxyUrl' : undefined;
+  const knownZaiModels = getKnownZaiModels(localAIConfig);
+  const goMessages = usesOpenCodeGoMessages(localAIConfig);
+  const thinkingMode = goMessages ? getAnthropicThinkingMode(currentModel) : undefined;
+  const providerControlsThinking = (!!knownZaiModels || goMessages) && !thinkingMode;
+  const alwaysThinks = thinkingMode?.type === 'adaptive' && !thinkingMode.off;
   const savedPreset = selectedBaseUrlPreset.startsWith(SAVED_PRESET_PREFIX)
     ? savedPresets[Number(selectedBaseUrlPreset.slice(SAVED_PRESET_PREFIX.length))]
     : undefined;
@@ -148,12 +161,10 @@ ${savedPreset.modelId ?? ''}` : '';
           </div>
           <div className="flex-1 min-w-0">
             <h4 className="text-sm font-semibold text-warning-soft-fg mb-1">
-              Security Notice
+              {t('Security Notice')}
             </h4>
             <p className="text-xs text-warning-soft-fg leading-relaxed">
-              Your API key is stored locally in your browser&apos;s storage. This is convenient but
-              means the key could be accessed by malicious browser extensions or if someone gains
-              physical access to your unlocked computer.
+              {t('Your API key is stored locally in your browser\'s storage. This is convenient but means the key could be accessed by malicious browser extensions or if someone gains physical access to your unlocked computer.')}
             </p>
             <div className="mt-3 flex items-center gap-2">
               <button
@@ -161,10 +172,10 @@ ${savedPreset.modelId ?? ''}` : '';
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-warning-soft-fg bg-warning-soft hover:opacity-90 rounded-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Clear AI Settings
+                {t('Clear AI Settings')}
               </button>
               <span className="text-xs text-warning">
-                (Your characters will not be affected)
+                {t('(Your characters will not be affected)')}
               </span>
             </div>
           </div>
@@ -179,11 +190,10 @@ ${savedPreset.modelId ?? ''}` : '';
             </div>
             <div className="flex-1 min-w-0">
               <h4 className="text-sm font-semibold text-danger-soft-fg mb-1">
-                Clear AI Settings?
+                {t('Clear AI Settings?')}
               </h4>
               <p className="text-xs text-danger mb-3">
-                This will remove your API key, base URL, and model selection. Saved presets stay,
-                without their keys. Your characters and other data will remain untouched.
+                {t('This will remove your API key, base URL, and model selection. Saved presets stay, without their keys. Your characters and other data will remain untouched.')}
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -196,14 +206,14 @@ ${savedPreset.modelId ?? ''}` : '';
                   ) : (
                     <Trash2 className="w-3.5 h-3.5" />
                   )}
-                  {isClearing ? 'Clearing...' : 'Yes, Clear Settings'}
+                  {isClearing ? t('Clearing...') : t('Yes, Clear Settings')}
                 </button>
                 <button
                   onClick={() => setShowClearConfirm(false)}
                   disabled={isClearing}
                   className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-danger-soft-fg hover:bg-danger-soft rounded-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-red-500/50"
                 >
-                  Cancel
+                  {t('Cancel')}
                 </button>
               </div>
             </div>
@@ -218,7 +228,7 @@ ${savedPreset.modelId ?? ''}` : '';
               <span className="p-1.5 rounded-md bg-muted text-fg-muted">
                 <Server className="w-4 h-4" />
               </span>
-              API Base URL
+              {t('API Base URL')}
             </label>
             <div className="space-y-3">
               <select
@@ -264,7 +274,7 @@ ${savedPreset.modelId ?? ''}` : '';
                   </option>
                 ))}
                 {savedPresets.length > 0 && (
-                  <optgroup label="Saved">
+                  <optgroup label={t('Saved')}>
                     {savedPresets.map((preset, index) => (
                       <option
                         key={`${preset.baseUrl}
@@ -276,7 +286,7 @@ ${preset.modelId ?? ''}`}
                     ))}
                   </optgroup>
                 )}
-                <option value="custom">Custom URL</option>
+                <option value="custom">{t('Custom URL')}</option>
               </select>
               <input
                 type="text"
@@ -288,13 +298,16 @@ ${preset.modelId ?? ''}`}
               />
               <p className="text-xs text-fg-muted">
                 {selectedBaseUrlPreset === 'custom'
-                  ? 'Pick a preset above or enter a custom OpenAI-compatible endpoint.'
+                  ? t('Pick a preset above or enter a custom OpenAI-compatible endpoint.')
                   : savedPreset
                     ? savedPreset.modelId
-                      ? `Saved preset: ${savedPreset.modelId} on ${builtinPreset?.label ?? currentUrl}.`
-                      : 'Saved endpoint.'
-                    : builtinPreset?.helper}
+                      ? t('Saved preset: {modelId} on {value2}.', { modelId: savedPreset.modelId, value2: builtinPreset?.label ?? currentUrl })
+                      : t('Saved endpoint.')
+                    : builtinPreset && t(builtinPreset.helper)}
               </p>
+              {savedPreset && (builtinId === 'zai-coding' || builtinId === 'opencode-go') && (
+                <p className="text-xs text-fg-muted">{builtinPreset && t(builtinPreset.helper)}</p>
+              )}
               {isNaming && naming ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -312,8 +325,8 @@ ${preset.modelId ?? ''}`}
                       }
                     }}
                     {...PASSWORD_MANAGER_IGNORE_PROPS}
-                    aria-label="Preset name"
-                    placeholder="Preset name"
+                    aria-label={t('Preset name')}
+                    placeholder={t('Preset name')}
                     className="flex-1 min-w-40 px-3 py-1.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
                   />
                   <button
@@ -321,14 +334,14 @@ ${preset.modelId ?? ''}`}
                     onClick={commitPresetName}
                     className={`${smallButtonClass} bg-accent text-accent-fg hover:opacity-90`}
                   >
-                    Save preset
+                    {t('Save preset')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setNaming(null)}
                     className={`${smallButtonClass} text-fg-muted hover:text-fg hover:bg-muted`}
                   >
-                    Cancel
+                    {t('Cancel')}
                   </button>
                 </div>
               ) : canSavePreset ? (
@@ -343,15 +356,14 @@ ${preset.modelId ?? ''}`}
                   className={`${smallButtonClass} text-accent hover:bg-accent-soft`}
                 >
                   <Bookmark className="w-3.5 h-3.5" />
-                  Save as preset
+                  {t('Save as preset')}
                 </button>
               ) : null}
               {savedPreset &&
                 (isConfirmingRemove ? (
                   <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                     <span className="basis-full">
-                      Remove “{savedPreset.label}” from saved presets? Your URL, key and model
-                      stay as they are.
+                      {t('Remove “{name}” from saved presets? Your URL, key and model stay as they are.', { name: savedPreset.label })}
                     </span>
                     <button
                       type="button"
@@ -361,14 +373,14 @@ ${preset.modelId ?? ''}`}
                       }}
                       className={`${smallButtonClass} text-white bg-danger hover:opacity-90`}
                     >
-                      Remove
+                      {t('Remove')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setRemovingKey(null)}
                       className={`${smallButtonClass} text-fg-muted hover:text-fg hover:bg-muted`}
                     >
-                      Cancel
+                      {t('Cancel')}
                     </button>
                   </div>
                 ) : (
@@ -378,20 +390,77 @@ ${preset.modelId ?? ''}`}
                     className={`${smallButtonClass} text-fg-muted hover:text-danger hover:bg-danger-soft`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Remove preset
+                    {t('Remove preset')}
                   </button>
                 ))}
             </div>
           </div>
+
+          {builtinId === 'zai-coding' && (
+            <label className="block space-y-2 text-sm font-semibold text-fg">
+              <span>{t('Protocol')}</span>
+              <select
+                value={knownZaiModels ? 'anthropic' : 'openai-compatible'}
+                onChange={(e) => {
+                  const mode = e.target.value === 'anthropic' ? 'anthropic' : undefined;
+                  setDraft((prev) => ({ ...prev, ai: setAIEndpointMode(prev.ai, mode) }));
+                }}
+                className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
+              >
+                <option value="openai-compatible">{t('OpenAI-compatible (default)')}</option>
+                <option value="anthropic">Anthropic</option>
+              </select>
+            </label>
+          )}
+
+          {builtinId === 'opencode-go' && (
+            <label className="block space-y-2 text-sm font-semibold text-fg">
+              <span>{t('Endpoint routing')}</span>
+              <select
+                value={getAIEndpointMode(localAIConfig) ?? 'openai-compatible'}
+                onChange={(event) => {
+                  const mode = event.target.value === 'per-model' ? 'per-model' : undefined;
+                  setDraft((prev) => ({ ...prev, ai: setAIEndpointMode(prev.ai, mode) }));
+                }}
+                className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
+              >
+                <option value="openai-compatible">{t('OpenAI-compatible (default)')}</option>
+                <option value="per-model">{t('Per-model (auto)')}</option>
+              </select>
+            </label>
+          )}
+
+          {proxyField && (
+            <label className="block space-y-2 text-sm font-semibold text-fg">
+              <span>{t(builtinId === 'zai-coding' ? 'Trusted Z.ai Coding Plan proxy URL' : 'Trusted Go proxy URL')}</span>
+              <input
+                type="url"
+                value={localAIConfig[proxyField] ?? ''}
+                onChange={(event) => {
+                  const proxyUrl = event.target.value;
+                  setDraft((prev) => ({ ...prev, ai: { ...prev.ai, [proxyField]: proxyUrl } }));
+                }}
+                aria-describedby="provider-proxy-help"
+                {...PASSWORD_MANAGER_IGNORE_PROPS}
+                className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
+                placeholder="https://proxy.example/v1"
+              />
+              <span id="provider-proxy-help" className="block text-xs font-normal text-fg-muted">
+                {t(builtinId === 'zai-coding'
+                  ? 'This proxy receives your Z.ai API key and request content.'
+                  : 'This proxy receives your Go API key and request content.')}
+              </span>
+            </label>
+          )}
 
           <div>
             <label className="flex items-center gap-2 text-sm font-semibold text-fg mb-2">
               <span className="p-1.5 rounded-md bg-muted text-fg-muted">
                 <Key className="w-4 h-4" />
               </span>
-              API Key
+              {t('API Key')}
               {builtinId === 'lmstudio' && (
-                <span className="text-xs font-normal text-fg-muted">(optional for local)</span>
+                <span className="text-xs font-normal text-fg-muted">{t('(optional for local)')}</span>
               )}
               {(() => {
                 const preset = builtinPreset;
@@ -404,7 +473,7 @@ ${preset.modelId ?? ''}`}
                         rel="noopener noreferrer"
                         className="text-xs font-normal text-info hover:text-blue-400 hover:underline ml-1"
                       >
-                        Get your key ↗
+                        {t('Get your key ↗')}
                       </a>
                     )}
                     {preset?.referralUrl && (
@@ -412,10 +481,10 @@ ${preset.modelId ?? ''}`}
                         href={preset.referralUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title={`Referral link: signing up through it supports CharacterVault. ${preset.referralPerk ?? ''}`.trim()}
+                        title={`${t('Referral link: signing up through it supports CharacterVault.')} ${preset.referralPerk ? t(preset.referralPerk) : ''}`.trim()}
                         className="text-xs font-normal text-fg-muted hover:text-info hover:underline"
                       >
-                        New? Sign up (referral) ↗
+                        {t('New? Sign up (referral) ↗')}
                       </a>
                     )}
                   </>
@@ -428,15 +497,15 @@ ${preset.modelId ?? ''}`}
               className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
               placeholder={
                 builtinId === 'lmstudio'
-                  ? 'Optional for local endpoints'
-                  : 'Enter your API key'
+                  ? t('Optional for local endpoints')
+                  : t('Enter your API key')
               }
             />
             {builtinId === 'nano-gpt' && (
               <>
                 <div className="flex items-center gap-3 my-1">
                   <div className="h-px flex-1 bg-hover" />
-                  <span className="text-xs text-fg-subtle">or</span>
+                  <span className="text-xs text-fg-subtle">{t('or')}</span>
                   <div className="h-px flex-1 bg-hover" />
                 </div>
                 <button
@@ -450,11 +519,10 @@ ${preset.modelId ?? ''}`}
                   ) : (
                     <LogIn className="w-4 h-4" />
                   )}
-                  {isSigningIn ? 'Signing in…' : 'Sign in with NanoGPT'}
+                  {isSigningIn ? t('Signing in…') : t('Sign in with NanoGPT')}
                 </button>
                 <p className="text-xs text-fg-muted mt-1.5">
-                  Opens NanoGPT in a new window to approve access. The app can spend from your
-                  NanoGPT balance until you revoke or limit the key.
+                  {t('Opens NanoGPT in a new window to approve access. The app can spend from your NanoGPT balance until you revoke or limit the key.')}
                 </p>
               </>
             )}
@@ -464,13 +532,29 @@ ${preset.modelId ?? ''}`}
             models={filterModelsForUrl(localAIConfig.baseUrl, localAIConfig.availableModels || [])}
             selectedModelId={localAIConfig.modelId}
             onSelect={handleModelChange}
-            onFetch={() => void fetchModels()}
-            isFetching={isFetchingModels || isFetchingModelsForCurrentUrl}
+            onFetch={knownZaiModels ? undefined : () => void fetchModels()}
+            isFetching={!knownZaiModels && (isFetchingModels || isFetchingModelsForCurrentUrl)}
             disabled={false}
           />
-          {modelFetchErrorForCurrentUrl && !isFetchingModels && !isFetchingModelsForCurrentUrl && (
+          {knownZaiModels && (
+            <label className="block space-y-2 text-sm font-semibold text-fg">
+              <span>{t('Manual model ID')}</span>
+              <input
+                type="text"
+                value={localAIConfig.modelId}
+                onChange={(e) => handleModelChange(e.target.value.trim())}
+                placeholder="glm-5.4"
+                spellCheck={false}
+                className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
+              />
+              <span className="block text-xs font-normal text-fg-muted">
+                {t('Choose a known GLM model or enter the model ID from your Coding Plan.')}
+              </span>
+            </label>
+          )}
+          {!knownZaiModels && modelFetchErrorForCurrentUrl && !isFetchingModels && !isFetchingModelsForCurrentUrl && (
             <p role="alert" className="text-xs text-danger">
-              Couldn't load models: {modelFetchErrorForCurrentUrl}
+              {t('Couldn\'t load models:')}{' '}{modelFetchErrorForCurrentUrl}
             </p>
           )}
 
@@ -499,8 +583,7 @@ ${preset.modelId ?? ''}`}
               />
               {isOpenRouter && (
                 <p className="mt-1.5 text-xs text-fg-muted">
-                  Lists every host, including ones your OpenRouter account, key, or privacy options
-                  block. A blocked host is skipped, and a reply&apos;s info shows which host answered.
+                  {t('Lists every host, including ones your OpenRouter account, key, or privacy options block. A blocked host is skipped, and a reply\'s info shows which host answered.')}
                 </p>
               )}
             </div>
@@ -515,7 +598,7 @@ ${preset.modelId ?? ''}`}
                 <span className="p-1.5 rounded-md bg-muted text-fg-muted">
                   <Cpu className="w-4 h-4" />
                 </span>
-                Minimum quantization
+                {t('Minimum quantization')}
               </label>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <select
@@ -532,10 +615,10 @@ ${preset.modelId ?? ''}`}
                   }}
                   className="w-full min-w-0 sm:flex-1 px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
                 >
-                  <option value="">Any (default)</option>
+                  <option value="">{t('Any (default)')}</option>
                   {OPENROUTER_QUANT_FLOORS.map((floor) => (
                     <option key={floor} value={floor}>
-                      {QUANT_FLOOR_LABELS[floor].bits} or higher ({QUANT_FLOOR_LABELS[floor].quants})
+                      {QUANT_FLOOR_LABELS[floor].bits}{' '}{t('or higher (')}{QUANT_FLOOR_LABELS[floor].quants})
                     </option>
                   ))}
                 </select>
@@ -551,13 +634,12 @@ ${preset.modelId ?? ''}`}
                         },
                       }))
                     }
-                    label="Hide unknown"
+                    label={t('Hide unknown')}
                   />
                 </div>
               </div>
               <p className="mt-1.5 text-xs text-fg-muted">
-                Skips hosts below this precision. Hide unknown also skips hosts that don&apos;t
-                list theirs.
+                {t('Skips hosts below this precision. Hide unknown also skips hosts that don\'t list theirs.')}
               </p>
             </div>
           )}
@@ -575,11 +657,10 @@ ${preset.modelId ?? ''}`}
                   },
                 }))
               }
-              label="Only use this host"
+              label={t('Only use this host')}
               description={
                 <>
-                  Fail the request instead of falling back to another host when this one is down
-                  or busy.
+                  {t('Fail the request instead of falling back to another host when this one is down or busy.')}
                 </>
               }
             />
@@ -613,7 +694,7 @@ ${preset.modelId ?? ''}`}
 
       {isOpenRouter && (
         <SettingsCard
-          title="OpenRouter Options"
+          title={t('OpenRouter Options')}
           icon={<Route className="w-4 h-4 text-fg-muted" />}
         >
           <div className="space-y-4">
@@ -625,7 +706,7 @@ ${preset.modelId ?? ''}`}
                 <span className="p-1.5 rounded-md bg-muted text-fg-muted">
                   <Gauge className="w-4 h-4" />
                 </span>
-                Host priority
+                {t('Host priority')}
               </label>
               <select
                 id="openrouter-host-priority"
@@ -639,14 +720,13 @@ ${preset.modelId ?? ''}`}
                 }}
                 className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
               >
-                <option value="">Balanced: spread by price and uptime (default)</option>
-                <option value="price">Cheapest: lowest price first</option>
-                <option value="throughput">Fastest: most tokens per second</option>
-                <option value="latency">Quickest start: lowest time to first token</option>
+                <option value="">{t('Balanced: spread by price and uptime (default)')}</option>
+                <option value="price">{t('Cheapest: lowest price first')}</option>
+                <option value="throughput">{t('Fastest: most tokens per second')}</option>
+                <option value="latency">{t('Quickest start: lowest time to first token')}</option>
               </select>
               <p className="mt-2 text-xs text-fg-muted">
-                Which hosts OpenRouter tries first. A model with a pinned host uses the pin instead.
-                Any choice but Balanced also turns off Auto Exacto for Agent tool calls.
+                {t('Which hosts OpenRouter tries first. A model with a pinned host uses the pin instead. Any choice but Balanced also turns off Auto Exacto for Agent tool calls.')}
               </p>
             </div>
             <SettingsToggle
@@ -661,16 +741,12 @@ ${preset.modelId ?? ''}`}
                   },
                 }))
               }
-              label="Always use Exacto for the Agent"
+              label={t('Always use Exacto for the Agent')}
               description={
                 <>
-                  OpenRouter&apos;s Auto Exacto already sends Agent tool calls to the hosts with
-                  the most reliable tool calls, unless a host priority is set. Turn this on to keep
-                  Exacto for the Agent anyway. A pinned host still comes first.
+                  {t('OpenRouter\'s Auto Exacto already sends Agent tool calls to the hosts with the most reliable tool calls, unless a host priority is set. Turn this on to keep Exacto for the Agent anyway. A pinned host still comes first.')}
                   <span className="mt-1.5 block">
-                    Cache trade-off: Exacto can switch hosts partway through a run, which loses
-                    prompt-cache hits. If cache hits matter more, leave this off and set Host
-                    priority to Cheapest, or pin a host, so the Agent stays on one host.
+                    {t('Cache trade-off: Exacto can switch hosts partway through a run, which loses prompt-cache hits. If cache hits matter more, leave this off and set Host priority to Cheapest, or pin a host, so the Agent stays on one host.')}
                   </span>
                 </>
               }
@@ -687,11 +763,10 @@ ${preset.modelId ?? ''}`}
                   },
                 }))
               }
-              label="No training on prompts"
+              label={t('No training on prompts')}
               description={
                 <>
-                  Skip hosts that may store and train on your prompts. Some allowed hosts still keep
-                  prompts for a short time, for example to check for abuse.
+                  {t('Skip hosts that may store and train on your prompts. Some allowed hosts still keep prompts for a short time, for example to check for abuse.')}
                 </>
               }
             />
@@ -704,11 +779,10 @@ ${preset.modelId ?? ''}`}
                   ai: { ...prev.ai, openRouter: { ...prev.ai.openRouter, zdrOnly: checked } },
                 }))
               }
-              label="Zero data retention only"
+              label={t('Zero data retention only')}
               description={
                 <>
-                  Only use hosts that never store your prompts. Model lists hide models with no such
-                  host. Your OpenRouter privacy settings still apply on top.
+                  {t('Only use hosts that never store your prompts. Model lists hide models with no such host. Your OpenRouter privacy settings still apply on top.')}
                 </>
               }
             />
@@ -724,11 +798,10 @@ ${preset.modelId ?? ''}`}
                   },
                 }))
               }
-              label="Free models only"
+              label={t('Free models only')}
               description={
                 <>
-                  Show only $0 models in OpenRouter model lists. Free models have a daily request
-                  limit on your account.
+                  {t('Show only $0 models in OpenRouter model lists. Free models have a daily request limit on your account.')}
                 </>
               }
             />
@@ -738,7 +811,7 @@ ${preset.modelId ?? ''}`}
 
       {builtinId === 'nano-gpt' && (
         <SettingsCard
-          title="NanoGPT Options"
+          title={t('NanoGPT Options')}
           icon={<CreditCard className="w-4 h-4 text-fg-muted" />}
         >
           <div className="space-y-4">
@@ -754,11 +827,10 @@ ${preset.modelId ?? ''}`}
                   void fetchModels({ subscriptionOnly });
                 }
               }}
-              label="Subscription models only"
+              label={t('Subscription models only')}
               description={
                 <>
-                  Show only models included in your NanoGPT subscription. Ignores the &quot;Also
-                  show paid models&quot; preference.
+                  {t('Show only models included in your NanoGPT subscription. Ignores the "Also show paid models" preference.')}
                 </>
               }
             />
@@ -774,11 +846,10 @@ ${preset.modelId ?? ''}`}
                   },
                 }))
               }
-              label="Pay-as-you-go billing"
+              label={t('Pay-as-you-go billing')}
               description={
                 <>
-                  Force pay-as-you-go pricing even with an active subscription. Required for
-                  provider selection on subscription-covered models.
+                  {t('Force pay-as-you-go pricing even with an active subscription. Required for provider selection on subscription-covered models.')}
                 </>
               }
             />
@@ -791,12 +862,10 @@ ${preset.modelId ?? ''}`}
                   ai: { ...prev.ai, enableCacheProviderRouting: checked },
                 }))
               }
-              label="Cache-capable provider routing"
+              label={t('Cache-capable provider routing')}
               description={
                 <>
-                  Route requests to a provider that supports prompt caching for lower cost and
-                  latency. If no cache-capable provider is available for a model, the request will
-                  fail. Provider stickiness is on by default.
+                  {t('Route requests to a provider that supports prompt caching for lower cost and latency. If no cache-capable provider is available for a model, the request will fail. Provider stickiness is on by default.')}
                 </>
               }
             />
@@ -805,7 +874,7 @@ ${preset.modelId ?? ''}`}
       )}
 
       <SettingsCard
-        title="Advanced Options"
+        title={t('Advanced Options')}
         icon={<Sparkles className="w-4 h-4 text-fg-muted" />}
       >
         <div className="flex flex-wrap items-center gap-6">
@@ -817,10 +886,11 @@ ${preset.modelId ?? ''}`}
                 ai: { ...prev.ai, enableStreaming: checked },
               }))
             }
-            label="Enable streaming"
+            label={t('Enable streaming')}
           />
           <SettingsToggle
-            checked={!!localAIConfig.enableReasoning}
+            checked={alwaysThinks || (!!localAIConfig.enableReasoning && !providerControlsThinking)}
+            disabled={providerControlsThinking || alwaysThinks}
             onChange={(checked) =>
               setDraft((prev) => ({
                 ...prev,
@@ -833,7 +903,7 @@ ${preset.modelId ?? ''}`}
                 },
               }))
             }
-            label="Enable reasoning"
+            label={t('Enable reasoning')}
           />
           <SettingsToggle
             checked={localAIConfig.showReasoning !== false}
@@ -843,17 +913,25 @@ ${preset.modelId ?? ''}`}
                 ai: { ...prev.ai, showReasoning: checked },
               }))
             }
-            label="Show reasoning"
+            label={t('Show reasoning')}
           />
         </div>
 
-        {localAIConfig.enableReasoning && (
+        {providerControlsThinking && (
+          <p className="mt-2 text-xs text-fg-muted">
+            {t('This model uses provider defaults for reasoning on the Anthropic Messages route.')}
+          </p>
+        )}
+        {alwaysThinks && (
+          <p className="mt-2 text-xs text-fg-muted">{t('This model always uses reasoning. You can still adjust its effort.')}</p>
+        )}
+        {!providerControlsThinking && (alwaysThinks || localAIConfig.enableReasoning) && (
           <div className="mt-4 pt-4 border-t border-border">
             <label className="flex items-center gap-2 text-sm font-medium text-fg-muted mb-2">
               <span className="p-1.5 rounded-md bg-muted text-fg-muted">
                 <Brain className="w-4 h-4" />
               </span>
-              Reasoning Effort
+              {t('Reasoning Effort')}
             </label>
             <select
               value={localAIConfig.reasoningEffort ?? 'medium'}
@@ -868,25 +946,30 @@ ${preset.modelId ?? ''}`}
               }
               className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
             >
-              <option value="minimal">Minimal: fastest, almost no thinking</option>
-              <option value="low">Low: light thinking</option>
-              <option value="medium">Medium: balanced (default)</option>
-              <option value="high">High: thorough thinking</option>
-              <option value="xhigh">Extra high: peak on OpenAI-style models</option>
-              <option value="max">Max: peak on DeepSeek, GLM, and similar</option>
+              <option value="minimal">{t('Minimal: fastest, almost no thinking')}</option>
+              <option value="low">{t('Low: light thinking')}</option>
+              <option value="medium">{t('Medium: balanced (default)')}</option>
+              <option value="high">{t('High: thorough thinking')}</option>
+              <option value="xhigh">{t('Extra high: peak on OpenAI-style models')}</option>
+              <option value="max">{t('Max: peak on DeepSeek, GLM, and similar')}</option>
             </select>
             <p className="mt-2 text-xs text-fg-muted">
-              How hard the model thinks when reasoning is on.{' '}
+              {t('How hard the model thinks when reasoning is on.')}{' '}
               <a
                 href={`${import.meta.env.BASE_URL}docs/configuration/reasoning-effort`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-medium text-fg-muted underline underline-offset-2 hover:text-fg"
               >
-                Read the reasoning effort guide
+                {t('Read the reasoning effort guide')}
               </a>
               .
             </p>
+            {thinkingMode?.type === 'budget' && draft.sampler.maxTokens <= 1024 && (
+              <p className="mt-2 text-xs text-fg-muted">
+                {t('Requests with Max Tokens set to 1,024 or less use this model without reasoning.')}
+              </p>
+            )}
           </div>
         )}
       </SettingsCard>

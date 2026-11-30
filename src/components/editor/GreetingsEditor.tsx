@@ -17,6 +17,7 @@ import { useAIEditor } from '../../hooks';
 import { estimateTokens } from '../../services/AIService';
 import { ConfirmDeleteDialog } from './ConfirmDeleteDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { useLocale } from '../../i18n';
 
 interface GreetingsEditorProps {
   greetings: string[];
@@ -89,6 +90,7 @@ function GreetingListItem({
   onMoveUp,
   onMoveDown,
 }: GreetingListItemProps): React.ReactElement {
+  const { t } = useLocale();
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
     onDelete();
@@ -123,9 +125,9 @@ function GreetingListItem({
       <div className="flex items-start gap-2.5">
         <div className="mt-1.5 shrink-0">
           {hasContent ? (
-            <div className="h-2 w-2 rounded-full bg-success" title="Has content" />
+            <div className="h-2 w-2 rounded-full bg-success" title={t('Has content')} />
           ) : (
-            <div className="h-2 w-2 rounded-full bg-fg-subtle" title="Empty" />
+            <div className="h-2 w-2 rounded-full bg-fg-subtle" title={t('Empty')} />
           )}
         </div>
 
@@ -139,10 +141,10 @@ function GreetingListItem({
           className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
         >
           <span className="block text-sm font-medium text-fg">
-            Greeting {index + 1}
+            {t('Greeting {index}', { index: index + 1 })}
           </span>
           <span className="mt-0.5 block text-xs text-fg-muted">
-            {hasContent ? `${tokenCount.toLocaleString()} tokens` : 'Empty'}
+            {hasContent ? t('{value1} tokens', { value1: tokenCount.toLocaleString() }) : t('Empty')}
           </span>
           {hasContent && (
             <span className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-fg-subtle">
@@ -157,8 +159,8 @@ function GreetingListItem({
             onClick={handleMoveUp}
             disabled={!canMoveUp}
             className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-30 touch-manipulation"
-            title="Move up"
-            aria-label={`Move greeting ${index + 1} up`}
+            title={t('Move up')}
+            aria-label={t('Move greeting {value1} up', { value1: index + 1 })}
           >
             <ChevronUp className="h-4 w-4" />
           </button>
@@ -167,8 +169,8 @@ function GreetingListItem({
             onClick={handleMoveDown}
             disabled={!canMoveDown}
             className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-30 touch-manipulation"
-            title="Move down"
-            aria-label={`Move greeting ${index + 1} down`}
+            title={t('Move down')}
+            aria-label={t('Move greeting {value1} down', { value1: index + 1 })}
           >
             <ChevronDown className="h-4 w-4" />
           </button>
@@ -176,8 +178,8 @@ function GreetingListItem({
             type="button"
             onClick={handleDuplicate}
             className="rounded-lg p-2 text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent touch-manipulation"
-            title="Duplicate greeting"
-            aria-label={`Duplicate greeting ${index + 1}`}
+            title={t('Duplicate greeting')}
+            aria-label={t('Duplicate greeting {value1}', { value1: index + 1 })}
           >
             <Copy className="h-4 w-4" />
           </button>
@@ -185,8 +187,8 @@ function GreetingListItem({
             type="button"
             onClick={handleDelete}
             className="shrink-0 rounded-lg p-2 text-fg-muted transition-colors hover:bg-danger-soft hover:text-danger touch-manipulation"
-            title="Delete greeting"
-            aria-label={`Delete greeting ${index + 1}`}
+            title={t('Delete greeting')}
+            aria-label={t('Delete greeting {value1}', { value1: index + 1 })}
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -215,6 +217,7 @@ function GreetingDetail({
   markdownImageOpenLinks,
   roleplayHighlight,
 }: GreetingDetailProps): React.ReactElement {
+  const { t } = useLocale();
   const [draftGreeting, setDraftGreeting] = useState(greeting);
 
   useEffect(() => {
@@ -223,7 +226,7 @@ function GreetingDetail({
 
   const { editorRef, payloadPreviewModal } = useAIEditor({
     value: draftGreeting,
-    placeholder: 'Write greeting...',
+    placeholder: t('Write greeting...'),
     onImmediateChange: setDraftGreeting,
     onPersistChange: onPersistUpdate,
     saveMode: 'debounced',
@@ -280,6 +283,7 @@ export function GreetingsEditor({
   markdownImageOpenLinks,
   roleplayHighlight,
 }: GreetingsEditorProps): React.ReactElement {
+  const { t } = useLocale();
   const [greetingsList, setGreetingsList] = useState<string[]>(greetings);
   const [selectedGreetingIndex, setSelectedGreetingIndex] = useState<number>(initialIndex);
   const [isMobileViewOpen, setIsMobileViewOpen] = useState(false);
@@ -433,10 +437,10 @@ export function GreetingsEditor({
               <MessageSquare className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-fg">Greetings</p>
+              <p className="text-sm font-semibold text-fg">{t('Greetings')}</p>
               <p className="text-xs text-fg-muted">
-                {greetingsList.length} greeting{greetingsList.length !== 1 ? 's' : ''}
-                {greetingsList.length > 0 ? ` · ${totalTokens.toLocaleString()} tokens` : ''}
+                {t('{count} greeting{suffix}', { count: greetingsList.length, suffix: greetingsList.length === 1 ? '' : 's' })}
+                {greetingsList.length > 0 ? t(' · {value1} tokens', { value1: totalTokens.toLocaleString() }) : ''}
               </p>
             </div>
           </div>
@@ -446,8 +450,8 @@ export function GreetingsEditor({
           {greetingsList.length === 0 ? (
             <div className="flex h-full min-h-40 flex-col items-center justify-center px-4 py-10 text-center text-fg-subtle">
               <MessageSquare className="mb-3 h-10 w-10 opacity-40" />
-              <p className="text-sm font-medium text-fg-muted">No greetings yet</p>
-              <p className="mt-1 text-xs">Add one to give your character alternate first messages.</p>
+              <p className="text-sm font-medium text-fg-muted">{t('No greetings yet')}</p>
+              <p className="mt-1 text-xs">{t('Add one to give your character alternate first messages.')}</p>
             </div>
           ) : (
             greetingsList.map((greeting, index) => (
@@ -476,7 +480,7 @@ export function GreetingsEditor({
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong bg-surface px-3 py-2.5 text-sm font-medium text-fg-muted transition-colors hover:border-accent/50 hover:bg-accent-soft hover:text-accent touch-manipulation"
           >
             <Plus className="h-4 w-4" />
-            New Greeting
+            {t('New Greeting')}
           </button>
         </div>
       </div>
@@ -497,13 +501,13 @@ export function GreetingsEditor({
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg md:hidden touch-manipulation"
               >
                 <ChevronLeft className="h-4 w-4" />
-                Back
+                {t('Back')}
               </button>
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-fg">Greeting {safeSelectedIndex + 1}</p>
+                <p className="truncate text-sm font-semibold text-fg">{t('Greeting {index}', { index: safeSelectedIndex + 1 })}</p>
                 {selectedGreetingTokenCount !== null && (
                   <p className="text-xs text-fg-muted kb-open:hidden">
-                    {selectedGreetingTokenCount.toLocaleString()} tokens
+                    {selectedGreetingTokenCount.toLocaleString()}{' '}{t('tokens')}
                   </p>
                 )}
               </div>
@@ -512,19 +516,19 @@ export function GreetingsEditor({
                   type="button"
                   onClick={() => handleDuplicateGreeting(safeSelectedIndex)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent touch-manipulation"
-                  title="Duplicate greeting"
+                  title={t('Duplicate greeting')}
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Duplicate</span>
+                  <span className="hidden sm:inline">{t('Duplicate')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDeleteGreeting(safeSelectedIndex)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:border-danger/40 hover:bg-danger-soft hover:text-danger touch-manipulation"
-                  title="Delete greeting"
+                  title={t('Delete greeting')}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span className="sm:inline">Delete</span>
+                  <span className="sm:inline">{t('Delete')}</span>
                 </button>
               </div>
             </div>
@@ -550,24 +554,24 @@ export function GreetingsEditor({
           <div className="flex h-full items-center justify-center text-fg-subtle">
             <div className="px-6 text-center">
               <MessageSquare className="mx-auto mb-3 h-12 w-12 opacity-40" />
-              <p className="text-sm font-medium text-fg-muted">Select a greeting to edit</p>
-              <p className="mt-1 text-xs">Or create a new one to get started</p>
+              <p className="text-sm font-medium text-fg-muted">{t('Select a greeting to edit')}</p>
+              <p className="mt-1 text-xs">{t('Or create a new one to get started')}</p>
             </div>
           </div>
         )}
       </div>
       <ConfirmDeleteDialog
         open={pendingDeleteIndex !== null}
-        title={`Delete greeting ${(pendingDeleteIndex ?? 0) + 1}?`}
-        message="This cannot be undone. The greeting will be removed immediately."
+        title={t('Delete greeting {value1}?', { value1: (pendingDeleteIndex ?? 0) + 1 })}
+        message={t('This cannot be undone. The greeting will be removed immediately.')}
         onConfirm={handleConfirmDeleteGreeting}
         onCancel={() => setPendingDeleteIndex(null)}
       />
       <ConfirmDialog
         open={pendingDuplicateIndex !== null}
-        title={`Duplicate greeting ${(pendingDuplicateIndex ?? 0) + 1}?`}
-        message="A copy will be inserted right after this greeting."
-        confirmLabel="Duplicate"
+        title={t('Duplicate greeting {value1}?', { value1: (pendingDuplicateIndex ?? 0) + 1 })}
+        message={t('A copy will be inserted right after this greeting.')}
+        confirmLabel={t('Duplicate')}
         onConfirm={handleConfirmDuplicateGreeting}
         onCancel={() => setPendingDuplicateIndex(null)}
       />

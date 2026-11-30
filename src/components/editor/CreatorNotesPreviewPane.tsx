@@ -13,6 +13,7 @@ import {
   type CreatorNotesPreviewPrefs,
   type CreatorNotesPreviewWidth,
 } from './useCreatorNotesPreviewPrefs';
+import { useLocale } from '../../i18n';
 
 type SillyTavernRenderer = typeof import('../../utils/creatorNotesRender').renderCreatorNotesLikeSillyTavern;
 
@@ -183,6 +184,7 @@ export function CreatorNotesPreviewPane({
   frameClassName = '',
   emptyClassName = '',
 }: CreatorNotesPreviewPaneProps): React.ReactElement {
+  const { t } = useLocale();
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const isLoadedRef = React.useRef(false);
   const deferredContent = React.useDeferredValue(content);
@@ -237,7 +239,7 @@ export function CreatorNotesPreviewPane({
   if (!content.trim()) {
     return (
       <div className={emptyClassName || 'rounded-xl border-dashed px-5 py-6 text-sm border-border bg-muted text-fg-muted'}>
-        Add CSS or HTML to Creator Notes to preview it here.
+        {t('Add CSS or HTML to Creator Notes to preview it here.')}
       </div>
     );
   }
@@ -248,27 +250,27 @@ export function CreatorNotesPreviewPane({
     <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 text-xs">
         <PreviewSwitch
-          label="Match SillyTavern"
+          label={t('Match SillyTavern')}
           checked={matchSillyTavern}
           onChange={(value) => onPrefsChange({ matchSillyTavern: value })}
         />
         {matchSillyTavern && (
           <PreviewSwitch
-            label="Remote media"
+            label={t('Remote media')}
             checked={allowRemoteMedia}
             onChange={(value) => onPrefsChange({ allowRemoteMedia: value })}
           />
         )}
         <div className="ml-auto flex items-center gap-2">
           <IconChoice
-            label="Preview width"
+            label={t('Preview width')}
             options={WIDTH_OPTIONS}
             value={width}
             onChange={(value) => onPrefsChange({ width: value })}
             className="max-sm:hidden"
           />
           <IconChoice
-            label="Preview background"
+            label={t('Preview background')}
             options={BACKDROP_OPTIONS}
             value={backdrop}
             onChange={(value) => onPrefsChange({ backdrop: value })}
@@ -276,8 +278,8 @@ export function CreatorNotesPreviewPane({
           <button
             type="button"
             onClick={replay}
-            aria-label="Replay animations"
-            title="Replay animations"
+            aria-label={t('Replay animations')}
+            title={t('Replay animations')}
             className="rounded-lg border border-border p-2 text-fg-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -287,8 +289,8 @@ export function CreatorNotesPreviewPane({
               type="button"
               onClick={onResetSplit}
               disabled={prefs.splitRatio === DEFAULT_SPLIT_RATIO}
-              aria-label="Reset dock size"
-              title="Reset dock size"
+              aria-label={t('Reset dock size')}
+              title={t('Reset dock size')}
               className="rounded-lg border border-border p-2 text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40"
             >
               <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -296,7 +298,7 @@ export function CreatorNotesPreviewPane({
           )}
         </div>
         {notices.length > 0 && (
-          <ul aria-label="Changes in SillyTavern" className="flex w-full flex-wrap gap-1.5">
+          <ul aria-label={t('Changes in SillyTavern')} className="flex w-full flex-wrap gap-1.5">
             {notices.map((notice) => (
               <li key={notice} className="rounded-md bg-warning-soft px-2 py-0.5 text-warning-soft-fg">
                 {notice}
@@ -310,15 +312,13 @@ export function CreatorNotesPreviewPane({
           role="note"
           className="shrink-0 border-b border-warning/40 bg-warning-soft px-4 py-2 text-xs text-warning-soft-fg"
         >
-          These notes load images, fonts, or styles from other websites. Those sites can see
-          your IP address and that you opened this card. Scripts never run. Turn this warning
-          off in Settings → Character Workspace.
+          {t('These notes load images, fonts, or styles from other websites. Those sites can see your IP address and that you opened this card. Scripts never run. Turn this warning off in Settings → Character Workspace.')}
         </div>
       )}
       <div className={`min-h-0 flex-1 overflow-hidden ${frameWidth ? 'bg-muted py-3' : ''}`}>
         <iframe
           ref={iframeRef}
-          title="Creator Notes Preview"
+          title={t('Creator Notes Preview')}
           sandbox="allow-same-origin"
           srcDoc={SKELETON_DOC}
           className={`mx-auto block h-full max-w-full ${frameClassName}`}

@@ -3,6 +3,8 @@
  * Styled to match CharacterWorkspace toasts.
  */
 
+import { translateDocument as t } from '../i18n/translateDocument';
+
 export type EphemeralToastType = 'success' | 'info' | 'error';
 
 export interface EphemeralToastOptions {
@@ -78,20 +80,20 @@ export function showEphemeralToast(options: EphemeralToastOptions): () => void {
 
   const title = document.createElement('p');
   title.className = 'text-sm font-semibold';
-  title.textContent = options.title;
+  title.textContent = t(options.title);
   body.appendChild(title);
 
   if (options.message) {
     const message = document.createElement('p');
     message.className = 'text-sm opacity-90';
-    message.textContent = options.message;
+    message.textContent = t(options.message);
     body.appendChild(message);
   }
 
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'rounded p-1 hover:bg-hover';
-  close.setAttribute('aria-label', 'Dismiss');
+  close.setAttribute('aria-label', t('Dismiss'));
   close.innerHTML =
     '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 
@@ -116,7 +118,7 @@ export function showEphemeralToast(options: EphemeralToastOptions): () => void {
     const actionButton = document.createElement('button');
     actionButton.type = 'button';
     actionButton.className = 'mt-1 rounded-md px-2 py-0.5 text-sm font-semibold underline underline-offset-2 hover:bg-hover';
-    actionButton.textContent = label;
+    actionButton.textContent = t(label);
     actionButton.addEventListener('click', () => {
       dismiss();
       onClick();

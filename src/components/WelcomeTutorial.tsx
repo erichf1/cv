@@ -30,6 +30,7 @@ import {
   Archive,
 } from 'lucide-react';
 import './tutorial.css';
+import { useLocale } from '../i18n';
 
 interface TutorialStep {
   id: number;
@@ -51,7 +52,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     features: [
       { icon: Users, label: 'Your vault', detail: 'Two libraries on the home screen (Characters and Lorebooks) with search by name or tags' },
       { icon: PenTool, label: 'Tabbed editor', detail: 'Dedicated tabs for every card field, with auto-save as you type' },
-      { icon: Sparkles, label: 'AI when you want it', detail: 'Toolbar, Orion chat, and an Agent that can write the open card or book, after you add a provider in Settings' },
+      { icon: Sparkles, label: 'AI when you want it', detail: 'After adding a provider in Settings, use the toolbar, AI chat, or an Agent that can write the open card or book.' },
     ],
     accentIcon: BookOpen,
   },
@@ -88,10 +89,10 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     title: 'Three AI tools',
     subtitle: 'Configure a provider, then pick the tool',
     description:
-      'Open Settings (gear in the workspace) and add a provider under AI Config. After that you have three tools: an inline toolbar, Orion for chat, and an Agent that can edit the open character or lorebook.',
+      'Open Settings in the workspace and add a provider under AI Config. Then use the inline toolbar, AI chat, or the Agent to edit the open character or lorebook.',
     features: [
       { icon: Zap, label: 'Toolbar', detail: 'Select text in the editor to enhance, rephrase, shorten, lengthen, fix grammar, or run a custom instruction. Streamed results can be accepted or rejected' },
-      { icon: MessageCircle, label: 'Orion', detail: 'Open the Ask AI panel to brainstorm and draft in chat. Pin card sections in AI Context. Orion does not change the card unless you copy from it' },
+      { icon: MessageCircle, label: 'Orion', detail: 'Open Ask AI to discuss ideas and draft in chat. Pin card sections in AI Context and copy any text you want to keep into the card.' },
       { icon: Bot, label: 'Agent', detail: 'Toggle Agent in the Ask AI header. It reads and writes the open character or lorebook. Changes land when the run finishes; a snapshot is taken first' },
     ],
     accentIcon: Sparkles,
@@ -147,6 +148,7 @@ interface WelcomeTutorialProps {
 }
 
 export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: WelcomeTutorialProps): React.ReactElement {
+  const { t } = useLocale();
   const [currentStep, setCurrentStep] = useState(0);
   const [direction, setDirection] = useState<'next' | 'prev'>('next');
   const [isAnimating, setIsAnimating] = useState(false);
@@ -242,7 +244,7 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
                 onClick={handleSkip}
                 className="absolute top-2 right-10 sm:top-4 sm:right-16 z-20 flex items-center gap-1 px-2 py-1 text-xs font-medium text-fg-subtle hover:text-fg transition-colors rounded-lg hover:bg-hover"
               >
-                <span>Skip</span>
+                <span>{t('Skip')}</span>
                 <X className="w-3 h-3" />
               </button>
             )}
@@ -276,10 +278,10 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
             {/* Title area with transition */}
             <div className={`tutorial-step-content ${stepContentClass}`}>
               <p className="text-xs font-bold uppercase tracking-widest text-fg-subtle mb-2">
-                {step.subtitle}
+                {t(step.subtitle)}
               </p>
               <h2 className="text-2xl sm:text-3xl font-bold text-fg tracking-tight">
-                {step.title}
+                {t(step.title)}
               </h2>
             </div>
           </div>
@@ -288,7 +290,7 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
           <div className="px-4 pb-4 sm:px-8 sm:pb-6 overflow-y-auto">
             <div className={`tutorial-step-content ${stepContentClass}`}>
               <p className="text-fg-muted text-sm sm:text-[15px] leading-relaxed mb-4 sm:mb-6">
-                {step.description}
+                {t(step.description)}
               </p>
 
               {/* Feature cards */}
@@ -309,10 +311,10 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
                       </div>
                       <div className="min-w-0">
                         <h4 className="text-sm font-semibold text-fg mb-0.5">
-                          {feature.label}
+                          {t(feature.label)}
                         </h4>
                         <p className="text-xs text-fg-muted leading-relaxed">
-                          {feature.detail}
+                          {t(feature.detail)}
                         </p>
                       </div>
                     </div>
@@ -332,7 +334,7 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
 
                   <Zap className="relative w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 fill-amber-300 shrink-0 drop-shadow-[0_0_6px_rgba(251,191,36,0.6)]" />
                   <span className="relative text-xs sm:text-sm text-amber-50 font-semibold leading-tight">
-                    SillyTavern integration! Import cards directly!
+                    {t('SillyTavern integration! Import cards directly!')}
                   </span>
                   <a
                     href="https://github.com/spaceman2408/SillyTavern-CharacterVaultExport"
@@ -366,7 +368,7 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
                 }`}
             >
               <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span className="hidden sm:inline">Back</span>
+              <span className="hidden sm:inline">{t('Back')}</span>
             </button>
 
             <button
@@ -375,13 +377,13 @@ export function WelcomeTutorial({ onComplete, skipEntranceAnimation = false }: W
             >
               {isLast ? (
                 <>
-                  <span className="hidden sm:inline">Get Started</span>
-                  <span className="sm:hidden">Start</span>
+                  <span className="hidden sm:inline">{t('Get Started')}</span>
+                  <span className="sm:hidden">{t('Start')}</span>
                   <Rocket className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </>
               ) : (
                 <>
-                  Next
+                  {t('Next')}
                   <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </>
               )}

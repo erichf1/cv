@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, ExternalLink, Zap } from 'lucide-react';
+import { useLocale } from '../i18n';
 
 const GITHUB_URL = 'https://github.com/spaceman2408/SillyTavern-CharacterVaultExport';
 
@@ -47,6 +48,7 @@ function AnimatedBackground(): React.ReactElement {
 }
 
 export function PromoBanner({ onDismiss }: PromoBannerProps): React.ReactElement {
+  const { t } = useLocale();
   const [hasEntered, setHasEntered] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
 
@@ -85,8 +87,8 @@ export function PromoBanner({ onDismiss }: PromoBannerProps): React.ReactElement
         <button
           onClick={handleDismiss}
           className="absolute top-3 right-3 z-20 p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-surface/10 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-white/30"
-          title="Dismiss"
-          aria-label="Dismiss promotional banner"
+          title={t('Dismiss')}
+          aria-label={t('Dismiss promotional banner')}
         >
           <X className="w-4 h-4" />
         </button>
@@ -99,17 +101,17 @@ export function PromoBanner({ onDismiss }: PromoBannerProps): React.ReactElement
             >
               <Zap className="w-3 h-3 text-amber-300 fill-amber-300" />
               <span className="font-bold text-amber-100 uppercase tracking-wider">
-                New
+                {t('New')}
               </span>
             </div>
           </div>
 
           <h3 className="text-xl font-bold mb-2 leading-tight big-linear-to-r from-white to-vault-200 bg-clip-text text-transparent">
-            SillyTavern Extension
+            {t('SillyTavern Extension')}
           </h3>
 
           <p className="text-sm text-vault-100/70 mb-5 leading-relaxed">
-            Import your cards straight from SillyTavern with this companion extension.
+            {t('Import your cards straight from SillyTavern with this companion extension.')}
           </p>
 
           <button
@@ -120,12 +122,12 @@ export function PromoBanner({ onDismiss }: PromoBannerProps): React.ReactElement
               className="absolute inset-0 big-linear-to-r from-transparent via-white/50 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-600 ease-[cubic-bezier(0.25,0.1,0.25,1)]"
             />
 
-            <span className="relative transition-transform duration-150 ease-out group-hover:translate-x-0.5">Get Extension</span>
+            <span className="relative transition-transform duration-150 ease-out group-hover:translate-x-0.5">{t('Get Extension')}</span>
             <ExternalLink className="relative w-4 h-4 transition-all duration-150 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </button>
 
           <p className="mt-4 text-fg-subtle/60 text-center">
-            Free & open source
+            {t('Free & open source')}
           </p>
         </div>
       </div>

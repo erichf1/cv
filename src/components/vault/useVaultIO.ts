@@ -11,6 +11,7 @@ import {
 import { getFavoriteTags } from '../../pages/ai-creation-studio/tags/tagData';
 import { characterDb } from '../../db/CharacterDatabase';
 import { checkCardForExport, type ExportCheckFinding } from '../../services/exportChecklist';
+import { translateDocument } from '../../i18n/translateDocument';
 import type { CardExportFormat, VaultTab } from './types';
 import { downloadBlob } from './utils';
 
@@ -322,7 +323,7 @@ export function useVaultIO({
         }
 
         if (checkBeforeExport && !skipCheck) {
-          const findings = checkCardForExport(character.data.spec, character.data.characterBook);
+          const findings = checkCardForExport(character.data.spec, character.data.characterBook, translateDocument);
           if (findings.length > 0) {
             setCardExportCheck({ id, name: character.name, format, findings });
             return;

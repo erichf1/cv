@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Star, Trash2 } from 'lucide-react';
+import { useLocale } from '../../i18n';
 
 interface TagChipProps {
   label: string;
@@ -22,6 +23,7 @@ const ChipDeleteButton: React.FC<{ label: string; disabled: boolean; onDelete: (
   disabled,
   onDelete,
 }) => {
+  const { t } = useLocale();
   const [confirming, setConfirming] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -57,8 +59,8 @@ const ChipDeleteButton: React.FC<{ label: string; disabled: boolean; onDelete: (
       className={`py-1 rounded transition-colors disabled:cursor-not-allowed ${
         showConfirm ? 'text-danger' : 'opacity-60 hover:opacity-100 hover:text-danger'
       }`}
-      aria-label={showConfirm ? `Confirm delete custom tag ${label}` : `Delete custom tag ${label}`}
-      title={showConfirm ? 'Click again to delete' : 'Delete this custom tag'}
+      aria-label={showConfirm ? t('Confirm delete custom tag {label}', { label }) : t('Delete custom tag {label}', { label })}
+      title={showConfirm ? t('Click again to delete') : t('Delete this custom tag')}
     >
       {showConfirm ? <Check className="w-3 h-3" /> : <Trash2 className="w-3 h-3" />}
     </button>
@@ -77,9 +79,10 @@ export const TagChip: React.FC<TagChipProps> = ({
   custom = false,
   favoriteTitles = DEFAULT_FAVORITE_TITLES,
 }) => {
+  const { t } = useLocale();
   const showStar = (selected || favorite) && !excluded;
   const hasControls = showStar || !!onDelete;
-  const starTitle = favorite ? favoriteTitles.remove : favoriteTitles.add;
+  const starTitle = t(favorite ? favoriteTitles.remove : favoriteTitles.add);
   const stateClass = selected
     ? 'bg-accent-soft text-accent border-accent ring-1 ring-accent'
     : excluded
@@ -98,7 +101,7 @@ export const TagChip: React.FC<TagChipProps> = ({
         type="button"
         onClick={onToggle}
         disabled={disabled || excluded}
-        title={excluded ? 'This tag conflicts with your current selection' : undefined}
+        title={excluded ? t('This tag conflicts with your current selection') : undefined}
         className={`py-1 text-xs font-medium disabled:cursor-not-allowed ${hasControls ? 'pl-2.5 pr-1' : 'px-2.5'}`}
       >
         {label}
@@ -111,7 +114,7 @@ export const TagChip: React.FC<TagChipProps> = ({
               onClick={onToggleFavorite}
               disabled={disabled}
               className="py-1 hover:opacity-75 transition-opacity disabled:cursor-not-allowed"
-              aria-label={`${starTitle}: ${label}`}
+              aria-label={t('{starTitle}: {label}', { starTitle, label })}
               title={starTitle}
             >
               <Star className={`w-3 h-3 ${favorite ? 'fill-current' : ''}`} />

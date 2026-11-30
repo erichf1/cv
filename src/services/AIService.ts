@@ -15,18 +15,31 @@ import type {
   AIOperation,
   CustomToolbarOp,
 } from '../db/characterTypes';
-import { resolvePromptTemplate } from './toolbarConfig';
+import { getAIEndpointMode, normalizeBaseUrl } from '../utils/aiBaseUrl';
+import { DEFAULT_SETTINGS } from '../db/characterTypes';
+import { isBuiltinOperation, resolvePromptTemplate } from './toolbarConfig';
 import { ReasoningParser, extractMessageReasoning, parseInlineTags } from './ReasoningParser';
 import {
   resolveProvider,
+  createProviderSessionId,
   NanoGPTProvider,
+  OpenCodeGoProvider,
   OpenRouterProvider,
   buildOpenRouterProviderPrefs,
   openRouterDataPolicyHint,
   openRouterExactoModelId,
 } from './providers';
-import type { ModelProviderInfo, FetchModelsOptions } from './providers';
+import type { ModelProviderInfo, FetchModelsOptions, MessagesEndpoint } from './providers';
+import {
+  AnthropicStreamAdapter,
+  buildAnthropicMessagesRequest,
+  normalizeAnthropicResponse,
+  type AnthropicAssistantBlock,
+  type AnthropicMessagesRequest,
+} from './providers/anthropicMessages';
+import { getAnthropicThinkingMode } from './providers/anthropicThinking';
 import { EDITOR_PERSONA, buildSystemPrompt as buildSystemPromptParts, getStablePrefix as getStablePrefixParts } from './PromptBuilder';
+import { KOREAN_ASK_PERSONA, KOREAN_EDITOR_PERSONA, KOREAN_TOOLBAR_PROMPTS } from './cardLanguagePrompts';
 import {
   applyCapabilityCache,
   getCapabilityCache,
@@ -250,20 +263,6 @@ export function formatTokenEstimate(tokens: number): string {
 }
 
 /**
- * Default prompt settings for text operations
- */
-const DEFAULT_PROMPTS: PromptSettings = {
-  expand: 'Please expand and elaborate on the following text, adding more detail and depth while maintaining the same style and tone:\n\n"""\n${text}\n"""\n\nProvide only the expanded text without any additional commentary.',
-  rewrite: 'Please rewrite the following text to improve clarity, flow, and impact while preserving the original meaning:\n\n"""\n${text}\n"""\n\nProvide only the rewritten text without any additional commentary.',
-  instruct: 'Please apply the following instruction to the text below:\n\nInstruction: ${instruction}\n\nText:\n"""\n${text}\n"""\n\nProvide only the modified text without any additional commentary.',
-  shorten: 'Please shorten and condense the following text, making it more concise while preserving the key meaning and essential details:\n\n"""\n${text}\n"""\n\nProvide only the shortened text without any additional commentary.',
-  lengthen: 'Please lengthen the following text by adding more detail, depth, and elaboration while maintaining the same style and tone:\n\n"""\n${text}\n"""\n\nProvide only the lengthened text without any additional commentary.',
-  vivid: 'Please rewrite the following text to make it more vivid and descriptive, adding sensory details, imagery, and evocative language:\n\n"""\n${text}\n"""\n\nProvide only the enhanced text without any additional commentary.',
-  emotion: 'Please rewrite the following text to add more emotional depth, feeling, and character voice while preserving the original meaning:\n\n"""\n${text}\n"""\n\nProvide only the enhanced text without any additional commentary.',
-  grammar: 'Please fix any grammar, spelling, and punctuation errors in the following text while preserving the original meaning and style:\n\n"""\n${text}\n"""\n\nProvide only the corrected text without any additional commentary.',
-};
-
-/**
  * Default system prompt for AI Chat conversations (not customizable)
  * This is the persona for Orion, the chat assistant for CharacterVault
  */
@@ -393,6 +392,11 @@ export interface ChatMessage {
   tool_call_id?: string;
   name?: string;
   reasoning_content?: string;
+  anthropicContent?: AnthropicAssistantBlock[];
+}
+
+function anthropicPrefixKey(messages: ChatMessage[], tools?: ChatToolDefinition[]): string {
+  return JSON.stringify([tools, messages]);
 }
 
 /**
@@ -422,23 +426,18 @@ export interface AIRequestPreview {
   endpoint: string;
   method: 'POST';
   headers: Record<string, string>;
-  body: ChatCompletionRequestBody;
+  body: ChatCompletionRequestBody | AnthropicMessagesRequest;
   estimatedInputTokens: number;
 }
 
 /**
  * OpenAI-compatible chat completion response
  */
-interface ChatCompletionResponse {
-  id: string;
-  object: string;
-  created: number;
-  model: string;
+export interface ChatCompletionResponse {
   provider?: unknown;
   choices: Array<{
-    index: number;
     message: ChatMessage;
-    finish_reason: string;
+    finish_reason: string | null;
   }>;
   usage?: unknown;
 }
@@ -449,6 +448,7 @@ interface ChatCompletionResponse {
 interface AIResponse {
   content: string;
   reasoning?: string;
+  anthropicContent?: AnthropicAssistantBlock[];
   finishReason?: string | null;
   toolCalls?: NativeToolCall[];
   /** Upstream host the gateway reports as having served the request (OpenRouter's `provider`). */
@@ -463,7 +463,7 @@ interface AIResponse {
  * Note: NanoGPT uses 'reasoning' field, not 'reasoning_content' for default endpoint
  * Note: OpenRouter returns reasoning in choice.reasoning.content
  */
-interface ChatCompletionChunk {
+export interface ChatCompletionChunk {
   id: string;
   object: string;
   created: number;
@@ -518,6 +518,12 @@ export class AIService {
   private sampler: SamplerSettings;
   private prompts: PromptSettings;
   private customOps: CustomToolbarOp[];
+  private providerSessionId?: string;
+  private anthropicPrefix?: {
+    blocks: AnthropicAssistantBlock[];
+    inputKey: string;
+    messages: ChatMessage[];
+  };
   private abortController: AbortController | null = null;
   // Survives abort() nulling the controller so stream loops still observe cancel.
   private aborted = false;
@@ -532,12 +538,19 @@ export class AIService {
   /** Per-message role/framing overhead when summing multi-message prompts. */
   private static readonly MESSAGE_OVERHEAD_TOKENS = 6;
 
-  constructor(config: AIConfig, sampler: SamplerSettings, prompts?: PromptSettings, customOps?: CustomToolbarOp[]) {
+  constructor(
+    config: AIConfig,
+    sampler: SamplerSettings,
+    prompts?: PromptSettings,
+    customOps?: CustomToolbarOp[],
+    providerSessionId?: string,
+  ) {
     this.config = config;
     this.sampler = sampler;
     // Merge provided prompts with defaults to ensure all properties are present
-    this.prompts = prompts ? { ...DEFAULT_PROMPTS, ...prompts } : DEFAULT_PROMPTS;
+    this.prompts = prompts ? { ...DEFAULT_SETTINGS.prompts, ...prompts } : DEFAULT_SETTINGS.prompts;
     this.customOps = customOps ? [...customOps] : [];
+    this.providerSessionId = providerSessionId;
   }
 
   /**
@@ -589,7 +602,7 @@ export class AIService {
    * budget, shrink in this order so the active user turn is preserved longest:
    * 1) assistant history, 2) older user turns, 3) system/context, 4) latest user.
    */
-  private enforceInputBudget(messages: ChatMessage[], maxInput: number): ChatMessage[] {
+  private enforceInputBudget(messages: ChatMessage[], maxInput: number, pinnedPrefixLength = 0): ChatMessage[] {
     const result = messages.map((m) => ({ ...m }));
 
     const totalTokens = () => this.estimateMessagesTokens(result);
@@ -620,10 +633,12 @@ export class AIService {
     if (lastUserIndex >= 0) indicesByPriority.push(lastUserIndex);
 
     for (const i of indicesByPriority) {
+      if (i < pinnedPrefixLength || (pinnedPrefixLength > 0 && result[i].role !== 'tool')) continue;
       const over = totalTokens() - maxInput;
       if (over <= 0) break;
 
       const text = result[i].content ?? '';
+      if (result[i].anthropicContent?.length) continue;
       const contentTokens = estimateTokens(text);
       if (contentTokens <= 0) continue;
 
@@ -635,6 +650,31 @@ export class AIService {
     }
 
     return result;
+  }
+
+  private budgetAnthropicMessages(messages: ChatMessage[], maxInput: number, tools?: ChatToolDefinition[]): ChatMessage[] {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      const blocks = message.anthropicContent;
+      if (message.role !== 'assistant' || !message.tool_calls?.length || !blocks?.length) continue;
+
+      const previous = this.anthropicPrefix;
+      const suffix = messages.slice(index);
+      if (previous?.blocks === blocks && previous.inputKey === anthropicPrefixKey(messages.slice(0, index), tools) &&
+          !suffix.some((entry) => entry.role === 'system')) {
+        // The generating request may already have shortened the prefix at the transport layer.
+        return this.enforceInputBudget([...previous.messages, ...suffix], maxInput, index + 1);
+      }
+
+      // Without a matching prefix, replay the text and tool calls without signed thinking.
+      const unsignedMessages = messages.map((entry) => {
+        if (!entry.anthropicContent) return entry;
+        const content = entry.anthropicContent.filter(({ type }) => type !== 'thinking' && type !== 'redacted_thinking');
+        return { ...entry, anthropicContent: content };
+      });
+      return this.enforceInputBudget(unsignedMessages, maxInput);
+    }
+    return this.enforceInputBudget(messages, maxInput);
   }
 
   /**
@@ -695,7 +735,7 @@ export class AIService {
    * Replaces ${text} placeholder with the actual text value
    */
   private interpolatePrompt(template: string, text: string): string {
-    return template.replace(/\$\{text\}/g, text);
+    return template.replace(/\$\{text\}/g, () => text);
   }
 
   /**
@@ -704,24 +744,32 @@ export class AIService {
    * When text is empty, generates a prompt for creating new content
    */
   private interpolateInstructPrompt(template: string, text: string, instruction: string): string {
-    if (!text || text.trim().length === 0) {
-      // Generate a prompt for creating new content
-      return `Please generate text based on the following instruction:
+    if (!text.trim()) {
+      if (this.config.cardTargetLanguage === 'ko' && template === KOREAN_TOOLBAR_PROMPTS.instruct) {
+        return `다음 지시에 맞춰 새 글을 작성한다.
+
+Instruction: ${instruction}
+
+작성한 글만 출력한다.`;
+      }
+      if (this.config.cardTargetLanguage !== 'ko') {
+        return `Please generate text based on the following instruction:
 
 Instruction: ${instruction}
 
 Provide only the generated text without any additional commentary.`;
+      }
     }
-    return template
-      .replace(/\$\{text\}/g, text)
-      .replace(/\$\{instruction\}/g, instruction);
+    return template.replace(/\$\{(text|instruction)\}/g, (_, variable: string) =>
+      variable === 'text' ? text : instruction,
+    );
   }
 
   /**
    * Get the API base URL
    */
   private getBaseUrl(): string {
-    return this.config.baseUrl.replace(/\/$/, '');
+    return normalizeBaseUrl(this.config.baseUrl);
   }
 
   /**
@@ -742,7 +790,7 @@ Provide only the generated text without any additional commentary.`;
       const url = new URL(baseUrl);
       const normalizedPath = url.pathname.replace(/\/+$/, '');
 
-      if (normalizedPath.endsWith('/v1')) {
+      if (/\/v\d+(?:alpha|beta)?(?:\/|$)/i.test(normalizedPath)) {
         return null;
       }
 
@@ -765,18 +813,28 @@ Provide only the generated text without any additional commentary.`;
   /**
    * Get headers for API requests
    */
-  private getHeaders(): Record<string, string> {
+  private getHeaders(messagesEndpoint?: MessagesEndpoint): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
 
+    if (messagesEndpoint) {
+      headers['anthropic-version'] = '2023-06-01';
+    }
     if (this.config.apiKey) {
-      headers['Authorization'] = `Bearer ${this.config.apiKey}`;
+      if (messagesEndpoint) {
+        headers['x-api-key'] = this.config.apiKey;
+      } else {
+        headers.Authorization = `Bearer ${this.config.apiKey}`;
+      }
     }
 
     // Add provider-specific headers (e.g., X-Provider, X-Billing-Mode)
     const provider = resolveProvider(this.config.baseUrl);
-    const providerHeaders = provider.getChatHeaders(this.config);
+    const providerHeaders = provider.getChatHeaders(
+      this.config,
+      provider instanceof OpenCodeGoProvider ? this.getProviderSessionId() : undefined,
+    );
     Object.assign(headers, providerHeaders);
 
     return headers;
@@ -791,6 +849,9 @@ Provide only the generated text without any additional commentary.`;
     }
 
     if (error instanceof Error) {
+      if (error instanceof TypeError && resolveProvider(this.config.baseUrl) instanceof OpenCodeGoProvider) {
+        throw new AIError('Could not reach OpenCode Go. Browser requests may require a trusted Go proxy.', 'network');
+      }
       if (error.message.includes('fetch')) {
         throw new AIError(
           this.withBaseUrlHint('Network error. Please check your connection.'),
@@ -810,7 +871,14 @@ Provide only the generated text without any additional commentary.`;
   async fetchModels(options?: FetchModelsOptions): Promise<AIModelInfo[]> {
     try {
       const provider = resolveProvider(this.config.baseUrl);
-      return await provider.fetchModels(this.getBaseUrl(), this.config.apiKey, options);
+      const requestBaseUrl = provider.getRequestBaseUrl?.(this.config) ?? this.getBaseUrl();
+      return await provider.fetchModels(requestBaseUrl, this.config.apiKey, {
+        ...options,
+        endpointMode: getAIEndpointMode(this.config),
+        ...(provider instanceof OpenCodeGoProvider && {
+          sessionId: options?.sessionId ?? this.getProviderSessionId(),
+        }),
+      });
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw error;
@@ -874,21 +942,25 @@ Provide only the generated text without any additional commentary.`;
    */
   private buildChatCompletionBody(
     messages: ChatMessage[],
+    modelId: string,
     customSampler?: Partial<SamplerSettings>,
     stream = false,
-    options?: ChatCompletionOptions
+    options?: ChatCompletionOptions,
+    messagesEndpoint?: MessagesEndpoint,
   ): ChatCompletionRequestBody {
     const sampler = { ...this.sampler, ...customSampler };
     const maxInput = this.getMaxInputTokens(sampler);
-    const budgetedMessages = this.enforceInputBudget(messages, maxInput);
+    const budgetedMessages = messagesEndpoint
+      ? this.budgetAnthropicMessages(messages, maxInput, options?.tools)
+      : this.enforceInputBudget(messages, maxInput);
 
     const enableReasoning = !!this.config.enableReasoning;
     const effort: ReasoningEffort = this.config.reasoningEffort ?? 'medium';
     const baseUrl = this.getBaseUrl();
-    const cache = getCapabilityCache(baseUrl, this.config.modelId);
+    const cache = getCapabilityCache(messagesEndpoint?.url ?? baseUrl, modelId);
 
     let request: ChatCompletionRequestBody = {
-      model: this.config.modelId,
+      model: modelId,
       messages: budgetedMessages,
       temperature: sampler.temperature,
       top_p: sampler.topP,
@@ -905,7 +977,7 @@ Provide only the generated text without any additional commentary.`;
     const sendsTools = !!options?.tools?.length && !cache.rejectedParams.has('tools');
     const providerAdapter = resolveProvider(baseUrl);
     // Distills such as "Qwen3.5-27B-Claude-4.6-Opus" are not Claude, so the name must start a path segment.
-    const marksClaudeCache = !!options?.cachePrompt && /(?:^|\/)~?claude/i.test(this.config.modelId);
+    const marksClaudeCache = !!options?.cachePrompt && /(?:^|\/)~?claude/i.test(modelId);
     if (providerAdapter instanceof NanoGPTProvider) {
       // NanoGPT caches Claude prompts with no marker; its explicit controls would only move billing to pay-as-you-go.
       if (this.config.enableCacheProviderRouting) request.caching = true;
@@ -954,22 +1026,22 @@ Provide only the generated text without any additional commentary.`;
     customOps: CustomToolbarOp[] = this.customOps,
   ): ChatMessage[] {
     const maxInput = this.sampler.contextLength - this.sampler.maxTokens - AIService.SAFETY_MARGIN;
-    const systemPromptTemplate = this.getThinkToken() + getStablePrefixParts(EDITOR_PERSONA);
-
-    let userPromptTemplate: string;
-    if (operation === 'instruct') {
-      if (!instruction) {
-        throw new Error('No custom prompt provided');
-      }
-      userPromptTemplate = this.interpolateInstructPrompt(this.prompts.instruct, '', instruction);
-    } else {
-      userPromptTemplate = this.interpolatePrompt(
-        resolvePromptTemplate(operation, this.prompts, customOps),
-        '',
-      );
+    const language = this.config.cardTargetLanguage;
+    const persona = language === 'ko' ? KOREAN_EDITOR_PERSONA : EDITOR_PERSONA;
+    const systemPromptTemplate = this.getThinkToken() + getStablePrefixParts(persona, language);
+    const storedTemplate = resolvePromptTemplate(operation, this.prompts, customOps);
+    const template = language === 'ko' &&
+      isBuiltinOperation(operation) && storedTemplate === DEFAULT_SETTINGS.prompts[operation]
+      ? KOREAN_TOOLBAR_PROMPTS[operation]
+      : storedTemplate;
+    if (operation === 'instruct' && !instruction) {
+      throw new Error('No custom prompt provided');
     }
+    const renderUserPrompt = (value: string) => operation === 'instruct'
+      ? this.interpolateInstructPrompt(template, value, instruction ?? '')
+      : this.interpolatePrompt(template, value);
 
-    const overhead = AIService.estimateTokens(systemPromptTemplate + userPromptTemplate);
+    const overhead = AIService.estimateTokens(systemPromptTemplate + renderUserPrompt(''));
     let available = maxInput - overhead;
 
     let truncatedText = text;
@@ -982,30 +1054,36 @@ Provide only the generated text without any additional commentary.`;
     }
 
     const truncatedContext = this.fitContextToLimit(context, available);
-    const systemPrompt = this.buildSystemPrompt(truncatedContext);
-    const userPrompt =
-      operation === 'instruct'
-        ? this.interpolateInstructPrompt(this.prompts.instruct, truncatedText, instruction!)
-        : this.interpolatePrompt(
-            resolvePromptTemplate(operation, this.prompts, customOps),
-            truncatedText,
-          );
+    const systemPrompt = this.getThinkToken() + buildSystemPromptParts(persona, truncatedContext, language);
 
     return [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
+      { role: 'user', content: renderUserPrompt(truncatedText) },
     ];
   }
 
-  /**
-   * Headers suitable for UI display (API key redacted).
-   */
-  private getRedactedHeaders(): Record<string, string> {
-    const headers = this.getHeaders();
-    if (headers.Authorization) {
-      headers.Authorization = 'Bearer ***';
-    }
-    return headers;
+  private getMessagesEndpoint(modelId: string): MessagesEndpoint | undefined {
+    return resolveProvider(this.config.baseUrl).getMessagesEndpoint?.({ ...this.config, modelId });
+  }
+
+  private getProviderSessionId(): string {
+    return this.providerSessionId ??= createProviderSessionId();
+  }
+
+  private buildWireRequest(request: ChatCompletionRequest, messagesEndpoint?: MessagesEndpoint) {
+    const provider = resolveProvider(this.config.baseUrl);
+    const requestBaseUrl = provider.getRequestBaseUrl?.(this.config) ?? this.getBaseUrl();
+    return {
+      endpoint: messagesEndpoint?.url ?? `${requestBaseUrl}/chat/completions`,
+      headers: this.getHeaders(messagesEndpoint),
+      body: messagesEndpoint
+        ? buildAnthropicMessagesRequest(
+          request,
+          provider instanceof OpenCodeGoProvider ? getAnthropicThinkingMode(request.model) : undefined,
+          { enabled: !!this.config.enableReasoning, effort: this.config.reasoningEffort ?? 'medium' },
+        )
+        : request,
+    };
   }
 
   /**
@@ -1025,13 +1103,21 @@ Provide only the generated text without any additional commentary.`;
       options?.customOps ?? this.customOps,
     );
     const stream = !!this.config.enableStreaming;
-    const body = this.buildChatCompletionBody(messages, options?.customSampler, stream);
+    const provider = resolveProvider(this.config.baseUrl);
+    const modelId = provider instanceof OpenCodeGoProvider
+      ? provider.resolveCachedChatModelId(this.config)
+      : this.config.modelId;
+    const messagesEndpoint = this.getMessagesEndpoint(modelId);
+    const request = this.buildChatCompletionBody(messages, modelId, options?.customSampler, stream, undefined, messagesEndpoint);
+    const { endpoint, headers, body } = this.buildWireRequest(request, messagesEndpoint);
+    if (headers.Authorization) headers.Authorization = 'Bearer ***';
+    if (headers['x-api-key']) headers['x-api-key'] = '***';
     return {
-      endpoint: `${this.getBaseUrl()}/chat/completions`,
+      endpoint,
       method: 'POST',
-      headers: this.getRedactedHeaders(),
+      headers,
       body,
-      estimatedInputTokens: this.estimateMessagesTokens(body.messages),
+      estimatedInputTokens: this.estimateMessagesTokens(request.messages),
     };
   }
 
@@ -1045,27 +1131,33 @@ Provide only the generated text without any additional commentary.`;
     options?: ChatCompletionOptions
   ): Promise<AIResponse> {
     const useStreaming = this.config.enableStreaming && onChunk;
-    const cache = getCapabilityCache(this.getBaseUrl(), this.config.modelId);
-    if (options?.tools?.length && cache.rejectedParams.has('tools')) {
-      throw new AIError(TOOLS_UNSUPPORTED_MESSAGE, 'tools_unsupported', 400);
-    }
-    const request = this.buildChatCompletionBody(messages, customSampler, !!useStreaming, options);
-
     this.abortController = new AbortController();
     const { signal } = this.abortController;
-
-    console.log('[AIService] Sending request with model:', this.config.modelId);
 
     try {
       if (this.aborted) {
         throw new AIError('Request was cancelled', 'unknown');
       }
+      const provider = resolveProvider(this.config.baseUrl);
+      const modelId = provider instanceof OpenCodeGoProvider
+        ? await provider.resolveChatModelId(this.config, { signal, sessionId: this.getProviderSessionId() })
+        : this.config.modelId;
+      signal.throwIfAborted();
+
+      const messagesEndpoint = this.getMessagesEndpoint(modelId);
+      const cache = getCapabilityCache(messagesEndpoint?.url ?? this.getBaseUrl(), modelId);
+      if (options?.tools?.length && cache.rejectedParams.has('tools')) {
+        throw new AIError(TOOLS_UNSUPPORTED_MESSAGE, 'tools_unsupported', 400);
+      }
+      const request = this.buildChatCompletionBody(messages, modelId, customSampler, !!useStreaming, options, messagesEndpoint);
+      console.log('[AIService] Sending request with model:', modelId);
+
       let currentRequest = request;
-      let response = await this.sendRequest(currentRequest, signal);
+      let response = await this.sendRequest(currentRequest, signal, messagesEndpoint);
       // The generic strip is a guess, so it is cached only once its retry gets through.
       let unconfirmedStrip: ReturnType<typeof stripAllNonStandardParams> | null = null;
 
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; !messagesEndpoint && attempt < 3; attempt++) {
         if (response.status !== 400) break;
         unconfirmedStrip = null;
 
@@ -1102,12 +1194,12 @@ Provide only the generated text without any additional commentary.`;
           );
           if (remapParts.length > 0) {
             console.warn(
-              `[AIService] Model "${this.config.modelId}" remapped parameters: ${remapParts.join(', ')}. Retrying...`
+              `[AIService] Model "${modelId}" remapped parameters: ${remapParts.join(', ')}. Retrying...`
             );
           }
           if (repaired.removed.length > 0) {
             console.warn(
-              `[AIService] Model "${this.config.modelId}" rejected parameters: ${repaired.removed.join(', ')}. ` +
+              `[AIService] Model "${modelId}" rejected parameters: ${repaired.removed.join(', ')}. ` +
                 `Retrying without them...`
             );
           }
@@ -1150,6 +1242,10 @@ Provide only the generated text without any additional commentary.`;
         console.error('[AIService] Final 400 after retries. Response body:', errorText.slice(0, LOGGED_ERROR_BODY_CHARS));
         let errorData: Record<string, unknown>;
         try { errorData = JSON.parse(errorText); } catch { errorData = {}; }
+        if (messagesEndpoint && repairChatRequest(request, errorData)?.removed.includes('tools')) {
+          cache.rejectedParams.add('tools');
+          throw new AIError(TOOLS_UNSUPPORTED_MESSAGE, 'tools_unsupported', 400);
+        }
         throw new AIError(
           (errorData.error as { message?: string } | undefined)?.message || 'Invalid request',
           'invalid_request',
@@ -1158,7 +1254,15 @@ Provide only the generated text without any additional commentary.`;
       }
 
       if (unconfirmedStrip && response.ok) recordRepairInCache(cache, unconfirmedStrip);
-      return await this.handleResponse(response, !!useStreaming, onChunk);
+      const result = await this.handleResponse(response, !!useStreaming, onChunk, !!messagesEndpoint);
+      if (result.anthropicContent?.length && result.toolCalls?.length) {
+        this.anthropicPrefix = {
+          blocks: result.anthropicContent,
+          inputKey: anthropicPrefixKey(messages, options?.tools),
+          messages: currentRequest.messages,
+        };
+      }
+      return result;
     } catch (error) {
       if (error instanceof AIError) throw error;
       if (error instanceof Error && error.name === 'AbortError') {
@@ -1171,11 +1275,16 @@ Provide only the generated text without any additional commentary.`;
     }
   }
 
-  private async sendRequest(request: ChatCompletionRequest, signal: AbortSignal): Promise<Response> {
-    return fetch(`${this.getBaseUrl()}/chat/completions`, {
+  private async sendRequest(
+    request: ChatCompletionRequest,
+    signal: AbortSignal,
+    messagesEndpoint?: MessagesEndpoint,
+  ): Promise<Response> {
+    const { endpoint, headers, body } = this.buildWireRequest(request, messagesEndpoint);
+    return fetch(endpoint, {
       method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(request),
+      headers,
+      body: JSON.stringify(body),
       signal,
     });
   }
@@ -1183,7 +1292,8 @@ Provide only the generated text without any additional commentary.`;
   private async handleResponse(
     response: Response,
     useStreaming: boolean,
-    onChunk?: (chunk: { content?: string; reasoning?: string }) => void
+    onChunk?: (chunk: { content?: string; reasoning?: string }) => void,
+    usesMessages = false,
   ): Promise<AIResponse> {
     if (!response.ok) {
       if (response.status === 401) {
@@ -1226,11 +1336,12 @@ Provide only the generated text without any additional commentary.`;
       );
     }
 
-    if (useStreaming && response.body) {
-      return await this.handleStreamingResponse(response.body, onChunk!);
+    if (useStreaming && response.body && (!usesMessages || !response.headers.get('content-type')?.includes('application/json'))) {
+      return await this.handleStreamingResponse(response.body, onChunk!, usesMessages);
     }
 
-    const data = await response.json() as ChatCompletionResponse;
+    const payload = await response.json();
+    const data = usesMessages ? normalizeAnthropicResponse(payload) : payload as ChatCompletionResponse;
 
     if (!data.choices || data.choices.length === 0) {
       throw new AIError('No response from AI', 'unknown');
@@ -1253,6 +1364,7 @@ Provide only the generated text without any additional commentary.`;
         ) ?? (inline.reasoning || undefined),
       finishReason: choice.finish_reason ?? null,
       toolCalls: normalizeMessageToolCalls(message.tool_calls),
+      ...(usesMessages && message.anthropicContent && { anthropicContent: message.anthropicContent }),
       provider: typeof data.provider === 'string' ? data.provider : undefined,
       usage: parsePromptUsage(data.usage),
     };
@@ -1286,12 +1398,14 @@ Provide only the generated text without any additional commentary.`;
    */
   private async handleStreamingResponse(
     body: ReadableStream<Uint8Array>,
-    onChunk: (chunk: { content?: string; reasoning?: string }) => void
+    onChunk: (chunk: { content?: string; reasoning?: string }) => void,
+    usesMessages: boolean,
   ): Promise<AIResponse> {
     const reader = body.getReader();
     this.streamReader = reader;
     const decoder = new TextDecoder();
     const parser = new ReasoningParser();
+    const messagesAdapter = usesMessages ? new AnthropicStreamAdapter() : undefined;
     const toolCallAcc: AccumulatingToolCall[] = [];
     let finishReason: string | null = null;
     let provider: string | undefined;
@@ -1341,8 +1455,8 @@ Provide only the generated text without any additional commentary.`;
             continue;
           }
 
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6).trim();
+          if (line.startsWith('data:')) {
+            const data = line.slice(5).trim();
 
             // The sentinel ends the response even when the server keeps the
             // socket open (keep-alive comments / half-close); break out so
@@ -1354,7 +1468,13 @@ Provide only the generated text without any additional commentary.`;
 
             let streamError: AIError | null = null;
             try {
-              const parsedChunk = JSON.parse(data) as ChatCompletionChunk;
+              const payload = JSON.parse(data);
+              const parsedChunk = messagesAdapter ? messagesAdapter.normalize(payload) : payload as ChatCompletionChunk;
+              if (parsedChunk === 'done') {
+                doneSentinel = true;
+                break;
+              }
+              if (!parsedChunk) continue;
               streamError = streamChunkError(parsedChunk);
               usage = parsePromptUsage(parsedChunk.usage) ?? usage;
               const parsed = parser.parseChunk(parsedChunk, this.config.modelId);
@@ -1383,12 +1503,15 @@ Provide only the generated text without any additional commentary.`;
 
       const flushed = parser.flush();
       emitDeltas(flushed.contentDelta, flushed.reasoningDelta);
+      const toolCalls = finalizeToolCalls(toolCallAcc);
+      const anthropicContent = messagesAdapter?.getReplayContent(toolCalls);
 
       return {
         content: flushed.content,
         reasoning: flushed.reasoning || undefined,
         finishReason,
-        toolCalls: finalizeToolCalls(toolCallAcc),
+        toolCalls,
+        ...(anthropicContent && { anthropicContent }),
         provider,
         usage,
         firstOutputAt,
@@ -1544,9 +1667,11 @@ Provide only the generated text without any additional commentary.`;
     onChunk?: (chunk: { content?: string; reasoning?: string }) => void
   ): Promise<AIResponse> {
     const maxInput = this.sampler.contextLength - this.sampler.maxTokens - AIService.SAFETY_MARGIN;
+    const language = this.config.cardTargetLanguage;
+    const persona = language === 'ko' ? KOREAN_ASK_PERSONA : DEFAULT_ASK_PROMPT;
     
     // 1. Calculate base overhead (system prompt without context + question)
-    const baseSystemPrompt = getStablePrefixParts(DEFAULT_ASK_PROMPT);
+    const baseSystemPrompt = getStablePrefixParts(persona, language);
     const questionTokens = AIService.estimateTokens(question);
     const baseSystemTokens = AIService.estimateTokens(baseSystemPrompt);
     const fixedOverhead = baseSystemTokens + questionTokens;
@@ -1572,7 +1697,7 @@ Provide only the generated text without any additional commentary.`;
     }
 
     // 4. Build final system prompt with truncated context
-    const systemPrompt = this.getThinkToken() + buildSystemPromptParts(DEFAULT_ASK_PROMPT, truncatedContext);
+    const systemPrompt = this.getThinkToken() + buildSystemPromptParts(persona, truncatedContext, language);
 
     const messages: ChatMessage[] = [
       { role: 'system', content: systemPrompt },
@@ -1590,13 +1715,6 @@ Provide only the generated text without any additional commentary.`;
     });
 
     return this.chatCompletion(messages, customSampler, onChunk);
-  }
-
-  /**
-   * Build system prompt from context entries
-   */
-  private buildSystemPrompt(context: string[]): string {
-    return this.getThinkToken() + buildSystemPromptParts(EDITOR_PERSONA, context);
   }
 
   /**

@@ -11,6 +11,7 @@ import {
   type FindTarget,
   type FindTargetMatches,
 } from '../../services/findReplace';
+import { useLocale } from '../../i18n';
 
 interface FindReplaceModalProps {
   isOpen: boolean;
@@ -144,6 +145,7 @@ const ResultGroup = React.memo(function ResultGroup({
   onSetExcluded: (ids: string[], excluded: boolean) => void;
   onJump: (targetId: string) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const { target, matches } = group;
   const excludedCount = matches.filter((match) => excluded.has(match.id)).length;
   const title = groupTitle(target);
@@ -157,7 +159,7 @@ const ResultGroup = React.memo(function ResultGroup({
       >
         <Chevron className="h-3.5 w-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
         <TriStateCheckbox
-          label={`Include all matches in ${title}`}
+          label={t('Include all matches in {title}', { title })}
           checked={excludedCount === 0}
           indeterminate={excludedCount > 0 && excludedCount < matches.length}
           onChange={(checked) => onSetExcluded(matches.map((match) => match.id), !checked)}
@@ -181,7 +183,7 @@ const ResultGroup = React.memo(function ResultGroup({
                   onClick={() => onJump(target.id)}
                 >
                   <TriStateCheckbox
-                    label="Include this match"
+                    label={t('Include this match')}
                     checked={!isExcluded}
                     indeterminate={false}
                     onChange={(checked) => onSetExcluded([match.id], !checked)}
@@ -223,6 +225,7 @@ export function FindReplaceModal({
   prefill,
   requiredTargetIds,
 }: FindReplaceModalProps): React.ReactElement | null {
+  const { t } = useLocale();
   const [query, setQuery] = React.useState('');
   const [replacement, setReplacement] = React.useState('');
   const [options, setOptions] = React.useState<FindReplaceOptions>({
@@ -377,10 +380,10 @@ export function FindReplaceModal({
     } else {
       summary = (
         <>
-          {result.truncated ? `First ${MAX_FIND_MATCHES.toLocaleString()} matches` : `${result.total.toLocaleString()} match${result.total === 1 ? '' : 'es'}`}
-          {` in ${result.groups.length} place${result.groups.length === 1 ? '' : 's'}`}
-          {result.truncated && ' · refine to replace'}
-          {!result.truncated && excluded.size > 0 && ` · ${includedCount.toLocaleString()} selected`}
+          {result.truncated ? t('First {value1} matches', { value1: MAX_FIND_MATCHES.toLocaleString() }) : t('{value1} match{value2}', { value1: result.total.toLocaleString(), value2: result.total === 1 ? '' : 'es' })}
+          {t(' in {length} place{value2}', { length: result.groups.length, value2: result.groups.length === 1 ? '' : 's' })}
+          {result.truncated && t(' · refine to replace')}
+          {!result.truncated && excluded.size > 0 && t(' · {value1} selected', { value1: includedCount.toLocaleString() })}
         </>
       );
     }
@@ -402,13 +405,13 @@ export function FindReplaceModal({
       >
         <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3">
           <h3 id="find-replace-title" className="text-base font-semibold text-fg">
-            Find &amp; Replace
+            {t('Find & Replace')}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            title="Close (Esc)"
-            aria-label="Close"
+            title={t('Close (Esc)')}
+            aria-label={t('Close')}
             className="rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <X className="h-4 w-4" />
@@ -422,8 +425,8 @@ export function FindReplaceModal({
               type="text"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Find"
-              aria-label="Find"
+              placeholder={t('Find')}
+              aria-label={t('Find')}
               spellCheck={false}
               className={inputClass}
             />
@@ -442,8 +445,8 @@ export function FindReplaceModal({
               type="text"
               value={replacement}
               onChange={(event) => setReplacement(event.target.value)}
-              placeholder="Replace"
-              aria-label="Replace"
+              placeholder={t('Replace')}
+              aria-label={t('Replace')}
               spellCheck={false}
               className={inputClass}
             />
@@ -469,7 +472,7 @@ export function FindReplaceModal({
                 disabled={!canApply}
                 className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {debouncedReplacement ? 'Replace' : 'Remove'} {includedCount.toLocaleString()}
+                {debouncedReplacement ? t('Replace') : t('Remove')} {includedCount.toLocaleString()}
               </button>
             )}
           </div>

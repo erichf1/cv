@@ -4,6 +4,7 @@ import { AIChatView } from './AIChatView';
 import { ChatMessage as ChatMessageComponent } from './components';
 import { useAIChat, useEditLastMessage } from './hooks';
 import { CHARACTER_SECTIONS } from '../../db/characterTypes';
+import { useLocale } from '../../i18n';
 
 export type { ChatMessage, AIChatPanelProps } from './types';
 
@@ -22,6 +23,7 @@ export function AIChatPanel({
   chatOwnerId,
   chatPanel = 'orion',
 }: AIChatPanelProps): React.ReactElement {
+  const { t } = useLocale();
   void _isMobile;
 
   const {
@@ -103,21 +105,20 @@ export function AIChatPanel({
 
   return (
     <AIChatView
-      title="Ask Orion"
+      title={t('Ask AI')}
       emptyTitle="Hi, I'm Orion"
       emptyBody={
         <>
-          Ask about your character card, brainstorm ideas, or get writing help.
+          {t('Ask about your character card, brainstorm ideas, or get writing help.')}
           {contextLabels.length === 0 && (
             <>
               {' '}
-              Pin sections in <span className="text-fg-muted">AI Context</span> first for better
-              answers.
+              {t('Pin sections in')}{' '}<span className="text-fg-muted">{t('AI Context')}</span>{' '}{t('first for better answers.')}
             </>
           )}
         </>
       }
-      placeholder="Message Orion…"
+      placeholder={t('Message AI…')}
       contextLabels={contextLabels}
       contextEmptyHint="No context pinned. Use the AI Context panel so Orion can see card sections or custom notes."
       headerLeading={headerLeading}

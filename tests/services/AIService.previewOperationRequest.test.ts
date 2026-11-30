@@ -59,6 +59,28 @@ describe('AIService.previewOperationRequest', () => {
     expect(preview.body.messages[1].content).toContain('Original text');
   });
 
+  it('uses Korean defaults while retaining card macros and literal replacement text', () => {
+    const service = new AIService(baseConfig({ cardTargetLanguage: 'ko' }), baseSampler());
+    const preview = service.previewOperationRequest('expand', '{{char}} paid $&', []);
+
+    expect(preview.body.messages[0].content).toContain('## Card Target Language');
+    expect(preview.body.messages[0].content).toContain('한국어 (english-tag)');
+    expect(preview.body.messages[1].content).toContain('확장한 글만 출력한다.');
+    expect(preview.body.messages[1].content).toContain('{{char}} paid $&');
+  });
+
+  it('keeps custom templates when applying the Korean target, including an empty draft', () => {
+    const prompts = { ...DEFAULT_SETTINGS.prompts, instruct: 'My template\n${instruction}\n${text}' };
+    const service = new AIService(baseConfig({ cardTargetLanguage: 'ko' }), baseSampler(), prompts);
+    const preview = service.previewOperationRequest('instruct', '', [], {
+      instruction: 'Keep {{user}} and the literal ${text} placeholder.',
+    });
+
+    expect(preview.body.messages[0].content).toContain('## Card Target Language');
+    expect(preview.body.messages[1].content).toBe('My template\nKeep {{user}} and the literal ${text} placeholder.\n');
+    expect(prompts.instruct).toBe('My template\n${instruction}\n${text}');
+  });
+
   it('throws when instruct has no instruction', () => {
     const service = new AIService(baseConfig(), baseSampler());
     expect(() => service.previewOperationRequest('instruct', 'text', [])).toThrow(

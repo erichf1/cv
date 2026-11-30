@@ -1,4 +1,5 @@
 import { Bot, MessageSquare } from 'lucide-react';
+import { useLocale } from '../../i18n';
 
 export type ChatMode = 'orion' | 'agent';
 
@@ -15,10 +16,11 @@ export function ChatModeSwitch({
   mode: ChatMode;
   onChange: (mode: ChatMode) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div
       role="group"
-      aria-label="Chat mode"
+      aria-label={t('Chat mode')}
       className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-bg p-0.5"
     >
       {MODES.map(({ id, label, hint, Icon }) => {

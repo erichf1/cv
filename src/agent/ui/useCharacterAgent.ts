@@ -91,11 +91,12 @@ export function useCharacterAgent(options: UseCharacterAgentOptions): UseCharact
       },
       getCustomContext,
       skills,
+      cardTargetLanguage: aiConfig.cardTargetLanguage,
       takeSnapshot,
       shouldReview: checkShouldReview,
       onPendingReview: forwardPendingReview,
     });
-  }, [getBook, getCustomContext, getSpec, persist, takeSnapshot, checkShouldReview, forwardPendingReview, skills]);
+  }, [getBook, getCustomContext, getSpec, persist, takeSnapshot, checkShouldReview, forwardPendingReview, skills, aiConfig.cardTargetLanguage]);
 
   const session = useAgentSession({
     aiConfig,

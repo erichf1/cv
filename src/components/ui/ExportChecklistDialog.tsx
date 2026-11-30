@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, ArrowRight } from 'lucide-react';
 import type { ExportCheckFinding, ExportCheckTarget } from '../../services/exportChecklist';
+import { useLocale } from '../../i18n';
 
 const MAX_ROWS = 8;
 
@@ -22,6 +23,7 @@ export function ExportChecklistDialog({
   onGoTo,
   onOpenCard,
 }: ExportChecklistDialogProps): React.ReactElement {
+  const { t } = useLocale();
   const onCancelRef = React.useRef(onCancel);
 
   React.useEffect(() => {
@@ -42,7 +44,7 @@ export function ExportChecklistDialog({
 
   const shown = findings.slice(0, MAX_ROWS);
   const hidden = findings.length - shown.length;
-  const title = `Before you export ${characterName.trim() || 'this character'}`;
+  const title = t('Before you export {name}', { name: characterName.trim() || t('this character') });
 
   return createPortal(
     <div
@@ -69,13 +71,13 @@ export function ExportChecklistDialog({
                   onClick={() => onGoTo(finding.target)}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent-soft"
                 >
-                  Go to
+                  {t('Go to')}
                   <ArrowRight className="h-3 w-3" />
                 </button>
               )}
             </li>
           ))}
-          {hidden > 0 && <li className="px-2 py-1 text-xs text-fg-muted">+{hidden} more</li>}
+          {hidden > 0 && <li className="px-2 py-1 text-xs text-fg-muted">+{hidden}{' '}{t('more')}</li>}
         </ul>
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button
@@ -83,7 +85,7 @@ export function ExportChecklistDialog({
             onClick={onCancel}
             className="rounded-xl border border-border px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg"
           >
-            Cancel
+            {t('Cancel')}
           </button>
           {onOpenCard && (
             <button
@@ -91,7 +93,7 @@ export function ExportChecklistDialog({
               onClick={onOpenCard}
               className="rounded-xl border border-border px-3 py-2 text-sm font-medium text-fg transition-colors hover:bg-hover"
             >
-              Open card
+              {t('Open card')}
             </button>
           )}
           <button
@@ -100,7 +102,7 @@ export function ExportChecklistDialog({
             autoFocus
             className="rounded-xl border bg-accent px-3 py-2 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90"
           >
-            Export anyway
+            {t('Export anyway')}
           </button>
         </div>
       </div>

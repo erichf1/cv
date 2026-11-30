@@ -1,3 +1,4 @@
+import { translate, type Translate } from '../../i18n';
 import type { AgentToolEvent } from './types';
 
 /** The notes after the name are written by `noteEntryState` / `noteUnknownFields` in hosts/lorebook/tools.ts. */
@@ -48,14 +49,14 @@ function parseOkGreeting(
   };
 }
 
-function greetingSlot(index: number, total: number): string {
-  return `greeting ${index} of ${total}`;
+function greetingSlot(t: Translate, index: number, total: number): string {
+  return t('greeting {index} of {total}', { index, total });
 }
 
-function failedToolLabel(toolName: string): string {
-  if (toolName === 'incomplete_action') return 'Incomplete action';
-  if (toolName === 'unknown_action') return 'Unknown action';
-  return `Couldn't ${toolName.replace(/_/g, ' ')}`;
+function failedToolLabel(t: Translate, toolName: string): string {
+  if (toolName === 'incomplete_action') return t('Incomplete action');
+  if (toolName === 'unknown_action') return t('Unknown action');
+  return t("Couldn't {tool}", { tool: toolName.replace(/_/g, ' ') });
 }
 
 function escapeRegExp(text: string): string {
@@ -69,9 +70,11 @@ function failedToolDetail(message: string, toolName: string): string {
   return detail.trim();
 }
 
-export function formatToolEvent(event: AgentToolEvent): string {
+const english: Translate = (source, values) => translate('en', source, values);
+
+export function formatToolEvent(event: AgentToolEvent, t: Translate = english): string {
   if (!event.ok) {
-    const label = failedToolLabel(event.toolName);
+    const label = failedToolLabel(t, event.toolName);
     const detail = failedToolDetail(event.message, event.toolName);
     if (!detail || detail === label) return label;
     return `${label}: ${detail}`;
@@ -79,7 +82,7 @@ export function formatToolEvent(event: AgentToolEvent): string {
 
   if (event.toolName === 'replace_in_field') {
     const parsed = parseOkField(event.message);
-    if (parsed?.replaced != null) return `Replaced ${parsed.replaced} in ${parsed.label}`;
+    if (parsed?.replaced != null) return t('Replaced {count} in {label}', { count: parsed.replaced, label: t(parsed.label) });
   }
 
   if (event.toolName === 'update_field' || event.toolName === 'append_to_field') {
@@ -87,8 +90,8 @@ export function formatToolEvent(event: AgentToolEvent): string {
     if (parsed) {
       const verb = event.toolName === 'append_to_field' ? 'Appended to' : 'Updated';
       return parsed.tokens != null
-        ? `${verb} ${parsed.label} (${parsed.tokens} tokens)`
-        : `${verb} ${parsed.label}`;
+        ? t('{verb} {label} ({tokens} tokens)', { verb: t(verb), label: t(parsed.label), tokens: parsed.tokens })
+        : t('{verb} {label}', { verb: t(verb), label: t(parsed.label) });
     }
   }
 
@@ -97,17 +100,17 @@ export function formatToolEvent(event: AgentToolEvent): string {
     if (match) {
       const hits = match[1];
       const places = match[2];
-      return `Replaced ${hits} in ${places} ${places === '1' ? 'place' : 'places'}`;
+      return t('Replaced {hits} in {places} {unit}', { hits, places, unit: places === '1' ? 'place' : 'places' });
     }
   }
 
   if (event.toolName === 'update_book_settings') {
-    return isNoChangeWrite(event) ? 'No change to book settings' : 'Updated book settings';
+    return t(isNoChangeWrite(event) ? 'No change to book settings' : 'Updated book settings');
   }
 
   if (event.toolName === 'move_greeting') {
     const match = /^ok moved greeting (\d+) → (\d+)/.exec(event.message);
-    if (match) return `Moved greeting ${match[1]} to ${match[2]}`;
+    if (match) return t('Moved greeting {from} to {to}', { from: match[1], to: match[2] });
   }
 
   if (
@@ -120,24 +123,24 @@ export function formatToolEvent(event: AgentToolEvent): string {
     if (parsed) {
       if (event.toolName === 'replace_in_entry' || parsed.replaced != null) {
         return parsed.replaced != null
-          ? `Replaced ${parsed.replaced} in “${parsed.name}” (#${parsed.id})`
-          : `Replaced in “${parsed.name}” (#${parsed.id})`;
+          ? t('Replaced {count} in “{name}” (#{id})', { count: parsed.replaced, name: parsed.name, id: parsed.id })
+          : t('Replaced in “{name}” (#{id})', { name: parsed.name, id: parsed.id });
       }
-      if (parsed.noChange) return `No change to “${parsed.name}” (#${parsed.id})`;
+      if (parsed.noChange) return t('No change to “{name}” (#{id})', { name: parsed.name, id: parsed.id });
       const verb =
         event.toolName === 'update_entry'
           ? 'Updated'
           : event.toolName === 'delete_entry'
             ? 'Deleted'
             : 'Added';
-      return `${verb} “${parsed.name}” (#${parsed.id})`;
+      return t('{verb} “{name}” (#{id})', { verb: t(verb), name: parsed.name, id: parsed.id });
     }
   }
 
   if (event.toolName === 'replace_in_greeting') {
     const parsed = parseOkGreeting(event.message);
     if (parsed?.replaced != null) {
-      return `Replaced ${parsed.replaced} in ${greetingSlot(parsed.index, parsed.total)}`;
+      return t('Replaced {count} in {label}', { count: parsed.replaced, label: greetingSlot(t, parsed.index, parsed.total) });
     }
   }
 
@@ -145,7 +148,7 @@ export function formatToolEvent(event: AgentToolEvent): string {
     const parsed = parseOkGreeting(event.message);
     if (parsed) {
       const verb = event.toolName === 'add_greeting' ? 'Added' : 'Updated';
-      return `${verb} ${greetingSlot(parsed.index, parsed.total)}`;
+      return t('{verb} {label}', { verb: t(verb), label: greetingSlot(t, parsed.index, parsed.total) });
     }
   }
 
@@ -154,76 +157,72 @@ export function formatToolEvent(event: AgentToolEvent): string {
     if (match) {
       const index = Number(match[1]);
       const remaining = match[2];
-      return `Deleted greeting ${index} (${remaining} remaining)`;
+      return t('Deleted greeting {index} ({remaining} remaining)', { index, remaining });
     }
   }
 
-  return lookupLabel(event.toolName, event.message) ?? event.message;
+  return lookupLabel(t, event.toolName, event.message) ?? event.message;
 }
 
-function plural(count: string, one: string, many: string): string {
-  return `${count} ${count === '1' ? one : many}`;
-}
-
-function searchLabel(message: string): string {
+function searchLabel(t: Translate, message: string): string {
   const match = /^(\d+) match(?:es)?(?: in \d+ places?)? for (".*")$/.exec(message);
-  if (!match) return 'Searched';
+  if (!match) return t('Searched');
   let query: string;
   try {
     query = JSON.parse(match[2]) as string;
   } catch {
-    return 'Searched';
+    return t('Searched');
   }
-  const hits = match[1] === '0' ? 'no matches' : plural(match[1], 'match', 'matches');
-  return `Searched “${query}” (${hits})`;
+  const hits = match[1] === '0' ? t('no matches') : t('{count} {unit}', { count: match[1], unit: match[1] === '1' ? t('match') : t('matches') });
+  return t('Searched “{query}” ({hits})', { query, hits });
 }
 
 /** Lookup headers are the first line of each tool's result, as kept by `compactToolResultMessage`. */
-function lookupLabel(toolName: string, message: string): string | null {
+function lookupLabel(t: Translate, toolName: string, message: string): string | null {
   switch (toolName) {
     case 'list_fields':
-      return 'Listed fields';
+      return t('Listed fields');
     case 'read_field': {
       const match = /^\S+ \((.+?)\) — /.exec(message);
-      return match ? `Read ${match[1]}` : 'Read a field';
+      return match ? t('Read {label}', { label: t(match[1]) }) : t('Read a field');
     }
     case 'list_greetings': {
       const match = /^Alternate greetings \((\d+)\)/.exec(message);
-      return match ? `Listed ${plural(match[1], 'alternate greeting', 'alternate greetings')}` : 'Listed alternate greetings';
+      return match ? t('Listed {count} alternate greeting{suffix}', { count: match[1], suffix: match[1] === '1' ? '' : 's' }) : t('Listed alternate greetings');
     }
     case 'read_greeting': {
       const parsed = /^greeting (\d+)\/(\d+)/.exec(message);
-      return parsed ? `Read ${greetingSlot(Number(parsed[1]), Number(parsed[2]))}` : 'Read a greeting';
+      return parsed ? t('Read {label}', { label: greetingSlot(t, Number(parsed[1]), Number(parsed[2])) }) : t('Read a greeting');
     }
     case 'list_entries': {
       const match = /^(\d+)\s/.exec(message);
-      return match ? `Listed ${plural(match[1], 'entry', 'entries')}` : 'Listed entries';
+      return match ? t('Listed {count} {unit}', { count: match[1], unit: t(match[1] === '1' ? 'entry' : 'entries') }) : t('Listed entries');
     }
     case 'read_entry': {
       const match = /^#(\d+)\s+(.+)$/.exec(message);
-      return match ? `Read “${match[2]}” (#${match[1]})` : 'Read an entry';
+      return match ? t('Read “{name}” (#{id})', { name: match[2], id: match[1] }) : t('Read an entry');
     }
     case 'search':
-      return searchLabel(message);
+      return searchLabel(t, message);
     case 'audit_card':
-      return 'Checked the card';
+      return t('Checked the card');
     case 'audit_book':
-      return 'Checked the book';
+      return t('Checked the book');
     case 'read_recursion':
-      return 'Read the recursion map';
+      return t('Read the recursion map');
     case 'test_keys':
-      return 'Tested keys';
+      return t('Tested keys');
     case 'suggest_names': {
       const match = /^suggest_names: (\d+) /.exec(message);
-      return match ? `Suggested ${plural(match[1], 'name', 'names')}` : 'Suggested names';
+      return match ? t('Suggested {count} name{suffix}', { count: match[1], suffix: match[1] === '1' ? '' : 's' }) : t('Suggested names');
     }
     case 'suggest_places': {
       const match = /^suggest_places: (\d+) /.exec(message);
-      return match ? `Suggested ${plural(match[1], 'place', 'places')}` : 'Suggested places';
+      return match ? t('Suggested {count} place{suffix}', { count: match[1], suffix: match[1] === '1' ? '' : 's' }) : t('Suggested places');
     }
     case 'read_skill': {
       const match = /^Skill: (.+)$/.exec(message);
-      return match ? `Used skill “${match[1].trim()}”` : 'Used a skill';
+      return match ? t('Used skill “{name}”', { name: match[1].trim() }) : t('Used a skill');
     }
     default:
       return null;

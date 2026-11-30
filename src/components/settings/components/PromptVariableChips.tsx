@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, Check, Plus } from 'lucide-react';
 import { insertTextUndoable } from './insertTextUndoable';
+import { useLocale } from '../../../i18n';
 
 export interface PromptVariable {
   key: string;
@@ -19,6 +20,7 @@ export const PromptVariableChips: React.FC<{
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onChange: (value: string) => void;
 }> = ({ variables, value, textareaRef, onChange }) => {
+  const { t } = useLocale();
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
   if (variables.length === 0) return null;
@@ -91,14 +93,14 @@ export const PromptVariableChips: React.FC<{
               onBlur={() => setActiveKey(null)}
               title={
                 present
-                  ? `${v.description} Already in the prompt; click to find it.`
-                  : `${v.description} Click to insert ${promptVariableToken(v.key)} at the cursor.`
+                  ? t('{description} Already in the prompt; click to find it.', { description: t(v.description) })
+                  : t('{description} Click to insert {value2} at the cursor.', { description: t(v.description), value2: promptVariableToken(v.key) })
               }
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition-colors ${tone}`}
             >
               <Icon className="w-3 h-3 shrink-0" />
-              {v.label}
-              {v.required && <span className="sr-only">(required)</span>}
+              {t(v.label)}
+              {v.required && <span className="sr-only">{t('(required)')}</span>}
             </button>
           );
         })}
@@ -106,7 +108,7 @@ export const PromptVariableChips: React.FC<{
       {/* Every message shares one grid cell so the line keeps the tallest one's height while hovering. */}
       <div className="mt-1.5 grid text-xs text-fg-muted">
         <p className={`col-start-1 row-start-1 ${activeKey ? 'invisible' : ''}`} aria-hidden={!!activeKey}>
-          Click a variable to insert it at the cursor, or to find it if the prompt already uses it.
+          {t('Click a variable to insert it at the cursor, or to find it if the prompt already uses it.')}
         </p>
         {variables.map((v) => (
           <p
@@ -114,15 +116,15 @@ export const PromptVariableChips: React.FC<{
             className={`col-start-1 row-start-1 ${v.key === activeKey ? '' : 'invisible'}`}
             aria-hidden={v.key !== activeKey}
           >
-            <span className="font-semibold text-fg">{v.label}</span>
-            {v.required ? ' (required)' : ' (optional)'}: {v.description}
+            <span className="font-semibold text-fg">{t(v.label)}</span>
+            {v.required ? t(' (required)') : t(' (optional)')}: {t(v.description)}
           </p>
         ))}
       </div>
       {missing.map((v) => (
         <p key={v.key} className="mt-1 text-xs text-danger flex items-start gap-1">
           <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
-          Missing {v.label}. Click its chip to add it.
+          {t('Missing')}{' '}{t(v.label)}{t('. Click its chip to add it.')}
         </p>
       ))}
     </div>

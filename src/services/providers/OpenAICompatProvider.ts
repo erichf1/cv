@@ -3,6 +3,8 @@
  * @module @services/providers/OpenAICompatProvider
  */
 
+import { normalizeBaseUrl } from '../../utils/aiBaseUrl';
+import type { AIConfig } from '../../db/characterTypes';
 import type {
   IProviderAdapter,
   FetchModelsOptions,
@@ -13,14 +15,9 @@ import type {
 /**
  * OpenAI-compatible models list response
  */
-interface ModelsResponse {
-  object: string;
-  data: Array<{
-    id: string;
-    object: string;
-    created: number;
-    owned_by: string;
-  }>;
+interface CatalogModel {
+  id: string;
+  type?: string | null;
 }
 
 /**
@@ -32,23 +29,22 @@ export class OpenAICompatProvider implements IProviderAdapter {
   /**
    * This is the fallback provider - matches any URL
    */
-  matches(): boolean {
-    return true;
+  matches(baseUrl: string): boolean {
+    return typeof baseUrl === 'string';
   }
 
-  /**
-   * Normalize base URL (remove trailing slashes)
-   */
-  private normalizeBaseUrl(baseUrl: string): string {
-    return baseUrl.replace(/\/$/, '');
+  protected getModelHeaders(baseUrl: string, options: FetchModelsOptions): Record<string, string>;
+  protected getModelHeaders(): Record<string, string> {
+    return {};
   }
 
   /**
    * Get headers for API requests
    */
-  private getHeaders(apiKey: string): Record<string, string> {
+  private getHeaders(apiKey: string, baseUrl: string, options: FetchModelsOptions): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      ...this.getModelHeaders(baseUrl, options),
     };
 
     if (apiKey) {
@@ -66,11 +62,20 @@ export class OpenAICompatProvider implements IProviderAdapter {
     apiKey: string,
     options: FetchModelsOptions = {}
   ): Promise<ExtendedAIModelInfo[]> {
-    const normalizedUrl = this.normalizeBaseUrl(baseUrl);
+    const models = await this.fetchCatalog(baseUrl, apiKey, options);
+    return models.map(({ id }) => ({ id, name: id }));
+  }
+
+  protected async fetchCatalog(
+    baseUrl: string,
+    apiKey: string,
+    options: FetchModelsOptions,
+  ): Promise<CatalogModel[]> {
+    const normalizedUrl = normalizeBaseUrl(baseUrl);
 
     const response = await fetch(`${normalizedUrl}/models`, {
       method: 'GET',
-      headers: this.getHeaders(apiKey),
+      headers: this.getHeaders(apiKey, normalizedUrl, options),
       signal: options.signal,
     });
 
@@ -84,19 +89,13 @@ export class OpenAICompatProvider implements IProviderAdapter {
       throw new Error(`Failed to fetch models: ${response.statusText || `HTTP ${response.status}`}`);
     }
 
-    const data = (await response.json()) as ModelsResponse;
+    const data = (await response.json()) as { data?: CatalogModel[] };
 
     if (!Array.isArray(data.data)) {
       throw new Error('Invalid response format: expected data array');
     }
 
-    const models: ExtendedAIModelInfo[] = data.data.map((model) => ({
-      id: model.id,
-      name: model.id,
-    }));
-
-    // Sort models alphabetically by ID
-    return models.sort((a, b) => a.id.localeCompare(b.id));
+    return data.data.sort((a, b) => a.id.localeCompare(b.id));
   }
 
   /**
@@ -127,6 +126,7 @@ export class OpenAICompatProvider implements IProviderAdapter {
   /**
    * No extra headers for generic OpenAI-compatible APIs
    */
+  getChatHeaders(config: AIConfig, sessionId?: string): Record<string, string>;
   getChatHeaders(): Record<string, string> {
     return {};
   }

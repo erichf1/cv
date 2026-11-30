@@ -24,6 +24,7 @@ import { FieldInfoTip } from './lorebook/FieldInfoTip';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
 import type { LorebookAttachmentControls } from './lorebook/types';
+import { useLocale } from '../../i18n';
 
 const ATTACH_HELP =
   'One library book per character. Once this lorebook matches the linked book, saved edits here update the linked book and every linked character. Open in vault writes this lorebook to the linked book (or creates one), then opens it. Edits in the library update every linked character. Linking asks to copy entries onto the character: Replace swaps out what\'s already there, Merge adds them after it and unlinks the book.';
@@ -78,6 +79,7 @@ export function LorebookAttachmentProvider({
   onMenuOpen?: () => void;
   children: React.ReactNode;
 }): React.ReactElement {
+  const { t } = useLocale();
   const { lorebookListItems, openLorebook } = useLorebookContext();
   const { flushPendingSaves } = useCharacterEditorContext();
   const [resolved, setResolved] = useState<ResolvedLorebookAttachment[]>([]);
@@ -315,14 +317,14 @@ export function LorebookAttachmentProvider({
         console.error('Failed to open lorebook in vault:', err);
         showEphemeralToast({
           type: 'error',
-          title: 'Could not open vault lorebook',
-          message: err instanceof Error ? err.message : 'Could not open the vault lorebook.',
+          title: t('Could not open vault lorebook'),
+          message: err instanceof Error ? err.message : t('Could not open the vault lorebook.'),
         });
       } finally {
         if (mountedRef.current) setBusy(false);
       }
     },
-    [busy, pushEmbeddedAndOpen],
+    [busy, pushEmbeddedAndOpen, t],
   );
 
   const handleOpenInVault = useCallback(async () => {
@@ -336,8 +338,8 @@ export function LorebookAttachmentProvider({
         console.error('Failed to open lorebook in vault:', err);
         showEphemeralToast({
           type: 'error',
-          title: 'Could not open vault lorebook',
-          message: err instanceof Error ? err.message : 'Could not open the vault lorebook.',
+          title: t('Could not open vault lorebook'),
+          message: err instanceof Error ? err.message : t('Could not open the vault lorebook.'),
         });
       } finally {
         if (mountedRef.current) setBusy(false);
@@ -374,8 +376,8 @@ export function LorebookAttachmentProvider({
       console.error('Failed to open lorebook in vault:', err);
       showEphemeralToast({
         type: 'error',
-        title: 'Could not create vault lorebook',
-        message: err instanceof Error ? err.message : 'Could not create or open the vault lorebook.',
+        title: t('Could not create vault lorebook'),
+        message: err instanceof Error ? err.message : t('Could not create or open the vault lorebook.'),
       });
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -390,6 +392,7 @@ export function LorebookAttachmentProvider({
     openLorebook,
     characterId,
     requestConfirm,
+    t,
   ]);
 
   const handleCopy = useCallback(
@@ -452,7 +455,7 @@ export function LorebookAttachmentProvider({
             <div
               ref={menuRef}
               role="dialog"
-              aria-label="Attached lorebook"
+              aria-label={t('Attached lorebook')}
               className="fixed z-9999 w-80 max-w-[min(20rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-xl"
               style={{ top: menuPos.top, left: menuPos.left }}
             >
@@ -465,7 +468,7 @@ export function LorebookAttachmentProvider({
         open={pendingConfirm !== null}
         title={pendingConfirm?.title ?? ''}
         message={pendingConfirm?.message ?? ''}
-        confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+        confirmLabel={pendingConfirm?.confirmLabel ?? t('Confirm')}
         variant={pendingConfirm?.variant ?? 'default'}
         secondaryLabel={pendingConfirm?.secondaryLabel}
         onConfirm={() => resolvePendingConfirm('confirm')}
@@ -477,6 +480,7 @@ export function LorebookAttachmentProvider({
 }
 
 export function LorebookAttachmentButton(): React.ReactElement | null {
+  const { t } = useLocale();
   const api = useContext(AttachmentContext);
   if (!api) return null;
 
@@ -505,8 +509,8 @@ export function LorebookAttachmentButton(): React.ReactElement | null {
       }`}
       aria-expanded={menuOpen}
       aria-haspopup="dialog"
-      aria-label={attached && !attached.missing ? `Attached: ${label}` : attached?.missing ? 'Missing lorebook' : 'Attach lorebook'}
-      title={attached && !attached.missing ? `Attached: ${label}` : 'Attached lorebook'}
+      aria-label={attached && !attached.missing ? t('Attached: {label}', { label }) : attached?.missing ? t('Missing lorebook') : t('Attach lorebook')}
+      title={attached && !attached.missing ? t('Attached: {label}', { label }) : t('Attached lorebook')}
     >
       <Link2 className="h-3.5 w-3.5 shrink-0" />
       <span className="hidden min-w-0 truncate md:inline">{label}</span>
@@ -518,6 +522,7 @@ export function LorebookAttachmentButton(): React.ReactElement | null {
 }
 
 function AttachmentPanel(): React.ReactElement | null {
+  const { t } = useLocale();
   const api = useContext(AttachmentContext);
   if (!api) return null;
 
@@ -540,8 +545,8 @@ function AttachmentPanel(): React.ReactElement | null {
     <div className="flex flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-center gap-1">
-          <p className="text-sm font-semibold text-fg">Attached lorebook</p>
-          <FieldInfoTip text={ATTACH_HELP} label="About attached lorebooks" />
+          <p className="text-sm font-semibold text-fg">{t('Attached lorebook')}</p>
+          <FieldInfoTip text={t(ATTACH_HELP)} label={t('About attached lorebooks')} />
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <button
@@ -551,14 +556,14 @@ function AttachmentPanel(): React.ReactElement | null {
             className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 touch-manipulation"
             title={
               attached && !attached.missing
-                ? 'Write current lorebook to the attached vault book and open it'
+                ? t('Write current lorebook to the attached vault book and open it')
                 : canOpenInVault
-                  ? 'Create vault lorebook from embedded book and open it'
-                  : 'Add at least one entry before opening in the vault'
+                  ? t('Create vault lorebook from embedded book and open it')
+                  : t('Add at least one entry before opening in the vault')
             }
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Open in vault
+            {t('Open in vault')}
           </button>
           <button
             type="button"
@@ -567,7 +572,7 @@ function AttachmentPanel(): React.ReactElement | null {
             className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 touch-manipulation"
           >
             <Link2 className="h-3.5 w-3.5" />
-            {attached?.lorebookId ? 'Replace' : 'Attach'}
+            {attached?.lorebookId ? t('Replace') : t('Attach')}
           </button>
         </div>
       </div>
@@ -578,8 +583,8 @@ function AttachmentPanel(): React.ReactElement | null {
             {available.length === 0 ? (
               <p className="px-2 py-2 text-xs text-fg-muted">
                 {lorebookListItems.length === 0
-                  ? 'No lorebooks in the vault yet.'
-                  : 'No other lorebooks to switch to.'}
+                  ? t('No lorebooks in the vault yet.')
+                  : t('No other lorebooks to switch to.')}
               </p>
             ) : (
               available.map((item) => (
@@ -600,7 +605,7 @@ function AttachmentPanel(): React.ReactElement | null {
         )}
 
         {!attached ? (
-          <p className="px-1 py-1 text-xs text-fg-subtle">None attached.</p>
+          <p className="px-1 py-1 text-xs text-fg-subtle">{t('None attached.')}</p>
         ) : (
           <div className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-2">
             <Book
@@ -608,12 +613,12 @@ function AttachmentPanel(): React.ReactElement | null {
             />
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium text-fg">
-                {attached.missing ? 'Missing lorebook' : attached.lorebook?.name || 'Untitled'}
+                {attached.missing ? t('Missing lorebook') : attached.lorebook?.name || t('Untitled')}
               </p>
               <p className="text-[11px] text-fg-muted">
                 {attached.missing
-                  ? 'Book was deleted from the vault'
-                  : `${formatEntryCount(attached.lorebook?.book.entries?.length ?? 0)} · vault link`}
+                  ? t('Book was deleted from the vault')
+                  : t('{value1} · vault link', { value1: formatEntryCount(attached.lorebook?.book.entries?.length ?? 0) })}
               </p>
             </div>
             {!attached.missing && attached.lorebook && (
@@ -623,7 +628,7 @@ function AttachmentPanel(): React.ReactElement | null {
                   onClick={() => handleCopy(attached.lorebookId)}
                   disabled={busy}
                   className="rounded-lg p-1.5 text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
-                  title="Copy into embedded character lorebook (replace or merge)"
+                  title={t('Copy into embedded character lorebook (replace or merge)')}
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </button>
@@ -632,7 +637,7 @@ function AttachmentPanel(): React.ReactElement | null {
                   onClick={() => handleOpen(attached.lorebookId)}
                   disabled={busy}
                   className="rounded-lg p-1.5 text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
-                  title="Write current lorebook to the attached vault book and open it"
+                  title={t('Write current lorebook to the attached vault book and open it')}
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                 </button>
@@ -643,7 +648,7 @@ function AttachmentPanel(): React.ReactElement | null {
               onClick={handleDetach}
               disabled={busy}
               className="rounded-lg p-1.5 text-fg-muted hover:bg-danger-soft hover:text-danger disabled:opacity-50"
-              title="Detach"
+              title={t('Detach')}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -661,6 +666,7 @@ export function DeleteEmbeddedLorebookButton({
   entryCount: number;
   onDelete: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const api = useContext(AttachmentContext);
   const [isConfirming, setIsConfirming] = useState(false);
 
@@ -695,15 +701,15 @@ export function DeleteEmbeddedLorebookButton({
         type="button"
         onClick={handleClick}
         className="flex w-full items-center justify-center gap-2 rounded-lg border border-danger/30 px-2.5 py-2 text-xs font-medium text-danger transition-colors hover:bg-danger-soft touch-manipulation"
-        title="Delete the entire lorebook"
+        title={t('Delete the entire lorebook')}
       >
         <Trash2 className="h-3.5 w-3.5" />
-        Delete Lorebook
+        {t('Delete Lorebook')}
       </button>
       <ConfirmDialog
         open={isConfirming}
-        title="Delete this lorebook?"
-        message={`${entryClause}${linkClause} This cannot be undone.`}
+        title={t('Delete this lorebook?')}
+        message={t('{entryClause}{linkClause} This cannot be undone.', { entryClause, linkClause })}
         variant="danger"
         onConfirm={handleConfirm}
         onCancel={() => setIsConfirming(false)}

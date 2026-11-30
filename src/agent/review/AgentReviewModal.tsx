@@ -27,6 +27,7 @@ import {
 import { SettingList } from '../../components/history/SnapshotChangeList';
 import { countApproved, defaultDecisions, formatGreetingsForEdit, greetingsEditSeparator } from './diff';
 import type { AgentReviewChange, ReviewDecision, ReviewDecisions } from './types';
+import { useLocale } from '../../i18n';
 
 interface AgentReviewModalProps {
   changes: AgentReviewChange[];
@@ -114,6 +115,7 @@ function changeTextPair(change: AgentReviewChange): TextPair | null {
 const REVIEW_LABELS: DiffLabels = { before: 'Original', after: 'Agent' };
 
 function GreetingsStat({ before, after }: { before: string[]; after: string[] }): React.ReactElement | null {
+  const { t } = useLocale();
   const added = Math.max(0, after.length - before.length);
   const removed = Math.max(0, before.length - after.length);
   if (added === 0 && removed === 0) return null;
@@ -121,12 +123,12 @@ function GreetingsStat({ before, after }: { before: string[]; after: string[] })
     <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold">
       {added > 0 && (
         <span className="rounded bg-success-soft px-1.5 py-0.5 text-success-soft-fg">
-          +{added} greeting{added === 1 ? '' : 's'}
+          +{added}{' '}{t('greeting')}{added === 1 ? '' : 's'}
         </span>
       )}
       {removed > 0 && (
         <span className="rounded bg-danger-soft px-1.5 py-0.5 text-danger-soft-fg">
-          −{removed} greeting{removed === 1 ? '' : 's'}
+          −{removed}{' '}{t('greeting')}{removed === 1 ? '' : 's'}
         </span>
       )}
     </span>
@@ -146,6 +148,7 @@ function GreetingBlock({
   badgeClassName?: string;
   accent?: boolean;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div
       className={`rounded-lg border p-2.5 ${
@@ -153,7 +156,7 @@ function GreetingBlock({
       }`}
     >
       <p className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-fg-subtle">
-        Greeting #{index + 1}
+        {t('Greeting #')}{index + 1}
         {badge && (
           <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeClassName ?? ''}`}>
             {badge}
@@ -161,13 +164,14 @@ function GreetingBlock({
         )}
       </p>
       <div className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-fg">
-        {text || <span className="italic text-fg-subtle">(empty)</span>}
+        {text || <span className="italic text-fg-subtle">{t('(empty)')}</span>}
       </div>
     </div>
   );
 }
 
 function GreetingsListView({ before, after }: { before: string[]; after: string[] }): React.ReactElement {
+  const { t } = useLocale();
   const isAppend =
     after.length > before.length && before.every((greeting, index) => greeting === after[index]);
   const isTruncate =
@@ -177,7 +181,7 @@ function GreetingsListView({ before, after }: { before: string[]; after: string[
     if (total <= MAX_RENDERED_GREETINGS) return null;
     return (
       <p className="rounded-lg border border-border bg-bg p-2.5 text-xs italic text-fg-subtle">
-        …and {total - MAX_RENDERED_GREETINGS} more (approve to keep them; edit to prune).
+        {t('…and')}{' '}{total - MAX_RENDERED_GREETINGS}{' '}{t('more (approve to keep them; edit to prune).')}
       </p>
     );
   };
@@ -186,11 +190,11 @@ function GreetingsListView({ before, after }: { before: string[]; after: string[
       <div className="min-w-0 space-y-2">
         <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
           <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-fg-subtle" />
-          Original · {before.length} greeting{before.length === 1 ? '' : 's'}
+          {t('Original ·')}{' '}{before.length}{' '}{t('greeting')}{before.length === 1 ? '' : 's'}
         </p>
         {before.length === 0 && (
           <p className="rounded-lg border border-border bg-bg p-2.5 text-xs italic text-fg-subtle">
-            (no greetings)
+            {t('(no greetings)')}
           </p>
         )}
         {before.slice(0, MAX_RENDERED_GREETINGS).map((greeting, index) => (
@@ -207,11 +211,11 @@ function GreetingsListView({ before, after }: { before: string[]; after: string[
       <div className="min-w-0 space-y-2">
         <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
           <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-accent" />
-          Agent · {after.length} greeting{after.length === 1 ? '' : 's'}
+          {t('Agent ·')}{' '}{after.length}{' '}{t('greeting')}{after.length === 1 ? '' : 's'}
         </p>
         {after.length === 0 && (
           <p className="rounded-lg border border-border bg-bg p-2.5 text-xs italic text-fg-subtle">
-            (no greetings)
+            {t('(no greetings)')}
           </p>
         )}
         {after.slice(0, MAX_RENDERED_GREETINGS).map((greeting, index) => (
@@ -249,6 +253,7 @@ function ChangeRow({
   onEditText,
   onEditKeys,
 }: ChangeRowProps): React.ReactElement {
+  const { t } = useLocale();
   const [isEditing, setIsEditing] = useState(false);
   const { label, detail } = changeTitle(change);
   const pair = useMemo(() => changeTextPair(change), [change]);
@@ -307,8 +312,8 @@ function ChangeRow({
             className={`rounded-lg p-1.5 transition-colors ${
               isEditing ? 'bg-accent text-accent-fg' : 'text-fg-subtle hover:bg-hover hover:text-fg'
             }`}
-            title={isEditing ? 'Stop editing' : 'Edit proposed text'}
-            aria-label={isEditing ? `Stop editing ${label}` : `Edit proposed ${label}`}
+            title={isEditing ? t('Stop editing') : t('Edit proposed text')}
+            aria-label={isEditing ? t('Stop editing {label}', { label }) : t('Edit proposed {label}', { label })}
             aria-pressed={isEditing}
           >
             <Pencil className="h-3.5 w-3.5" />
@@ -318,7 +323,7 @@ function ChangeRow({
           type="button"
           onClick={() => onApproveChange(!decision.approved)}
           aria-pressed={decision.approved}
-          aria-label={decision.approved ? `Deny ${label}` : `Approve ${label}`}
+          aria-label={decision.approved ? t('Deny {label}', { label }) : t('Approve {label}', { label })}
           className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
             decision.approved
               ? 'border-success/40 bg-success-soft text-success-soft-fg'
@@ -326,7 +331,7 @@ function ChangeRow({
           }`}
         >
           {decision.approved ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
-          {decision.approved ? 'Approved' : 'Denied'}
+          {decision.approved ? t('Approved') : t('Denied')}
         </button>
       </div>
 
@@ -335,10 +340,10 @@ function ChangeRow({
           {(change.kind === 'entry-added' || change.kind === 'entry-updated') && (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               <p className="truncate text-[11px] text-fg-subtle">
-                Keys: {(change.kind === 'entry-added' ? change.keys : change.beforeKeys).join(', ') || '—'}
+                {t('Keys:')}{' '}{(change.kind === 'entry-added' ? change.keys : change.beforeKeys).join(', ') || '—'}
               </p>
               <p className="truncate text-[11px] text-fg-subtle">
-                <span className="font-semibold text-accent">Agent keys: </span>
+                <span className="font-semibold text-accent">{t('Agent keys:')}{' '}</span>
                 {(decision.editedKeys ?? entryProposedKeys(change)).join(', ') || '—'}
               </p>
             </div>
@@ -349,9 +354,9 @@ function ChangeRow({
                 <input
                   value={(decision.editedKeys ?? entryProposedKeys(change)).join(', ')}
                   onChange={(e) => onEditKeys(e.target.value)}
-                  placeholder="Keys, comma separated"
+                  placeholder={t('Keys, comma separated')}
                   className="w-full rounded-lg border border-accent/40 bg-bg px-2.5 py-1.5 text-xs text-fg outline-none focus:ring-2 focus:ring-accent/30"
-                  aria-label={`Edited keys for ${label}`}
+                  aria-label={t('Edited keys for {label}', { label })}
                 />
               )}
               <textarea
@@ -359,11 +364,11 @@ function ChangeRow({
                 onChange={(e) => onEditText(e.target.value)}
                 rows={change.kind === 'field' || change.kind === 'greeting' ? 6 : 8}
                 className="w-full rounded-lg border border-accent/40 bg-bg p-2.5 text-xs leading-relaxed text-fg outline-none focus:ring-2 focus:ring-accent/30"
-                aria-label={`Edited ${label}`}
+                aria-label={t('Edited {label}', { label })}
               />
               {change.kind === 'greetings' && (
                 <p className="text-[11px] text-fg-subtle">
-                  Separate greetings with a line containing only {greetingsEditSeparator(change.after)}.
+                  {t('Separate greetings with a line containing only')}{' '}{greetingsEditSeparator(change.after)}.
                 </p>
               )}
             </div>
@@ -398,6 +403,7 @@ export function AgentReviewModal({
   onDiscard,
   onMinimize,
 }: AgentReviewModalProps): React.ReactElement {
+  const { t } = useLocale();
   const [decisions, setDecisions] = useState<ReviewDecisions>(() => defaultDecisions(changes));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(changes.slice(0, 1).map((change) => change.id)),
@@ -516,18 +522,18 @@ export function AgentReviewModal({
           </span>
           <div className="min-w-0 flex-1">
             <h2 id="agent-review-title" className="truncate text-base font-bold text-fg">
-              Review agent edits
+              {t('Review agent edits')}
             </h2>
             <p className="text-xs text-fg-muted">
-              {approvedCount} of {changes.length} approved · nothing is applied until you confirm
+              {approvedCount}{' '}{t('of')}{' '}{changes.length}{' '}{t('approved · nothing is applied until you confirm')}
             </p>
           </div>
           <button
             type="button"
             onClick={onMinimize}
             className="rounded-lg p-2 text-fg-muted transition-colors hover:bg-muted hover:text-fg"
-            aria-label="Minimize review (decide later)"
-            title="Decide later"
+            aria-label={t('Minimize review (decide later)')}
+            title={t('Decide later')}
           >
             <X className="h-5 w-5" />
           </button>
@@ -535,7 +541,7 @@ export function AgentReviewModal({
 
         <div className="flex shrink-0 items-center gap-1 border-b border-border bg-bg px-4 py-1.5 sm:px-5">
           <span className="mr-auto text-[11px] text-fg-subtle">
-            {changes.length} {changes.length === 1 ? 'edit' : 'edits'} proposed
+            {changes.length} {changes.length === 1 ? t('edit') : t('edits')}{' '}{t('proposed')}
           </span>
           <button
             type="button"
@@ -543,7 +549,7 @@ export function AgentReviewModal({
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           >
             <ChevronsUpDown className="h-3.5 w-3.5" />
-            Expand all
+            {t('Expand all')}
           </button>
           <button
             type="button"
@@ -551,26 +557,26 @@ export function AgentReviewModal({
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           >
             <ChevronsDownUp className="h-3.5 w-3.5" />
-            Collapse all
+            {t('Collapse all')}
           </button>
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 sm:p-5">
           {specChanges.length > 0 && (
-            <section aria-label="Character changes" className="space-y-2">
+            <section aria-label={t('Character changes')} className="space-y-2">
               {bookChanges.length > 0 && (
                 <h3 className="text-xs font-bold uppercase tracking-wider text-fg-muted">
-                  Character
+                  {t('Character')}
                 </h3>
               )}
               {renderSection(specChanges)}
             </section>
           )}
           {bookChanges.length > 0 && (
-            <section aria-label="Lorebook changes" className="space-y-2">
+            <section aria-label={t('Lorebook changes')} className="space-y-2">
               {specChanges.length > 0 && (
                 <h3 className="text-xs font-bold uppercase tracking-wider text-fg-muted">
-                  Lorebook
+                  {t('Lorebook')}
                 </h3>
               )}
               {renderSection(bookChanges)}
@@ -584,14 +590,14 @@ export function AgentReviewModal({
             onClick={approveAll}
             className="rounded-lg px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           >
-            Approve all
+            {t('Approve all')}
           </button>
           <button
             type="button"
             onClick={denyAll}
             className="rounded-lg px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           >
-            Deny all
+            {t('Deny all')}
           </button>
           <span className="flex-1" />
           {confirmDiscard ? (
@@ -601,7 +607,7 @@ export function AgentReviewModal({
                 onClick={() => setConfirmDiscard(false)}
                 className="rounded-lg px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
               >
-                Keep
+                {t('Keep')}
               </button>
               <button
                 type="button"
@@ -610,7 +616,7 @@ export function AgentReviewModal({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-danger px-4 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Confirm discard
+                {t('Confirm discard')}
               </button>
             </>
           ) : (
@@ -620,7 +626,7 @@ export function AgentReviewModal({
               disabled={isApplying}
               className="rounded-lg px-3 py-2 text-xs font-medium text-danger transition-colors hover:bg-danger-soft disabled:opacity-50"
             >
-              Discard all
+              {t('Discard all')}
             </button>
           )}
           <button
@@ -630,7 +636,7 @@ export function AgentReviewModal({
             className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
-            {isApplying ? 'Applying…' : `Apply ${approvedCount}`}
+            {isApplying ? t('Applying…') : t('Apply {approvedCount}', { approvedCount })}
           </button>
         </div>
       </div>

@@ -31,12 +31,18 @@ import {
 import { characterDb } from '../db/CharacterDatabase';
 import type { CharacterSection } from '../db/characterTypes';
 import { normalizeModelBinding, normalizePromptModelMap } from './resolveOperationConfig';
+import { normalizeEndpointModes } from '../utils/aiBaseUrl';
+import { normalizeCardTargetLanguage } from '../i18n/languages';
 
 /** Drop ephemeral UI-only fields so model catalogs never land in IndexedDB. */
 export function persistableAIConfig(aiConfig: AIConfig): AIConfig {
   return {
     ...DEFAULT_SETTINGS.ai,
     ...aiConfig,
+    cardTargetLanguage: normalizeCardTargetLanguage(aiConfig.cardTargetLanguage),
+    ...(aiConfig.endpointModesByBaseUrl && {
+      endpointModesByBaseUrl: normalizeEndpointModes(aiConfig.endpointModesByBaseUrl),
+    }),
     availableModels: [],
   };
 }
@@ -556,6 +562,7 @@ export class CharacterSettingsService {
       // Reset AI config to defaults (clears apiKey, baseUrl, modelId); saved preset names hold no secrets
       ai: {
         ...DEFAULT_SETTINGS.ai,
+        cardTargetLanguage: normalizeCardTargetLanguage(settings.ai?.cardTargetLanguage),
         customBaseUrlPresets: settings.ai?.customBaseUrlPresets ?? [],
       },
       // Keep sampler settings as they're not sensitive

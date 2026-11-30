@@ -1,5 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { useLocale } from '../../i18n';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -26,6 +27,7 @@ export function ConfirmDialog({
   onCancel,
   onSecondary,
 }: ConfirmDialogProps): React.ReactElement | null {
+  const { t } = useLocale();
   const onCancelRef = React.useRef(onCancel);
 
   React.useEffect(() => {
@@ -64,18 +66,18 @@ export function ConfirmDialog({
       <div
         role="alertdialog"
         aria-modal="true"
-        aria-label={title}
+        aria-label={t(title)}
         className="w-full max-w-sm rounded-2xl border border-border bg-surface p-5 shadow-xl"
       >
-        <h2 className="text-base font-semibold text-fg">{title}</h2>
-        <p className="mt-1 text-sm text-fg-muted">{message}</p>
+        <h2 className="text-base font-semibold text-fg">{t(title)}</h2>
+        <p className="mt-1 text-sm text-fg-muted">{t(message)}</p>
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
             className="rounded-xl border border-border px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg"
           >
-            {cancelLabel}
+            {t(cancelLabel)}
           </button>
           {secondaryLabel && onSecondary ? (
             <button
@@ -83,7 +85,7 @@ export function ConfirmDialog({
               onClick={onSecondary}
               className="rounded-xl border border-border px-3 py-2 text-sm font-medium text-fg transition-colors hover:bg-hover"
             >
-              {secondaryLabel}
+              {t(secondaryLabel)}
             </button>
           ) : null}
           <button
@@ -92,7 +94,7 @@ export function ConfirmDialog({
             autoFocus
             className={`rounded-xl border px-3 py-2 text-sm font-medium transition-opacity ${confirmClass}`}
           >
-            {confirmLabel}
+            {t(confirmLabel)}
           </button>
         </div>
       </div>

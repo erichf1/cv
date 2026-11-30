@@ -30,6 +30,7 @@ import type {
   CharacterLorebookAttachments,
   CharacterBook,
   StoredChatMessage,
+  StoredChatThread,
 } from './characterTypes';
 import { DEFAULT_CHARACTER_VAULT_SETTINGS, createEmptyCharacterBook } from './characterTypes';
 import { estimateCharacterCardTokens, estimateTokens } from '../services/AIService';
@@ -225,6 +226,7 @@ export class CharacterDatabase extends Dexie {
 
   /** Vault-local Orion/Agent transcripts (one row per message) */
   chatMessages!: Table<StoredChatMessage, string>;
+  chatThreads!: Table<StoredChatThread, [string, string, string]>;
 
   constructor() {
     super('character-vault-db');
@@ -498,6 +500,10 @@ export class CharacterDatabase extends Dexie {
             await indexTable.update(character.id, { createdAt: character.createdAt });
           });
       });
+
+    this.version(15).stores({
+      chatThreads: '[ownerType+ownerId+panel], [ownerType+ownerId]',
+    });
   }
 
   private async syncLorebookListIndex(lorebook: VaultLorebook): Promise<void> {
@@ -765,6 +771,7 @@ export class CharacterDatabase extends Dexie {
         this.characterCustomContext,
         this.characterLorebookAttachments,
         this.chatMessages,
+        this.chatThreads,
         this.storedImages,
         this.settings,
       ],
@@ -781,6 +788,7 @@ export class CharacterDatabase extends Dexie {
         await this.characterCustomContext.delete(id);
         await this.characterLorebookAttachments.delete(id);
         await this.chatMessages.where('[ownerType+ownerId]').equals(['character', id]).delete();
+        await this.chatThreads.where('[ownerType+ownerId]').equals(['character', id]).delete();
         const prefs = await this.settings.get('app-settings');
         if (prefs?.lastActiveCharacterId === id) {
           await this.settings.put({ ...prefs, lastActiveCharacterId: undefined });
@@ -1339,6 +1347,7 @@ export class CharacterDatabase extends Dexie {
         this.characterLorebookAttachments,
         this.lorebookCustomContext,
         this.chatMessages,
+        this.chatThreads,
       ],
       async () => {
         await this.lorebooks.delete(id);
@@ -1347,6 +1356,7 @@ export class CharacterDatabase extends Dexie {
         await this.lorebookSnapshotIndex.where('lorebookId').equals(id).delete();
         await this.lorebookCustomContext.delete(id);
         await this.chatMessages.where('[ownerType+ownerId]').equals(['lorebook', id]).delete();
+        await this.chatThreads.where('[ownerType+ownerId]').equals(['lorebook', id]).delete();
 
         // Drop attach references to this book
         const attachments = await this.characterLorebookAttachments.toArray();

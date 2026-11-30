@@ -1,5 +1,6 @@
 import React from 'react';
 import type { LorebookEntry } from '../../../db/characterTypes';
+import { useLocale } from '../../../i18n';
 
 function FlagChip({
   children,
@@ -22,15 +23,16 @@ function FlagChip({
 }
 
 export function RecursionFlagChips({ entry }: { entry: LorebookEntry }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <>
       {!entry.enabled && (
-        <FlagChip tone="warn">Disabled</FlagChip>
+        <FlagChip tone="warn">{t('Disabled')}</FlagChip>
       )}
-      {entry.constant && <FlagChip tone="accent">Constant</FlagChip>}
-      {entry.excludeRecursion && <FlagChip>Non-recursable</FlagChip>}
-      {entry.preventRecursion && <FlagChip>Prevent further</FlagChip>}
-      {entry.delayUntilRecursion && <FlagChip>Delay until recursion</FlagChip>}
+      {entry.constant && <FlagChip tone="accent">{t('Constant')}</FlagChip>}
+      {entry.excludeRecursion && <FlagChip>{t('Non-recursable')}</FlagChip>}
+      {entry.preventRecursion && <FlagChip>{t('Prevent further')}</FlagChip>}
+      {entry.delayUntilRecursion && <FlagChip>{t('Delay until recursion')}</FlagChip>}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { translateDocument as t } from '../../i18n/translateDocument';
 import { RangeSetBuilder, Transaction, type Extension } from '@codemirror/state';
 import {
   Decoration,
@@ -180,7 +181,7 @@ class SwatchWidget extends WidgetType {
     const input = document.createElement('input');
     input.type = 'color';
     input.className = 'cm-color-swatch-input';
-    input.title = 'Pick color';
+    input.title = t('Pick color');
     swatch.appendChild(input);
     this.paint(swatch);
     attachPicker(view, swatch, input);
@@ -195,7 +196,7 @@ class SwatchWidget extends WidgetType {
 
   private paint(swatch: HTMLElement): void {
     swatch.style.setProperty('--swatch-color', this.color);
-    swatch.querySelector('input')?.setAttribute('aria-label', `Pick color, now ${this.color}`);
+    swatch.querySelector('input')?.setAttribute('aria-label', t('Pick color, now {color}', { color: this.color }));
   }
 
   ignoreEvent(): boolean {

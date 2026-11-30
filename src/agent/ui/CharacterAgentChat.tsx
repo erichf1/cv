@@ -41,6 +41,7 @@ import { characterSuggestions } from './suggestions';
 import type { AgentToolTarget } from './types';
 import { useCharacterAgent, type PersistAgentCard } from './useCharacterAgent';
 import { useLeaveWarning } from './useLeaveWarning';
+import { useLocale } from '../../i18n';
 
 export interface CharacterAgentChatProps {
   aiConfig: AIConfig;
@@ -89,6 +90,7 @@ export function CharacterAgentChat({
   chatOwnerType,
   chatOwnerId,
 }: CharacterAgentChatProps): React.ReactElement {
+  const { t } = useLocale();
   const [review, setReview] = useState<CharacterReviewPayload | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [isApplyingReview, setIsApplyingReview] = useState(false);
@@ -256,9 +258,11 @@ export function CharacterAgentChat({
       ),
       contextLength: agentSampler.contextLength,
       skills,
+      cardTargetLanguage: aiConfig.cardTargetLanguage,
     });
   }, [
     aiConfig.modelId,
+    aiConfig.cardTargetLanguage,
     customContextCharLength,
     customContextIncluded,
     getBook,
@@ -372,10 +376,10 @@ export function CharacterAgentChat({
   return (
     <>
     <AIChatView
-      title="Character agent"
-      emptyTitle="Character agent"
+      title={t('Character agent')}
+      emptyTitle={t('Character agent')}
       emptyBody="Ask it to fill or revise this card from custom context. It writes spec fields, greetings, and the embedded lorebook. Use Snapshots if you need to roll back."
-      placeholder="Tell the agent what to write…"
+      placeholder={t('Tell the agent what to write…')}
       contextLabels={contextLabels}
       contextEmptyHint="Custom context is optional. Enable it in the AI Context panel to give the agent source notes."
       composerHint="Stop, then Send to retry · Writes go into this card"
@@ -423,7 +427,7 @@ export function CharacterAgentChat({
             <span className="text-xs">
               {session.busyAction
                 ? formatAgentBusyLabel(session.busyAction, getBook().entries)
-                : 'Working…'}
+                : t('Working…')}
             </span>
           </div>
           {aiConfig.showReasoning !== false ? (

@@ -22,6 +22,7 @@ import type {
 } from '../../db/characterTypes';
 import type { ModelProvider } from '../../services/providers';
 import type { StudioFavoriteRef } from '../../services/SettingsBackupService';
+import type { UILanguage } from '../../i18n/languages';
 
 export type SettingsTabId = 'ai' | 'sampler' | 'prompts' | 'studio' | 'workspace' | 'skills' | 'sections' | 'backup';
 
@@ -40,6 +41,7 @@ export interface SettingsDraft {
   toolbar: ToolbarConfig;
   agentModel: PromptModelBinding | undefined;
   showLuckyVortex: boolean;
+  uiLanguage: UILanguage;
   editorFontSize: number;
   markdownImageOpenLinks: boolean;
   defaultChatPanel: DefaultChatPanel;

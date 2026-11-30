@@ -20,6 +20,7 @@ import type { CharacterSection, SectionMeta } from '../../db/characterTypes';
 import { estimateTokens, BYTES_PER_TOKEN } from '../../services/AIService';
 import { estimateCustomContextTokensFromCharLength } from '../../services/CustomContextService';
 import { CustomContextBlock } from './CustomContextBlock';
+import { useLocale } from '../../i18n';
 
 const EXCLUDED_CONTEXT_SECTIONS = new Set([
   'image',
@@ -46,6 +47,7 @@ export function ContextPanel({
   isMobile = false,
   agentMode = false,
 }: ContextPanelProps): React.ReactElement {
+  const { t } = useLocale();
   const {
     currentCharacter,
     activeSection,
@@ -114,9 +116,11 @@ export function ContextPanel({
     return eligibleSections.filter(
       section =>
         section.label.toLowerCase().includes(query) ||
-        section.description.toLowerCase().includes(query)
+        section.description.toLowerCase().includes(query) ||
+        t(section.label).toLowerCase().includes(query) ||
+        t(section.description).toLowerCase().includes(query)
     );
-  }, [eligibleSections, searchQuery]);
+  }, [eligibleSections, searchQuery, t]);
 
   const activeSectionMeta = useMemo(
     () => CHARACTER_SECTIONS.find(s => s.id === activeSection),
@@ -254,7 +258,7 @@ export function ContextPanel({
       <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/50 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-4 h-4 text-fg-muted shrink-0" />
-          <h2 className="font-semibold text-fg truncate">AI Context</h2>
+          <h2 className="font-semibold text-fg truncate">{t('AI Context')}</h2>
           {((!agentMode && contextSections.length > 0) || customContextEnabled) && (
             <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-accent-soft text-accent shrink-0">
               {(agentMode ? 0 : contextSections.length) + (customContextEnabled ? 1 : 0)}
@@ -266,7 +270,7 @@ export function ContextPanel({
             type="button"
             onClick={onClose}
             className="p-1.5 text-fg-muted hover:text-accent hover:bg-accent-soft rounded-lg transition-colors shrink-0"
-            title="Close Context Panel"
+            title={t('Close Context Panel')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -276,7 +280,7 @@ export function ContextPanel({
       {/* Compact usage meter */}
       <div className="px-4 py-2.5 border-b border-border shrink-0 space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="text-fg-muted">{agentMode ? 'Custom' : 'Usage'}</span>
+          <span className="text-fg-muted">{agentMode ? t('Custom') : t('Usage')}</span>
           <div className="flex items-center gap-1.5">
             <span className={`font-medium tabular-nums ${usageColorClass}`}>
               {usageData.tokenCount.toLocaleString()} / {contextLimit.toLocaleString()}
@@ -284,13 +288,13 @@ export function ContextPanel({
             <div className="group relative">
               <Info className="w-3.5 h-3.5 text-fg-subtle cursor-help" />
               <div className="absolute top-full right-0 mt-2 w-56 p-2 bg-surface text-fg text-xs rounded-lg border border-border opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 shadow-lg">
-                <p className="font-medium mb-1">Token estimate</p>
-                <p>Text size in bytes ÷ {BYTES_PER_TOKEN} (rounded up).</p>
-                <p className="text-fg-subtle mt-1">Actual counts vary by model.</p>
+                <p className="font-medium mb-1">{t('Token estimate')}</p>
+                <p>{t('Text size in bytes ÷')}{' '}{BYTES_PER_TOKEN}{' '}{t('(rounded up).')}</p>
+                <p className="text-fg-subtle mt-1">{t('Actual counts vary by model.')}</p>
               </div>
             </div>
             {usageData.status === 'danger' && (
-              <span className="flex items-center gap-0.5 text-danger" title="Over limit">
+              <span className="flex items-center gap-0.5 text-danger" title={t('Over limit')}>
                 <AlertCircle className="w-3.5 h-3.5" />
               </span>
             )}
@@ -324,12 +328,11 @@ export function ContextPanel({
         <div className="flex-1 min-h-0 overflow-y-auto p-4">
           <div className="rounded-xl border border-border bg-muted/40 px-3 py-3 text-xs leading-relaxed text-fg-muted space-y-2">
             <p>
-              The agent reads this card itself. Section pins are for Orion and the
-              AI toolbar. They come back when you switch off Agent.
+              {t('The agent reads this card itself. Section pins are for {chat} and the AI toolbar. They come back when you switch off Agent.', { chat: 'Orion' })}
             </p>
             <p className="flex items-start gap-1.5 text-fg-subtle">
               <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              Custom context is always sent if enabled.
+              {t('Custom context is always sent if enabled.')}
             </p>
           </div>
         </div>
@@ -338,7 +341,7 @@ export function ContextPanel({
       <div className="px-4 py-3 border-b border-border shrink-0 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-fg-muted uppercase tracking-wide">
-            Selected
+            {t('Selected')}
           </span>
           {contextSections.length > 0 && (
             <button
@@ -346,14 +349,14 @@ export function ContextPanel({
               onClick={handleClearAll}
               className="text-xs text-fg-subtle hover:text-accent transition-colors"
             >
-              Clear all
+              {t('Clear all')}
             </button>
           )}
         </div>
 
         {contextSections.length === 0 && !canIncludeActive ? (
           <p className="text-xs text-fg-subtle italic">
-            Nothing selected. Pick sections below for Orion and the AI toolbar.
+            {t('Nothing selected. Pick sections below for {chat} and the AI toolbar.', { chat: 'Orion' })}
           </p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
@@ -362,12 +365,12 @@ export function ContextPanel({
                 key={section.id}
                 className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg text-xs font-medium bg-accent-soft text-accent border border-accent/30"
               >
-                {section.label}
+                {t(section.label)}
                 <button
                   type="button"
                   onClick={() => removeContextSection(section.id)}
                   className="p-0.5 rounded hover:bg-accent/20 transition-colors"
-                  title={`Remove ${section.label}`}
+                  title={t('Remove {label}', { label: t(section.label) })}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -378,10 +381,10 @@ export function ContextPanel({
                 type="button"
                 onClick={() => addContextSection(activeSection)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-medium border border-dashed border-border-strong text-fg-muted hover:border-accent hover:text-accent hover:bg-accent-soft transition-colors"
-                title={`Include current section: ${activeSectionMeta.label}`}
+                title={t('Include current section: {label}', { label: t(activeSectionMeta.label) })}
               >
                 <Plus className="w-3 h-3" />
-                {activeSectionMeta.label}
+                {t(activeSectionMeta.label)}
               </button>
             )}
           </div>
@@ -396,7 +399,7 @@ export function ContextPanel({
             type="text"
             value={searchQuery}
             onChange={handleSearchQueryChange}
-            placeholder="Filter sections…"
+            placeholder={t('Filter sections…')}
             className="w-full pl-9 pr-9 py-2 text-sm border border-border-strong rounded-xl bg-surface text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all"
           />
           {searchQuery && (
@@ -404,7 +407,7 @@ export function ContextPanel({
               type="button"
               onClick={clearSearch}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-subtle hover:text-fg"
-              title="Clear search"
+              title={t('Clear search')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -419,8 +422,8 @@ export function ContextPanel({
             <BookOpen className="w-8 h-8 mx-auto mb-2 opacity-50" />
             <p className="text-sm">
               {searchQuery.trim()
-                ? 'No matching sections'
-                : 'No sections available for context'}
+                ? t('No matching sections')
+                : t('No sections available for context')}
             </p>
           </div>
         ) : (
@@ -462,16 +465,16 @@ export function ContextPanel({
                             isSelected ? 'text-accent' : 'text-fg'
                           }`}
                         >
-                          {section.label}
+                          {t(section.label)}
                         </span>
                         {isActive && (
                           <span className="text-[10px] uppercase tracking-wide text-fg-subtle shrink-0">
-                            editing
+                            {t('editing')}
                           </span>
                         )}
                       </span>
                       <span className="block text-xs text-fg-muted mt-0.5 line-clamp-2">
-                        {section.description}
+                        {t(section.description)}
                       </span>
                     </span>
                   </button>

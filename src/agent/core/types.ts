@@ -1,3 +1,5 @@
+import type { AnthropicAssistantBlock } from '../../services/providers/anthropicMessages';
+
 export interface ParsedAction {
   name: string;
   headers: Record<string, string>;
@@ -31,6 +33,7 @@ export interface AgentMessage {
   tool_call_id?: string;
   /** Thinking echoed on an in-run tool-call turn; DeepSeek and Kimi reject the next request without it. */
   reasoning_content?: string;
+  anthropicContent?: AnthropicAssistantBlock[];
 }
 
 export type AgentDoneReason = 'complete' | 'max_turns' | 'abort' | 'error';
@@ -47,6 +50,7 @@ export type CompleterChunk = { content?: string; reasoning?: string };
 export interface CompleterResult {
   content: string;
   reasoning?: string;
+  anthropicContent?: AnthropicAssistantBlock[];
   finishReason?: string | null;
   toolCalls?: NativeToolCall[];
 }

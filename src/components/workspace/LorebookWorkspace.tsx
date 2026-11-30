@@ -61,6 +61,7 @@ import {
 import { lorebookAttachmentService } from '../../services/LorebookAttachmentService';
 import { lorebookSnapshotService } from '../../services/LorebookSnapshotService';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { useLocale } from '../../i18n';
 
 const LINKED_CHARACTER_SYNC_MS = 400;
 
@@ -77,6 +78,7 @@ function getIsMobileViewport(): boolean {
 }
 
 export function LorebookWorkspace(): React.ReactElement {
+  const { t } = useLocale();
   const {
     currentLorebook,
     closeLorebook,
@@ -586,7 +588,7 @@ export function LorebookWorkspace(): React.ReactElement {
             type="button"
             onClick={() => void handleClose()}
             className="p-2 text-fg-muted hover:text-accent hover:bg-accent-soft rounded-xl transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent active:scale-95 shrink-0"
-            title="Back to vault"
+            title={t('Back to vault')}
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -602,22 +604,22 @@ export function LorebookWorkspace(): React.ReactElement {
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onBlur={() => void handleTitleBlur()}
                 className="w-full max-w-64 truncate bg-transparent font-semibold text-fg text-sm md:text-base outline-none focus:ring-0"
-                aria-label="Lorebook name"
+                aria-label={t('Lorebook name')}
               />
               <p className={`text-xs truncate ${agentRunning ? 'block' : 'hidden sm:block'}`}>
                 <span className={`text-fg-muted ${agentRunning ? 'hidden sm:inline' : ''}`}>
                   {entryCount} entr{entryCount === 1 ? 'y' : 'ies'}
-                  {totalTokens > 0 ? ` · ${totalTokens.toLocaleString()} tokens` : ''}
-                  {isSaving ? ' · Saving…' : ''}
+                  {totalTokens > 0 ? t(' · {value1} tokens', { value1: totalTokens.toLocaleString() }) : ''}
+                  {isSaving ? t(' · Saving…') : ''}
                 </span>
                 {agentRunning ? (
                   <span
                     role="status"
                     aria-live="polite"
-                    title="New entries appear when the run finishes. Use Snapshots to roll back."
+                    title={t('New entries appear when the run finishes. Use Snapshots to roll back.')}
                     className="text-accent animate-pulse sm:ml-2"
                   >
-                    Agent writing
+                    {t('Agent writing')}
                   </span>
                 ) : null}
               </p>
@@ -635,7 +637,7 @@ export function LorebookWorkspace(): React.ReactElement {
                   ? 'bg-accent text-accent-fg'
                   : 'text-fg-muted hover:text-accent hover:bg-accent-soft'
               }`}
-              title={isChatOpen ? 'Hide Ask AI Panel' : 'Show Ask AI Panel'}
+              title={isChatOpen ? t('Hide Ask AI Panel') : t('Show Ask AI Panel')}
               aria-pressed={isChatOpen}
             >
               <MessageSquare className="w-4 h-4 md:w-5 md:h-5" />
@@ -649,7 +651,7 @@ export function LorebookWorkspace(): React.ReactElement {
                   ? 'bg-accent text-accent-fg'
                   : 'text-fg-muted hover:text-accent hover:bg-accent-soft'
               }`}
-              title={isChatOpen ? 'Hide Ask AI Panel' : 'Show Ask AI Panel'}
+              title={isChatOpen ? t('Hide Ask AI Panel') : t('Show Ask AI Panel')}
               aria-pressed={isChatOpen}
             >
               <PanelRight className="w-4 h-4" />
@@ -667,38 +669,38 @@ export function LorebookWorkspace(): React.ReactElement {
             type="button"
             onClick={findReplace.open}
             className={HEADER_ACTION_CLASS}
-            title="Find & Replace (Ctrl+Shift+F)"
+            title={t('Find & Replace (Ctrl+Shift+F)')}
           >
             <Search className="w-4 h-4" />
-            <span className="hidden md:inline">Find</span>
+            <span className="hidden md:inline">{t('Find')}</span>
           </button>
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
             className={HEADER_ACTION_CLASS}
-            title="Open revisions"
+            title={t('Open revisions')}
           >
             <History className="w-4 h-4" />
-            <span className="hidden md:inline">Snapshots</span>
+            <span className="hidden md:inline">{t('Snapshots')}</span>
           </button>
           <button
             type="button"
             onClick={() => setIsSettingsOpen(true)}
             className={HEADER_ACTION_CLASS}
-            title="AI Settings"
+            title={t('AI Settings')}
           >
             <Settings className="w-4 h-4" />
-            <span className="hidden md:inline">Settings</span>
+            <span className="hidden md:inline">{t('Settings')}</span>
           </button>
           <button
             type="button"
             onClick={() => void exportLorebook(currentLorebook.id)}
             disabled={entryCount === 0}
             className={`${HEADER_ACTION_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
-            title="Export SillyTavern JSON"
+            title={t('Export SillyTavern JSON')}
           >
             <Download className="w-4 h-4" />
-            <span className="hidden md:inline">Export</span>
+            <span className="hidden md:inline">{t('Export')}</span>
           </button>
         </div>
       </header>
@@ -706,7 +708,7 @@ export function LorebookWorkspace(): React.ReactElement {
       {isMobile && isChatOpen && (
         <button
           type="button"
-          aria-label="Close Orion"
+          aria-label={t('Close AI panel')}
           className="fixed inset-0 z-30 bg-overlay backdrop-blur-sm lg:hidden"
           onClick={() => setIsChatOpen(false)}
         />
@@ -763,8 +765,8 @@ export function LorebookWorkspace(): React.ReactElement {
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize Orion panel"
-              title="Drag to resize"
+              aria-label={t('Resize AI panel')}
+              title={t('Drag to resize')}
               onPointerDown={onChatResizePointerDown}
               className="absolute bottom-0 left-0 top-0 z-10 -ml-0.5 w-1.5 cursor-col-resize touch-none group max-lg:hidden"
             >

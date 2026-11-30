@@ -6,7 +6,7 @@
  * @module editor/extensions/editorBasics
  */
 
-import { EditorSelection, EditorState, type Extension, type TransactionSpec } from '@codemirror/state';
+import { EditorSelection, EditorState, Facet, type Extension, type TransactionSpec } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -19,9 +19,12 @@ import {
 } from '@codemirror/view';
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import { bracketMatching } from '@codemirror/language';
+import { translateDocument } from '../../i18n/translateDocument';
+import type { Translate } from '../../i18n/translate';
 
 export interface EditorBasicsOptions {
   placeholderText?: string;
+  labels?: Extension;
 }
 
 function buildCaretLineDeco(view: EditorView): DecorationSet {
@@ -108,14 +111,35 @@ export function editorBasics(options: EditorBasicsOptions = {}): Extension[] {
     rectangularSelection(),
     crosshairCursor(),
     EditorState.allowMultipleSelections.of(true),
+    editorPhrases,
     wrapSelectionOnType,
   ];
 
-  if (options.placeholderText) {
-    extensions.push(placeholder(options.placeholderText));
-  }
-
-  return extensions;
+  return [...extensions, ...(options.labels ? [options.labels] : editorLabels(options.placeholderText, translateDocument))];
 }
+
+export const editorTranslation = Facet.define<Translate, Translate>({
+  combine: (translations) => translations[0] ?? translateDocument,
+});
+
+export function editorLabels(placeholderText: string | undefined, t: Translate): Extension[] {
+  return [
+    editorTranslation.of(t),
+    ...(placeholderText ? [placeholder(t(placeholderText))] : []),
+  ];
+}
+
+// Replacing CodeMirror's phrases facet rebuilds its view plugins and panels.
+const editorPhrases = EditorState.phrases.of({
+  get 'Control character'() { return translateDocument('Control character'); },
+  get 'Go to line'() { return translateDocument('Go to line'); },
+  get go() { return translateDocument('go'); },
+  get close() { return translateDocument('close'); },
+  get 'replaced match on line $'() { return translateDocument('replaced match on line $'); },
+  get 'replaced $ matches'() { return translateDocument('replaced $ matches'); },
+  get 'current match'() { return translateDocument('current match'); },
+  get 'on line'() { return translateDocument('on line'); },
+  get 'Selection deleted'() { return translateDocument('Selection deleted'); },
+});
 
 export default editorBasics;

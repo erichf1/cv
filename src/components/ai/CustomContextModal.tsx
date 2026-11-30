@@ -12,6 +12,7 @@ import {
   type CustomContextOwner,
 } from '../../services/CustomContextService';
 import { estimateTokens, BYTES_PER_TOKEN } from '../../services/AIService';
+import { useLocale } from '../../i18n';
 
 export interface CustomContextModalProps {
   isOpen: boolean;
@@ -40,6 +41,7 @@ function CustomContextModalBody({
   onClose: () => void;
   onSave: (input: { content: string; enabled: boolean }) => Promise<void>;
 }): React.ReactElement {
+  const { t } = useLocale();
   const [content, setContent] = useState('');
   const [enabled, setEnabled] = useState(initialEnabled);
   const [loading, setLoading] = useState(true);
@@ -137,11 +139,10 @@ function CustomContextModalBody({
           </div>
           <div className="min-w-0">
             <h3 id="custom-context-title" className="text-base font-semibold tracking-tight text-fg">
-              Custom context
+              {t('Custom context')}
             </h3>
             <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-              Paste notes or reference text for Orion and the AI toolbar. Stored only in this vault,
-              not exported with the card or book.
+              {t('Paste notes or reference text for {chat} and the AI toolbar. Stored only in this vault, not exported with the card or book.', { chat: 'Orion' })}
             </p>
           </div>
         </div>
@@ -149,7 +150,7 @@ function CustomContextModalBody({
           type="button"
           onClick={onClose}
           className="rounded-lg border border-border bg-surface p-2 text-fg-muted transition-colors hover:bg-hover hover:text-fg"
-          title="Close"
+          title={t('Close')}
         >
           <X className="h-4 w-4" />
         </button>
@@ -159,16 +160,16 @@ function CustomContextModalBody({
         {loading ? (
           <div className="flex flex-1 items-center justify-center gap-2 text-sm text-fg-muted">
             <LoaderCircle className="h-4 w-4 animate-spin" />
-            Loading…
+            {t('Loading…')}
           </div>
         ) : loadError ? (
-          <div className="flex flex-1 items-center justify-center text-sm text-danger">{loadError}</div>
+          <div className="flex flex-1 items-center justify-center text-sm text-danger">{t(loadError)}</div>
         ) : (
           <>
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="Paste or type anything you want the AI to use as reference…"
+              placeholder={t('Paste or type anything you want the AI to use as reference…')}
               className="min-h-0 flex-1 resize-none rounded-xl border border-border-strong bg-bg px-3 py-2.5 text-sm text-fg placeholder:text-fg-subtle outline-none focus:ring-2 focus:ring-accent/40"
               autoFocus
               spellCheck
@@ -183,14 +184,14 @@ function CustomContextModalBody({
                   onChange={(e) => setEnabled(e.target.checked)}
                   className="rounded border-border-strong text-accent focus:ring-accent/40"
                 />
-                Include in AI context when enabled
+                {t('Include in AI context when enabled')}
               </label>
               <span className={`tabular-nums font-medium ${usageColorClass}`}>
-                ~{tokenEstimate.toLocaleString()} tokens
+                ~{tokenEstimate.toLocaleString()}{' '}{t('tokens')}
                 {contextLength > 0 && (
                   <span className="text-fg-subtle font-normal">
                     {' '}
-                    / {contextLength.toLocaleString()} window
+                    / {contextLength.toLocaleString()}{' '}{t('window')}
                   </span>
                 )}
               </span>
@@ -207,17 +208,17 @@ function CustomContextModalBody({
                 <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 <p>
                   {softStatus === 'danger'
-                    ? 'This block alone is very large relative to your context window. The AI may drop or truncate it when space runs out.'
-                    : 'Large custom context uses a sizable share of the context window. Consider trimming if requests feel constrained.'}
+                    ? t('This block alone is very large relative to your context window. The AI may drop or truncate it when space runs out.')
+                    : t('Large custom context uses a sizable share of the context window. Consider trimming if requests feel constrained.')}
                 </p>
               </div>
             )}
 
             <p className="text-[11px] text-fg-subtle">
-              Token estimate uses text size in bytes ÷ {BYTES_PER_TOKEN}. Actual counts vary by model.
+              {t('Token estimate uses text size in bytes ÷')}{' '}{BYTES_PER_TOKEN}{t('. Actual counts vary by model.')}
             </p>
 
-            {saveError && <p className="text-xs text-danger">{saveError}</p>}
+            {saveError && <p className="text-xs text-danger">{t(saveError)}</p>}
           </>
         )}
       </div>
@@ -229,7 +230,7 @@ function CustomContextModalBody({
           className="rounded-xl px-3 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg transition-colors"
           disabled={saving}
         >
-          Cancel
+          {t('Cancel')}
         </button>
         <button
           type="button"
@@ -238,7 +239,7 @@ function CustomContextModalBody({
           className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg shadow-sm hover:opacity-90 disabled:opacity-50 transition-opacity"
         >
           {saving && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
-          Save
+          {t('Save')}
         </button>
       </div>
     </div>

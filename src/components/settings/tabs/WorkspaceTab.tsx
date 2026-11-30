@@ -16,7 +16,9 @@ import {
 } from '../../../db/characterTypes';
 import { SettingsCard } from '../components/SettingsCard';
 import { SettingsToggle } from '../components/SettingsToggle';
+import { LanguagePreferences } from '../components/LanguagePreferences';
 import type { SettingsTabProps } from '../types';
+import { useLocale } from '../../../i18n';
 
 const CHAT_PANEL_OPTIONS: Array<{
   id: DefaultChatPanel;
@@ -104,6 +106,7 @@ const EditorColorRow: React.FC<{
   allowBlank: boolean;
   onChange: (hex: string) => void;
 }> = ({ colorKey, label, hint, value, disabled, allowBlank, onChange }) => {
+  const { t } = useLocale();
   const [text, setText] = useState(value);
 
   useEffect(() => {
@@ -116,24 +119,24 @@ const EditorColorRow: React.FC<{
     <div className="flex items-center gap-3">
       <input
         type="color"
-        aria-label={`${label} color picker`}
+        aria-label={t('{label} color picker', { label: t(label) })}
         value={pickerValue}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         className="h-9 w-12 shrink-0 cursor-pointer rounded-lg border border-border-strong bg-surface p-1 disabled:cursor-not-allowed disabled:opacity-50"
       />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-fg">{label}</p>
-        <p className="text-xs text-fg-subtle">{hint}</p>
+        <p className="text-sm font-medium text-fg">{t(label)}</p>
+        <p className="text-xs text-fg-subtle">{t(hint)}</p>
       </div>
       <input
         type="text"
-        aria-label={`${label} hex color`}
+        aria-label={t('{label} hex color', { label: t(label) })}
         value={text}
         disabled={disabled}
         spellCheck={false}
         maxLength={7}
-        placeholder={allowBlank ? 'auto' : undefined}
+        placeholder={allowBlank ? t('auto') : undefined}
         onChange={(e) => {
           setText(e.target.value);
           if (e.target.value === '' && allowBlank) onChange('');
@@ -147,6 +150,7 @@ const EditorColorRow: React.FC<{
 };
 
 export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => {
+  const { t } = useLocale();
   const roleplay: RoleplayHighlightSettings =
     draft.roleplayHighlight ?? { ...DEFAULT_ROLEPLAY_HIGHLIGHT_SETTINGS };
 
@@ -173,19 +177,19 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
 
   return (
     <div className="space-y-5">
+      <LanguagePreferences draft={draft} setDraft={setDraft} />
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <MessageSquare className="w-4 h-4" />
-          Chat panel
+          {t('Chat panel')}
         </h3>
-        <p className="text-sm font-medium text-fg mb-1">Default chat</p>
+        <p className="text-sm font-medium text-fg mb-1">{t('Default chat')}</p>
         <p className="text-xs text-fg-muted mb-3 leading-relaxed">
-          Ask AI opens on this chat when you open a character or lorebook. You can still switch in
-          the header.
+          {t('Ask AI opens on this chat when you open a character or lorebook. You can still switch in the header.')}
         </p>
         <div
           role="radiogroup"
-          aria-label="Default chat panel"
+          aria-label={t('Default chat panel')}
           className="grid grid-cols-2 gap-2"
         >
           {CHAT_PANEL_OPTIONS.map(({ id, label, hint, Icon }) => {
@@ -205,10 +209,10 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
               >
                 <span className="inline-flex items-center gap-1.5 text-sm font-medium">
                   <Icon className="h-4 w-4 shrink-0" />
-                  {label}
+                  {t(label)}
                 </span>
                 <span className={`text-[11px] leading-snug ${selected ? 'text-accent/80' : 'text-fg-subtle'}`}>
-                  {hint}
+                  {t(hint)}
                 </span>
               </button>
             );
@@ -219,7 +223,7 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <ShieldCheck className="w-4 h-4" />
-          Agent edits
+          {t('Agent edits')}
         </h3>
         <div className="space-y-4">
           <SettingsToggle
@@ -228,13 +232,10 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
             onChange={(checked) =>
               setDraft((prev) => ({ ...prev, requireAgentReview: checked }))
             }
-            label="Review agent edits before applying"
+            label={t('Review agent edits before applying')}
             description={
               <>
-                When enabled, the Agent stages its card and lorebook edits instead of writing
-                them directly. You can review each change, edit the proposed text, and approve
-                or deny changes before anything is applied. Snapshots are still taken when you
-                apply.
+                {t('When enabled, the Agent stages its card and lorebook edits instead of writing them directly. You can review each change, edit the proposed text, and approve or deny changes before anything is applied. Snapshots are still taken when you apply.')}
               </>
             }
           />
@@ -242,13 +243,10 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
             stacked
             checked={draft.agentKeepEdits}
             onChange={(checked) => setDraft((prev) => ({ ...prev, agentKeepEdits: checked }))}
-            label="Remember earlier edits in the chat"
+            label={t('Remember earlier edits in the chat')}
             description={
               <>
-                Each new message sends the Agent the exact text of its earlier edits in this chat,
-                so follow-ups like &quot;change the second edit&quot; work without searching for
-                them again. This can help models, but every message costs more tokens than having
-                the Agent read the current text fresh.
+                {t('Each new message sends the Agent the exact text of its earlier edits in this chat, so follow-ups like "change the second edit" work without searching for them again. This can help models, but every message costs more tokens than having the Agent read the current text fresh.')}
               </>
             }
           />
@@ -258,7 +256,7 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <ExternalLink className="w-4 h-4" />
-          Editor links
+          {t('Editor links')}
         </h3>
         <SettingsToggle
           stacked
@@ -266,12 +264,11 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
           onChange={(checked) =>
             setDraft((prev) => ({ ...prev, markdownImageOpenLinks: checked }))
           }
-          label="Open Markdown image links with Ctrl+click"
+          label={t('Open Markdown image links with Ctrl+click')}
           description={
             <>
-              When enabled, Ctrl+click (⌘+click on Mac) or tap image syntax like{' '}
-              <code className="text-xs">![](https://…)</code> to open the URL after a safety
-              warning. A plain click just places the cursor. Highlighting stays on either way.
+              {t('When enabled, Ctrl+click (⌘+click on Mac) or tap image syntax like')}{' '}
+              <code className="text-xs">![](https://…)</code>{' '}{t('to open the URL after a safety warning. A plain click just places the cursor. Highlighting stays on either way.')}
             </>
           }
         />
@@ -282,12 +279,10 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
             onChange={(checked) =>
               setDraft((prev) => ({ ...prev, creatorNotesRemoteWarning: checked }))
             }
-            label="Warn about remote content in Creator Notes preview"
+            label={t('Warn about remote content in Creator Notes preview')}
             description={
               <>
-                The preview loads images, fonts, and stylesheets from web addresses in the notes.
-                Each load tells that site your IP address and that you opened the card, so an
-                imported card can track when it is viewed. Scripts never run.
+                {t('The preview loads images, fonts, and stylesheets from web addresses in the notes. Each load tells that site your IP address and that you opened the card, so an imported card can track when it is viewed. Scripts never run.')}
               </>
             }
           />
@@ -297,35 +292,34 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <FileCheck className="w-4 h-4" />
-          Export
+          {t('Export')}
         </h3>
         <SettingsToggle
           stacked
           checked={draft.exportChecklist}
           onChange={(checked) => setDraft((prev) => ({ ...prev, exportChecklist: checked }))}
-          label="Check cards before export"
-          description="Lists likely mistakes, like an empty first message or a broken macro, before the card downloads."
+          label={t('Check cards before export')}
+          description={t('Lists likely mistakes, like an empty first message or a broken macro, before the card downloads.')}
         />
       </SettingsCard>
 
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Quote className="w-4 h-4" />
-          Roleplay colors
+          {t('Roleplay colors')}
         </h3>
         <div className="space-y-4">
           <SettingsToggle
             stacked
             checked={roleplay.enabled}
             onChange={(checked) => setRoleplay({ enabled: checked })}
-            label="Color dialogue, narration, and actions"
+            label={t('Color dialogue, narration, and actions')}
             description={
               <>
-                Applies to every prose editor. Text in <code className="text-xs">&quot;quotes&quot;</code>{' '}
-                uses the dialogue color, <code className="text-xs">*asterisks*</code> use the
-                action color, and everything else uses the narration color.{' '}
-                <code className="text-xs">{'{{char}}'}</code> and{' '}
-                <code className="text-xs">{'{{user}}'}</code> keep their own macro colors.
+                {t('Applies to every prose editor. Text in')}{' '}<code className="text-xs">&quot;quotes&quot;</code>{' '}
+                {t('uses the dialogue color,')}{' '}<code className="text-xs">*asterisks*</code>{' '}{t('use the action color, and everything else uses the narration color.')}{' '}
+                <code className="text-xs">{'{{char}}'}</code>{' '}{t('and')}{' '}
+                <code className="text-xs">{'{{user}}'}</code>{' '}{t('keep their own macro colors.')}
               </>
             }
           />
@@ -346,12 +340,12 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
           </div>
 
           <div
-            aria-label="Roleplay color preview"
+            aria-label={t('Roleplay color preview')}
             className="rounded-xl border border-border bg-bg px-3 py-2.5 text-sm leading-relaxed"
           >
-            <span style={{ color: roleplay.action }}>*He steps closer, rain dripping from his coat.* </span>
-            <span style={{ color: roleplay.dialogue }}>&quot;Stay with me.&quot; </span>
-            <span style={{ color: roleplay.narration || undefined }}>The storm keeps falling outside.</span>
+            <span style={{ color: roleplay.action }}>{t('*He steps closer, rain dripping from his coat.*')}{' '}</span>
+            <span style={{ color: roleplay.dialogue }}>{t('"Stay with me."')}{' '}</span>
+            <span style={{ color: roleplay.narration || undefined }}>{t('The storm keeps falling outside.')}</span>
           </div>
 
           <button
@@ -360,7 +354,7 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
             onClick={() => setRoleplay({ ...DEFAULT_ROLEPLAY_HIGHLIGHT_SETTINGS, enabled: true })}
             className="text-xs font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline"
           >
-            Reset to default colors
+            {t('Reset to default colors')}
           </button>
         </div>
       </SettingsCard>
@@ -368,28 +362,26 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Braces className="w-4 h-4" />
-          Name macros
+          {t('Name macros')}
         </h3>
         <div className="space-y-4">
           <SettingsToggle
             stacked
             checked={draft.macroAutoConvert}
             onChange={(checked) => setDraft((prev) => ({ ...prev, macroAutoConvert: checked }))}
-            label="Turn typed char and user into macros"
+            label={t('Turn typed char and user into macros')}
             description={
               <>
-                Typing <code className="text-xs">char</code> or <code className="text-xs">user</code>{' '}
-                then a space or punctuation writes <code className="text-xs">{'{{char}}'}</code> or{' '}
-                <code className="text-xs">{'{{user}}'}</code>. Press Backspace right after to keep the
-                plain word.
+                {t('Typing')}{' '}<code className="text-xs">char</code>{' '}{t('or')}{' '}<code className="text-xs">user</code>{' '}
+                {t('then a space or punctuation writes')}{' '}<code className="text-xs">{'{{char}}'}</code>{' '}{t('or')}{' '}
+                <code className="text-xs">{'{{user}}'}</code>{t('. Press Backspace right after to keep the plain word.')}
               </>
             }
           />
 
           <p className="text-xs text-fg-muted leading-relaxed">
-            <code className="text-xs">{'{{char}}'}</code> and{' '}
-            <code className="text-xs">{'{{user}}'}</code> follow the theme by default. Pick a
-            color to override one; clear the field to go back to automatic.
+            <code className="text-xs">{'{{char}}'}</code>{' '}{t('and')}{' '}
+            <code className="text-xs">{'{{user}}'}</code>{' '}{t('follow the theme by default. Pick a color to override one; clear the field to go back to automatic.')}
           </p>
 
           <div className="space-y-3">
@@ -408,13 +400,13 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
           </div>
 
           <div
-            aria-label="Name macro color preview"
+            aria-label={t('Name macro color preview')}
             className="rounded-xl border border-border bg-bg px-3 py-2.5 text-sm leading-relaxed"
           >
             <span style={{ color: macro.char || themeVarHex('--macro-char') }}>{'{{char}}'}</span>
-            {' greets '}
+            {t(' greets ')}
             <span style={{ color: macro.user || themeVarHex('--macro-user') }}>{'{{user}}'}</span>
-            {' with a smile.'}
+            {t(' with a smile.')}
           </div>
 
           <button
@@ -422,7 +414,7 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
             onClick={() => setMacro({ ...DEFAULT_MACRO_HIGHLIGHT_SETTINGS })}
             className="text-xs font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline"
           >
-            Reset to automatic colors
+            {t('Reset to automatic colors')}
           </button>
         </div>
       </SettingsCard>
@@ -430,7 +422,7 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Languages className="w-4 h-4" />
-          Spellcheck
+          {t('Spellcheck')}
         </h3>
         <div className="space-y-4">
           <SettingsToggle
@@ -439,12 +431,10 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
             onChange={(checked) =>
               setDraft((prev) => ({ ...prev, spellcheckEnabled: checked }))
             }
-            label="Enable in-editor spellcheck"
+            label={t('Enable in-editor spellcheck')}
             description={
               <>
-                Underlines misspellings and offers quick-fix suggestions when hovering over a
-                flagged word. The dictionary is fetched on first use and cached locally for offline
-                access.
+                {t('Underlines misspellings and offers quick-fix suggestions when hovering over a flagged word. The dictionary is fetched on first use and cached locally for offline access.')}
               </>
             }
           />
@@ -454,7 +444,7 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
               <span className="p-1.5 rounded-md bg-muted text-fg-muted">
                 <Languages className="w-4 h-4" />
               </span>
-              Language
+              {t('Language')}
             </label>
             <select
               value={draft.spellcheckLanguage}
@@ -463,10 +453,10 @@ export const WorkspaceTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) =>
               }
               className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all duration-200"
             >
-              <option value="en">English (en-US)</option>
+              <option value="en">{t('English (en-US)')}</option>
             </select>
             <p className="mt-2 text-xs text-fg-muted">
-              Additional language packs will appear here as they&apos;re bundled.
+              {t('Additional language packs will appear here as they\'re bundled.')}
             </p>
           </div>
         </div>

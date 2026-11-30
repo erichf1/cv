@@ -1,6 +1,7 @@
 import type { AgentSkill, CharacterBook } from '../../../db/characterTypes';
 import { estimateTokens } from '../../../services/AIService';
 import { estimateCustomContextTokensFromCharLength } from '../../../services/CustomContextService';
+import type { Language } from '../../../i18n/languages';
 import { formatEntryCatalog } from './catalog';
 import { buildLorebookAgentSystemPrompt } from './prompt';
 import { usableSkills } from '../skills';
@@ -31,11 +32,12 @@ export function computeAgentContextUsage(input: {
   history: Array<{ content: string }>;
   contextLength: number;
   skills?: readonly AgentSkill[];
+  cardTargetLanguage?: Language;
 }): AgentContextUsage {
   const limit = Math.max(1, input.contextLength || 0);
   const skills = usableSkills(input.skills);
   const catalog = formatEntryCatalog(input.book);
-  let tokens = estimateTokens(buildLorebookAgentSystemPrompt([catalog], skills));
+  let tokens = estimateTokens(buildLorebookAgentSystemPrompt([catalog], skills, input.cardTargetLanguage));
   tokens += estimateToolTokens(lorebookAgentToolSpecs(skills));
   if (input.customContextIncluded && input.customContextCharLength > 0) {
     tokens += estimateCustomContextTokensFromCharLength(input.customContextCharLength);

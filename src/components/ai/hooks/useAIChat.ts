@@ -5,7 +5,7 @@
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { AIService, AIError } from '../../../services/AIService';
-import { getProviderSelectionId } from '../../../services/providers';
+import { createProviderSessionId, getProviderSelectionId, isOpenCodeGoBaseUrl } from '../../../services/providers';
 import type {
   AIConfig,
   ChatOwnerType,
@@ -184,6 +184,7 @@ export function useAIChat(options: UseAIChatOptions): UseAIChatReturn {
   const [streamingReasoning, setStreamingReasoning] = useState('');
 
   const aiServiceRef = useRef<AIService | null>(null);
+  const unsavedProviderSessionRef = useRef<string | undefined>(undefined);
   const streamContentRef = useRef(new ChunkString());
   const streamReasoningRef = useRef(new ChunkString());
   const streamRafRef = useRef<number | null>(null);
@@ -367,6 +368,7 @@ export function useAIChat(options: UseAIChatOptions): UseAIChatReturn {
 
   useEffect(() => {
     invalidateInFlight('leave');
+    unsavedProviderSessionRef.current = undefined;
     const generation = ++hydrateGenerationRef.current;
     hydratingRef.current = true;
     historyReadyRef.current = false;
@@ -505,6 +507,7 @@ export function useAIChat(options: UseAIChatOptions): UseAIChatReturn {
   const releaseSession = useCallback(
     (reason: 'new-chat' | 'unmount') => {
       invalidateInFlight(reason);
+      unsavedProviderSessionRef.current = undefined;
       streamContentRef.current.clear();
       streamReasoningRef.current.clear();
       isProcessingRef.current = false;
@@ -629,10 +632,19 @@ export function useAIChat(options: UseAIChatOptions): UseAIChatReturn {
       let contextArray: string[] = [];
 
       try {
+        const thread = threadRef();
+        const providerSessionId = isOpenCodeGoBaseUrl(config.baseUrl)
+          ? thread.ownerId
+            ? await chatHistoryService.getOrCreateProviderSessionId(thread)
+            : (unsavedProviderSessionRef.current ??= createProviderSessionId())
+          : undefined;
+        if (!isCurrent() || !isProcessingRef.current) return;
         const aiService = new AIService(
           config,
           samplerSettingsRef.current,
-          promptSettingsRef.current
+          promptSettingsRef.current,
+          undefined,
+          providerSessionId,
         );
         if (!isCurrent()) {
           aiService.dispose();

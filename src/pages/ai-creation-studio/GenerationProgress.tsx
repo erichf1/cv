@@ -8,6 +8,7 @@ import { Loader2, Check, AlertCircle, RotateCcw, Sparkles, RefreshCw, MessageSqu
 import type { GenerationField, GenerationState } from './types';
 import { GENERATION_FIELDS } from './types';
 import type { StudioSettings } from '../../db/characterTypes';
+import { useLocale } from '../../i18n';
 
 interface GenerationProgressProps {
   state: GenerationState;
@@ -24,6 +25,7 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
   onGenerateField,
   onRegenerateField,
 }) => {
+  const { t } = useLocale();
   const { status, currentField, completedFields, error, failedField } = state;
   const [noteField, setNoteField] = useState<GenerationField | null>(null);
   const [note, setNote] = useState('');
@@ -47,7 +49,7 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-semibold text-fg-muted mb-3">
-        Generation Progress
+        {t('Generation Progress')}
       </h3>
 
       {visibleFields.map((field) => {
@@ -96,16 +98,16 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                       : 'text-fg-muted'
                   }`}
                 >
-                  {field.label}
+                  {t(field.label)}
                 </span>
                 {isActive && (
                   <p className="text-xs text-accent/80 mt-0.5">
-                    Generating...
+                    {t('Generating...')}
                   </p>
                 )}
                 {isOutdated && (
                   <p className="text-xs text-warning mt-0.5">
-                    Description changed
+                    {t('Description changed')}
                   </p>
                 )}
                 {isFailed && (
@@ -120,10 +122,10 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                   onClick={() => onGenerateField(field.key)}
                   disabled={isLoading}
                   className="shrink-0 flex items-center gap-1 px-2 py-1 text-xs font-medium text-fg-muted hover:bg-hover rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  title="Retry this field"
+                  title={t('Retry this field')}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Retry
+                  {t('Retry')}
                 </button>
               )}
 
@@ -134,8 +136,8 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                   className={`shrink-0 p-1 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                     noteField === field.key ? 'text-accent bg-accent-soft' : 'text-success hover:bg-success-soft'
                   }`}
-                  title="Regenerate with a note"
-                  aria-label={`Regenerate ${field.label} with a note`}
+                  title={t('Regenerate with a note')}
+                  aria-label={t('Regenerate {label} with a note', { label: t(field.label) })}
                 >
                   <MessageSquarePlus className="w-3.5 h-3.5" />
                 </button>
@@ -146,10 +148,10 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                   onClick={() => onRegenerateField(field.key)}
                   disabled={isLoading}
                   className="shrink-0 flex items-center gap-1 px-2 py-1 text-xs font-medium text-success hover:bg-success-soft rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  title="Regenerate this field"
+                  title={t('Regenerate this field')}
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Regenerate
+                  {t('Regenerate')}
                 </button>
               )}
 
@@ -158,10 +160,10 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                   onClick={() => onGenerateField(field.key)}
                   disabled={isLoading}
                   className="shrink-0 flex items-center gap-1 px-2 py-1 text-xs font-medium text-accent hover:bg-accent-soft rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  title="Generate this field"
+                  title={t('Generate this field')}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  Generate
+                  {t('Generate')}
                 </button>
               )}
             </div>
@@ -180,8 +182,8 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') closeNote();
                   }}
-                  placeholder="e.g. make them older"
-                  aria-label={`Note for regenerating ${field.label}`}
+                  placeholder={t('e.g. make them older')}
+                  aria-label={t('Note for regenerating {label}', { label: t(field.label) })}
                   className="flex-1 min-w-0 px-3 py-1.5 text-base sm:text-sm border border-border-strong rounded-lg bg-surface text-fg focus:outline-none focus:ring-2 focus:ring-accent/50"
                 />
                 <button
@@ -190,7 +192,7 @@ export const GenerationProgress: React.FC<GenerationProgressProps> = ({
                   className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-accent bg-accent-soft border border-accent rounded-lg hover:bg-accent hover:text-accent-fg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Regenerate
+                  {t('Regenerate')}
                 </button>
               </form>
             )}

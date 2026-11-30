@@ -13,6 +13,7 @@ import {
   type NanoGPTSubscriptionUsage,
 } from '../../../services/providers';
 import { SettingsCard } from './SettingsCard';
+import { useLocale, type Language, type Translate } from '../../../i18n';
 
 const nanoProvider = new NanoGPTProvider();
 
@@ -105,22 +106,22 @@ function trimFloat(v: number): string {
   return fixed.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
 }
 
-function formatResetAt(ms: number): string {
-  if (!ms || !Number.isFinite(ms)) return 'Unknown';
+function formatResetAt(ms: number, language: Language, t: Translate): string {
+  if (!ms || !Number.isFinite(ms)) return t('Unknown');
   const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return 'Unknown';
+  if (Number.isNaN(date.getTime())) return t('Unknown');
 
   const now = Date.now();
   const diff = ms - now;
   if (diff > 0 && diff < 48 * 60 * 60 * 1000) {
     const hours = Math.floor(diff / (60 * 60 * 1000));
     const mins = Math.floor((diff % (60 * 60 * 1000)) / (60 * 1000));
-    if (hours >= 1) return `in ${hours}h ${mins}m`;
-    if (mins >= 1) return `in ${mins}m`;
-    return 'soon';
+    if (hours >= 1) return t('in {hours}h {mins}m', { hours, mins });
+    if (mins >= 1) return t('in {mins}m', { mins });
+    return t('soon');
   }
 
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(language, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -129,11 +130,11 @@ function formatResetAt(ms: number): string {
   });
 }
 
-function formatPeriodEnd(iso: string | null): string | null {
+function formatPeriodEnd(iso: string | null, language: Language): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(language, {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -212,6 +213,7 @@ const QuotaBar: React.FC<QuotaBarProps> = ({
   unitLabel,
   formatUsed = formatTokenCount,
 }) => {
+  const { language, t } = useLocale();
   const status = barStatus(w.percentUsed);
   const pct = Math.min(100, Math.max(0, w.percentUsed * 100));
   const limit = w.used + w.remaining;
@@ -235,20 +237,20 @@ const QuotaBar: React.FC<QuotaBarProps> = ({
       </div>
       <div
         className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-fg-muted"
-        title={`${fullUsed} / ${fullLimit} ${unitLabel} used · ${fullRemaining} left`}
+        title={t('{fullUsed} / {fullLimit} {unitLabel} used · {fullRemaining} left', { fullUsed, fullLimit, unitLabel, fullRemaining })}
       >
         <span>
           <span className="font-medium text-fg-muted">
             {formatUsed(w.used)}
           </span>
           {' / '}
-          {formatUsed(limit)} {unitLabel} used
+          {formatUsed(limit)} {t(unitLabel)}{' '}{t('used')}
           <span className="text-fg-subtle">
             {' · '}
-            {formatUsed(w.remaining)} left
+            {formatUsed(w.remaining)}{' '}{t('left')}
           </span>
         </span>
-        <span className="shrink-0">Resets {formatResetAt(w.resetAt)}</span>
+        <span className="shrink-0">{t('Resets')}{' '}{formatResetAt(w.resetAt, language, t)}</span>
       </div>
     </div>
   );
@@ -259,6 +261,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
   apiKey,
   enabled,
 }) => {
+  const { language, t } = useLocale();
   const cachedOnMount = readFreshCache(baseUrl, apiKey);
 
   const [usage, setUsage] = useState<NanoGPTSubscriptionUsage | null>(
@@ -416,7 +419,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
 
   const subState = usage ? resolveSubState(usage) : null;
   const badge = subState ? statusBadgeStyles[subState] : null;
-  const periodEnd = usage ? formatPeriodEnd(usage.period.currentPeriodEnd) : null;
+  const periodEnd = usage ? formatPeriodEnd(usage.period.currentPeriodEnd, language) : null;
   const showQuotaBars = subState === 'active' || subState === 'grace';
   const showContent = status === 'success' || (usage !== null || balance !== null);
   const bothFailed = status === 'error' && !usage && !balance;
@@ -428,7 +431,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
       <div className="flex items-center justify-between gap-2 mb-4">
         <h3 className="text-sm font-semibold text-fg flex items-center gap-2">
           <Wallet className="w-4 h-4 text-fg-muted" />
-          NanoGPT Account
+          {t('NanoGPT Account')}
         </h3>
         {apiKey.trim() && (
           <button
@@ -437,20 +440,20 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
             disabled={refreshDisabled}
             title={
               cooldownSec > 0
-                ? `Wait ${cooldownSec}s before refreshing again`
-                : 'Refresh balance and subscription usage'
+                ? t('Wait {cooldownSec}s before refreshing again', { cooldownSec })
+                : t('Refresh balance and subscription usage')
             }
             className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-fg-muted hover:bg-hover rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent/50"
             aria-label={
               cooldownSec > 0
-                ? `Refresh available in ${cooldownSec} seconds`
-                : 'Refresh NanoGPT account'
+                ? t('Refresh available in {cooldownSec} seconds', { cooldownSec })
+                : t('Refresh NanoGPT account')
             }
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isRefreshing || status === 'loading' ? 'animate-spin' : ''}`}
             />
-            {cooldownSec > 0 ? `Refresh (${cooldownSec}s)` : 'Refresh'}
+            {cooldownSec > 0 ? t('Refresh ({cooldownSec}s)', { cooldownSec }) : t('Refresh')}
           </button>
         )}
       </div>
@@ -460,10 +463,10 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
           <KeyRound className="w-4 h-4 text-fg-muted shrink-0 mt-0.5" />
           <div>
             <p className="text-sm font-medium text-fg">
-              Add your API key to view account info
+              {t('Add your API key to view account info')}
             </p>
             <p className="text-xs text-fg-muted mt-0.5">
-              Enter a key above or use Sign in with NanoGPT to see balance and subscription usage.
+              {t('Enter a key above or use Sign in with NanoGPT to see balance and subscription usage.')}
             </p>
           </div>
         </div>
@@ -474,17 +477,17 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
           <AlertCircle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-danger-soft-fg">
-              Could not load account info
+              {t('Could not load account info')}
             </p>
             <p className="text-xs text-danger mt-0.5">
-              {usageError || balanceError || 'Unknown error'}
+              {t(usageError || balanceError || "Unknown error")}
             </p>
             <button
               type="button"
               onClick={() => void fetchAccount({ manual: true })}
               className="mt-2 text-xs font-medium text-danger-soft-fg hover:underline"
             >
-              Try again
+              {t('Try again')}
             </button>
           </div>
         </div>
@@ -504,7 +507,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3 rounded-lg bg-surface border border-border min-h-[88px]">
               <div className="text-xs font-medium text-fg-muted mb-1">
-                Balance
+                {t('Balance')}
               </div>
               {showContent && balance ? (
                 <>
@@ -518,7 +521,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
               ) : showContent && balanceError ? (
                 <div className="flex items-start gap-1.5 text-xs text-fg-muted">
                   <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                  <span>{balanceError}</span>
+                  <span>{t(balanceError)}</span>
                 </div>
               ) : showContent ? (
                 <span className="text-fg-subtle text-xs">—</span>
@@ -532,7 +535,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
 
             <div className="p-3 rounded-lg bg-surface border border-border min-h-[88px]">
               <div className="text-xs font-medium text-fg-muted mb-1">
-                Subscription
+                {t('Subscription')}
               </div>
               {showContent && usage && badge && subState ? (
                 <>
@@ -541,25 +544,25 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
                       className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold border ${badge.className}`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${badge.dot}`} />
-                      {badge.label}
+                      {t(badge.label)}
                     </span>
                   </div>
                   {subState === 'inactive' && (
                     <p className="text-xs text-fg-muted mt-1.5 leading-relaxed">
-                      No active subscription. Requests use your balance (pay-as-you-go).
+                      {t('No active subscription. Requests use your balance (pay-as-you-go).')}
                     </p>
                   )}
                   {subState === 'active' && periodEnd && (
                     <div className="text-xs text-fg-muted mt-1.5">
-                      Period ends {periodEnd}
+                      {t('Period ends')}{' '}{periodEnd}
                     </div>
                   )}
                   {subState === 'grace' && (
                     <>
                       {usage.graceUntil && (
                         <div className="text-xs text-warning mt-1.5">
-                          Grace until{' '}
-                          {new Date(usage.graceUntil).toLocaleDateString(undefined, {
+                          {t('Grace until')}{' '}
+                          {new Date(usage.graceUntil).toLocaleDateString(language, {
                             month: 'short',
                             day: 'numeric',
                           })}
@@ -567,7 +570,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
                       )}
                       {periodEnd && !usage.graceUntil && (
                         <div className="text-xs text-fg-muted mt-1.5">
-                          Period ends {periodEnd}
+                          {t('Period ends')}{' '}{periodEnd}
                         </div>
                       )}
                     </>
@@ -578,8 +581,8 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
                   <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
                   <span>
                     {/cors/i.test(usageError)
-                      ? 'Subscription status unavailable (NanoGPT blocks this API in browsers). Localhost and the official Cloudflare host proxy this automatically. Self-hosted production: see docs → NanoGPT Usage Proxy.'
-                      : usageError}
+                      ? t('Subscription status unavailable (NanoGPT blocks this API in browsers). Localhost and the official Cloudflare host proxy this automatically. Self-hosted production: see docs → NanoGPT Usage Proxy.')
+                      : t(usageError)}
                   </span>
                 </div>
               ) : showContent ? (
@@ -602,21 +605,21 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
               <div className="space-y-3">
                 {usage.weeklyInputTokens && (
                   <QuotaBar
-                    label="Weekly input tokens"
+                    label={t('Weekly input tokens')}
                     window={usage.weeklyInputTokens}
                     unitLabel="tokens"
                   />
                 )}
                 {usage.dailyInputTokens && (
                   <QuotaBar
-                    label="Daily input tokens"
+                    label={t('Daily input tokens')}
                     window={usage.dailyInputTokens}
                     unitLabel="tokens"
                   />
                 )}
                 {usage.dailyImages && (
                   <QuotaBar
-                    label="Daily images"
+                    label={t('Daily images')}
                     window={usage.dailyImages}
                     unitLabel="images"
                     formatUsed={(n) => n.toLocaleString()}
@@ -626,16 +629,16 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
                   !usage.dailyInputTokens &&
                   !usage.dailyImages && (
                     <p className="text-xs text-fg-muted">
-                      No quota windows reported for this account.
+                      {t('No quota windows reported for this account.')}
                     </p>
                   )}
                 {usage.allowOverage && (
                   <p className="text-xs text-fg-muted">
-                    Overage enabled — after included limits, usage bills to your balance.
+                    {t('Overage enabled — after included limits, usage bills to your balance.')}
                   </p>
                 )}
                 <p className="text-fg-subtle">
-                  Weekly input tokens are subscription-covered input only (not $ spend).
+                  {t('Weekly input tokens are subscription-covered input only (not $ spend).')}
                 </p>
               </div>
             )}
@@ -643,11 +646,10 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
             {showContent && usage && subState === 'inactive' && (
               <div className="p-3 rounded-lg bg-bg/40 border-dashed border-border-strong">
                 <p className="text-sm font-medium text-fg">
-                  Subscription not active
+                  {t('Subscription not active')}
                 </p>
                 <p className="text-xs text-fg-muted mt-1 leading-relaxed">
-                  You don&apos;t have an active NanoGPT subscription, so included weekly token
-                  limits don&apos;t apply. Your balance above is used for pay-as-you-go models.
+                  {t('You don\'t have an active NanoGPT subscription, so included weekly token limits don\'t apply. Your balance above is used for pay-as-you-go models.')}
                 </p>
                 <a
                   href="https://nano-gpt.com/subscription"
@@ -655,7 +657,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
                   rel="noopener noreferrer"
                   className="inline-block mt-2 text-xs font-medium text-info hover:underline"
                 >
-                  View NanoGPT subscription ↗
+                  {t('View NanoGPT subscription ↗')}
                 </a>
               </div>
             )}
@@ -672,7 +674,7 @@ export const NanoGPTAccountOverview: React.FC<NanoGPTAccountOverviewProps> = ({
                 </div>
                 <div className="flex items-center gap-2 text-xs text-fg-muted">
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  Loading account…
+                  {t('Loading account…')}
                 </div>
               </div>
             )}
