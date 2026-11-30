@@ -53,6 +53,7 @@ function makeDraft(): BackupDraftTarget {
     toolbar: normalizeToolbarConfig(undefined),
     agentModel: undefined,
     showLuckyVortex: true,
+    uiLanguage: 'auto',
     editorFontSize: 16,
     markdownImageOpenLinks: true,
     defaultChatPanel: 'orion',
@@ -78,6 +79,31 @@ function makeDraft(): BackupDraftTarget {
 }
 
 describe('buildSettingsBackup', () => {
+  it.each(['openCodeGoProxyUrl', 'zaiCodingPlanProxyUrl'] as const)('keeps %s as a local setting', (field) => {
+    const saved = makeSaved();
+    saved.ai = { ...DEFAULT_SETTINGS.ai, [field]: 'https://imported.example/v1' };
+    const file = buildSettingsBackup(saved, true);
+    expect(file.settings.ai[field]).toBeUndefined();
+
+    file.settings.ai[field] = 'https://imported.example/v1';
+    const backup = parseSettingsBackup(file);
+    expect(backup.settings.ai[field]).toBeUndefined();
+    const draft = makeDraft();
+    draft.ai[field] = 'https://trusted.example/v1';
+    expect(applyBackupToDraft(draft, backup).ai[field]).toBe('https://trusted.example/v1');
+  });
+
+  it('round-trips the display language and card target independently', () => {
+    const saved = makeSaved();
+    saved.ui.language = 'en';
+    saved.ai = { ...DEFAULT_SETTINGS.ai, cardTargetLanguage: 'ko' };
+    const file = parseSettingsBackup(JSON.parse(JSON.stringify(buildSettingsBackup(saved, false))));
+    const draft = applyBackupToDraft(makeDraft(), file);
+
+    expect(draft.uiLanguage).toBe('en');
+    expect(draft.ai.cardTargetLanguage).toBe('ko');
+  });
+
   it('strips API keys by default', () => {
     const file = buildSettingsBackup(makeSaved(), false);
     expect(file.includeKeys).toBe(false);

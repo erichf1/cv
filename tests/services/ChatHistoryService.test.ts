@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
-import type { StoredChatMessage } from '../../src/db/characterTypes';
+import type { StoredChatMessage, StoredChatThread } from '../../src/db/characterTypes';
 
 type Compound = [string, string, string, unknown];
 
 const rows: StoredChatMessage[] = [];
+const threadRows = new Map<string, StoredChatThread>();
 
 function normalizePart(value: unknown): string | number {
   if (value === Dexie.minKey) return Number.NEGATIVE_INFINITY;
@@ -56,6 +57,14 @@ function betweenRows(
 
 vi.mock('../../src/db', () => ({
   characterDb: {
+    transaction: async (_mode: string, _tables: unknown, operation: () => unknown) => operation(),
+    chatThreads: {
+      get: async (key: string[]) => threadRows.get(key.join(':')),
+      add: async (row: StoredChatThread) => {
+        threadRows.set([row.ownerType, row.ownerId, row.panel].join(':'), row);
+      },
+      delete: async (key: string[]) => { threadRows.delete(key.join(':')); },
+    },
     chatMessages: {
       put: async (row: StoredChatMessage) => {
         const index = rows.findIndex((existing) => existing.id === row.id);
@@ -166,6 +175,7 @@ describe('ChatHistoryService', () => {
 
   beforeEach(() => {
     rows.length = 0;
+    threadRows.clear();
     service = new ChatHistoryService();
   });
 
@@ -252,6 +262,26 @@ describe('ChatHistoryService', () => {
     await service.clear(thread);
     expect((await service.loadTail(thread, 10)).messages).toEqual([]);
     expect((await service.loadTail(agent, 10)).messages.map((row) => row.id)).toEqual(['agent']);
+  });
+
+  it('reuses the persisted provider session across reopening and service recreation until New chat', async () => {
+    await service.put(msg('older-transcript', 1));
+    const id = await service.getOrCreateProviderSessionId(thread);
+    const agentId = await service.getOrCreateProviderSessionId(agent);
+    expect(id).toMatch(/^ses_[0-9a-f]+$/);
+    expect(agentId).not.toBe(id);
+    await service.loadTail(thread);
+    await expect(service.getOrCreateProviderSessionId(thread)).resolves.toBe(id);
+
+    const afterReload = new ChatHistoryService();
+    await expect(afterReload.getOrCreateProviderSessionId(thread)).resolves.toBe(id);
+    await afterReload.deleteFrom(thread, 1);
+    await expect(afterReload.getOrCreateProviderSessionId(thread)).resolves.toBe(id);
+
+    const clearing = afterReload.clear(thread);
+    await expect(service.getOrCreateProviderSessionId(thread)).resolves.not.toBe(id);
+    await clearing;
+    await expect(afterReload.getOrCreateProviderSessionId(agent)).resolves.toBe(agentId);
   });
 
   it('put overwrites the same id', async () => {

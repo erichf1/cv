@@ -12,8 +12,10 @@ import {
 } from '../../../db/characterTypes';
 import { SettingsCard } from '../components/SettingsCard';
 import type { SettingsTabProps } from '../types';
+import { useLocale } from '../../../i18n';
 
 export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => {
+  const { t } = useLocale();
   const { sectionOrder: localSectionOrder, hiddenSections: localHiddenSections } = draft;
 
   const setLocalSectionOrder = (next: CharacterSection[] | ((prev: CharacterSection[]) => CharacterSection[])) => {
@@ -37,11 +39,10 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-2 flex items-center gap-2">
           <LayoutGrid className="w-4 h-4" />
-          Tab Visibility &amp; Order
+          {t('Tab Visibility & Order')}
         </h3>
         <p className="text-xs text-fg-muted mb-4 leading-relaxed">
-          Toggle sections on/off to hide them from the tab strip. Use the arrows to reorder. Hidden
-          sections appear below the divider.
+          {t('Toggle sections on/off to hide them from the tab strip. Use the arrows to reorder. Hidden sections appear below the divider.')}
         </p>
 
         <button
@@ -52,7 +53,7 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors mb-4 focus:outline-none focus:ring-2 focus:ring-accent/50"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Reset to Defaults
+          {t('Reset to Defaults')}
         </button>
 
         <div className="space-y-1">
@@ -83,7 +84,7 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
                       }}
                       disabled={visIdx === 0}
                       className="p-0.5 text-fg-subtle hover:text-fg disabled:opacity-25 disabled:cursor-default transition-colors"
-                      aria-label={`Move ${meta.label} up`}
+                      aria-label={t('Move {label} up', { label: t(meta.label) })}
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -96,17 +97,17 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
                       }}
                       disabled={visIdx >= visibleIds.length - 1}
                       className="p-0.5 text-fg-subtle hover:text-fg disabled:opacity-25 disabled:cursor-default transition-colors"
-                      aria-label={`Move ${meta.label} down`}
+                      aria-label={t('Move {label} down', { label: t(meta.label) })}
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
                   <span className="flex-1 text-sm font-medium text-fg truncate">
-                    {meta.label}
+                    {t(meta.label)}
                   </span>
                   <span className="text-xs text-fg-subtle truncate max-w-30 sm:max-w-50">
-                    {meta.description}
+                    {t(meta.description)}
                   </span>
 
                   <button
@@ -114,8 +115,8 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
                       setLocalHiddenSections((prev) => [...prev, sectionId]);
                     }}
                     className="p-1.5 text-fg-muted hover:text-fg rounded-md hover:bg-hover transition-colors shrink-0"
-                    aria-label={`Hide ${meta.label}`}
-                    title="Hide tab"
+                    aria-label={t('Hide {label}', { label: t(meta.label) })}
+                    title={t('Hide tab')}
                   >
                     <Eye className="w-4 h-4" />
                   </button>
@@ -130,7 +131,7 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
             <div className="flex items-center gap-2 mt-4 mb-2 px-2">
               <div className="flex-1 h-px bg-hover" />
               <span className="text-xs font-medium text-fg-subtle uppercase tracking-wider">
-                Hidden
+                {t('Hidden')}
               </span>
               <div className="flex-1 h-px bg-hover" />
             </div>
@@ -146,18 +147,18 @@ export const SectionsTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => 
                       className="flex items-center gap-2 py-2 px-2 rounded-lg hover:bg-hover/50 transition-colors opacity-60"
                     >
                       <span className="flex-1 text-sm font-medium text-fg-muted truncate">
-                        {meta.label}
+                        {t(meta.label)}
                       </span>
                       <span className="text-xs text-fg-subtle truncate max-w-30 sm:max-w-50">
-                        {meta.description}
+                        {t(meta.description)}
                       </span>
                       <button
                         onClick={() => {
                           setLocalHiddenSections((prev) => prev.filter((id) => id !== sectionId));
                         }}
                         className="p-1.5 text-fg-muted hover:text-fg rounded-md hover:bg-hover transition-colors shrink-0"
-                        aria-label={`Show ${meta.label}`}
-                        title="Show tab"
+                        aria-label={t('Show {label}', { label: t(meta.label) })}
+                        title={t('Show tab')}
                       >
                         <EyeOff className="w-4 h-4" />
                       </button>

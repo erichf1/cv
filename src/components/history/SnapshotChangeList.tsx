@@ -24,6 +24,7 @@ import {
   type TextPair,
 } from '../diff';
 import type { SettingChange, SnapshotChange, SnapshotChangeGroup } from './snapshotChanges';
+import { useLocale } from '../../i18n';
 
 const SNAPSHOT_LABELS: DiffLabels = { before: 'Revision', after: 'Current' };
 
@@ -90,36 +91,39 @@ function RestoreButton({
   disabled: boolean;
   onRestore: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <button
       type="button"
       onClick={onRestore}
       disabled={disabled}
-      aria-label={`Restore ${label}`}
-      title="Restore from this revision"
+      aria-label={t('Restore {label}', { label })}
+      title={t('Restore from this revision')}
       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
     >
       <RotateCcw className="h-3 w-3" />
-      Restore
+      {t('Restore')}
     </button>
   );
 }
 
 function ActiveBadge(): React.ReactElement {
+  const { t } = useLocale();
   return (
     <span className="inline-flex shrink-0 items-center rounded-full bg-info-soft px-2 py-0.5 text-[11px] font-semibold text-info-soft-fg">
-      Active
+      {t('Active')}
     </span>
   );
 }
 
 function ImageBox({ src, alt }: { src: string; alt: string }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div className="flex min-h-32 items-center justify-center rounded-lg border border-border bg-bg p-2">
       {src ? (
         <img src={src} alt={alt} className="max-h-40 rounded object-contain" />
       ) : (
-        <span className="text-xs italic text-fg-subtle">No image</span>
+        <span className="text-xs italic text-fg-subtle">{t('No image')}</span>
       )}
     </div>
   );
@@ -163,19 +167,20 @@ function LongSettingDiff({ setting, labels }: { setting: SettingChange; labels: 
 }
 
 function EntryKeys({ change }: { change: Extract<SnapshotChange, { kind: 'entry' }> }): React.ReactElement {
+  const { t } = useLocale();
   if (change.status === 'edited' && change.keysChanged) {
     return (
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-        <p className="truncate text-[11px] text-fg-subtle">Keys: {change.beforeKeys || '—'}</p>
+        <p className="truncate text-[11px] text-fg-subtle">{t('Keys:')}{' '}{change.beforeKeys || '—'}</p>
         <p className="truncate text-[11px] text-fg-subtle">
-          <span className="font-semibold text-accent">Current keys: </span>
+          <span className="font-semibold text-accent">{t('Current keys:')}{' '}</span>
           {change.afterKeys || '—'}
         </p>
       </div>
     );
   }
   const keys = change.status === 'deleted' ? change.beforeKeys : change.afterKeys;
-  return <p className="truncate text-[11px] text-fg-subtle">Keys: {keys || '—'}</p>;
+  return <p className="truncate text-[11px] text-fg-subtle">{t('Keys:')}{' '}{keys || '—'}</p>;
 }
 
 interface ChangeCardProps {
@@ -195,6 +200,7 @@ function ChangeCard({
   onToggleExpanded,
   restore,
 }: ChangeCardProps): React.ReactElement {
+  const { t } = useLocale();
   const { label, detail } = changeTitle(change);
   const pair = useMemo(() => textPair(change), [change]);
   const { counts, diff: lineDiff } = useLazyLineDiff(pair, expanded);
@@ -231,11 +237,11 @@ function ChangeCard({
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               <div className="space-y-1.5">
                 <DiffLegend label={SNAPSHOT_LABELS.before} side="del" />
-                <ImageBox src={change.before} alt="Revision image" />
+                <ImageBox src={change.before} alt={t('Revision image')} />
               </div>
               <div className="space-y-1.5">
                 <DiffLegend label={SNAPSHOT_LABELS.after} side="add" />
-                <ImageBox src={change.after} alt="Current image" />
+                <ImageBox src={change.after} alt={t('Current image')} />
               </div>
             </div>
           )}
@@ -278,6 +284,7 @@ export function SnapshotChangeList({
   restoreDisabled,
   onRestore,
 }: SnapshotChangeListProps): React.ReactElement {
+  const { t } = useLocale();
   const ordered = useMemo(() => orderGroups(groups), [groups]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => initialExpanded(ordered, activeSection));
   const changeCount = ordered.reduce((count, group) => count + group.changes.length, 0);
@@ -309,7 +316,7 @@ export function SnapshotChangeList({
     <div className="space-y-4">
       <div className="flex items-center gap-1 border-b border-border pb-1.5">
         <span className="mr-auto text-[11px] text-fg-subtle">
-          {changeCount} {changeCount === 1 ? 'change' : 'changes'} since this revision
+          {changeCount} {changeCount === 1 ? t('change') : t('changes')}{' '}{t('since this revision')}
         </span>
         <button
           type="button"
@@ -317,7 +324,7 @@ export function SnapshotChangeList({
           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
         >
           <ChevronsUpDown className="h-3.5 w-3.5" />
-          Expand all
+          {t('Expand all')}
         </button>
         <button
           type="button"
@@ -325,20 +332,20 @@ export function SnapshotChangeList({
           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
         >
           <ChevronsDownUp className="h-3.5 w-3.5" />
-          Collapse all
+          {t('Collapse all')}
         </button>
       </div>
 
       {fieldGroups.length > 0 && (
-        <section aria-label="Character changes" className="space-y-2">
+        <section aria-label={t('Character changes')} className="space-y-2">
           {sectionGroups.length > 0 && (
-            <h3 className="text-xs font-bold uppercase tracking-wider text-fg-muted">Character</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-fg-muted">{t('Character')}</h3>
           )}
           {fieldGroups.flatMap((group) => group.changes.map((change) => renderCard(group, change, true)))}
         </section>
       )}
       {sectionGroups.map((group) => (
-        <section key={group.entry.section} aria-label={`${group.entry.label} changes`} className="space-y-2">
+        <section key={group.entry.section} aria-label={t('{label} changes', { label: group.entry.label })} className="space-y-2">
           <div className="flex items-center gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-fg-muted">{group.entry.label}</h3>
             {group.entry.section === activeSection && <ActiveBadge />}

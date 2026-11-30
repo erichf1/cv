@@ -46,6 +46,8 @@ import {
   persistableAIConfig,
 } from '../../../services/CharacterSettingsService';
 import { normalizeModelBinding, normalizePromptModelMap } from '../../../services/resolveOperationConfig';
+import { normalizeOpenCodeGoProxyUrl } from '../../../services/providers/OpenCodeGoProvider';
+import { normalizeZaiCodingPlanProxyUrl } from '../../../services/providers/ZaiCodingPlanProvider';
 import {
   prunePromptModelsForToolbar,
   toolbarButtonLabel,
@@ -59,6 +61,7 @@ import {
 } from '../../../pages/ai-creation-studio/tags/tagData';
 import { normalizeBaseUrl, rememberModelForUrl } from '../config/aiBaseUrlPresets';
 import type { AddToast, SettingsDraft } from '../types';
+import { DEFAULT_UI_LANGUAGE, normalizeUILanguage } from '../../../i18n/languages';
 
 export function createDefaultDraft(): SettingsDraft {
   return {
@@ -72,6 +75,7 @@ export function createDefaultDraft(): SettingsDraft {
     toolbar: normalizeToolbarConfig(DEFAULT_SETTINGS.toolbar),
     agentModel: undefined,
     showLuckyVortex: true,
+    uiLanguage: DEFAULT_UI_LANGUAGE,
     editorFontSize: DEFAULT_CHARACTER_VAULT_SETTINGS.ui.editorFontSize,
     markdownImageOpenLinks: DEFAULT_MARKDOWN_IMAGE_OPEN_LINKS,
     defaultChatPanel: DEFAULT_CHAT_PANEL,
@@ -212,6 +216,12 @@ export function validateAgentModel(agentModel: PromptModelBinding | undefined): 
 }
 
 export function validateDraft(draft: SettingsDraft): string | null {
+  if (draft.ai.openCodeGoProxyUrl?.trim() && !normalizeOpenCodeGoProxyUrl(draft.ai.openCodeGoProxyUrl)) {
+    return 'Enter a valid OpenCode Go proxy URL.';
+  }
+  if (draft.ai.zaiCodingPlanProxyUrl?.trim() && !normalizeZaiCodingPlanProxyUrl(draft.ai.zaiCodingPlanProxyUrl)) {
+    return 'Enter a valid Z.ai Coding Plan proxy URL.';
+  }
   return (
     validatePrompts(draft.prompts) ??
     validatePromptModels(draft.promptModels, draft.toolbar) ??
@@ -310,6 +320,7 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
           toolbar,
           agentModel,
           showLuckyVortex: fullSettings.ui?.showLuckyVortex ?? true,
+          uiLanguage: normalizeUILanguage(fullSettings.ui?.language),
           editorFontSize:
             fullSettings.ui?.editorFontSize ?? DEFAULT_CHARACTER_VAULT_SETTINGS.ui.editorFontSize,
           markdownImageOpenLinks:
@@ -379,6 +390,8 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
     await characterSettingsService.saveAllAISettings(
       {
         ...target.ai,
+        openCodeGoProxyUrl: normalizeOpenCodeGoProxyUrl(target.ai.openCodeGoProxyUrl),
+        zaiCodingPlanProxyUrl: normalizeZaiCodingPlanProxyUrl(target.ai.zaiCodingPlanProxyUrl),
         apiKeysByBaseUrl: {
           ...(target.ai.apiKeysByBaseUrl ?? {}),
           ...(normalizedBaseUrl && target.ai.apiKey
@@ -409,6 +422,7 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
       ui: {
         ...currentSettings.ui,
         showLuckyVortex: target.showLuckyVortex,
+        language: target.uiLanguage,
         // The editor changes font size directly; only overwrite it when this draft changed it (backup import).
         ...(target.editorFontSize !== previous.editorFontSize
           ? { editorFontSize: target.editorFontSize }
@@ -499,6 +513,7 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
     await characterSettingsService.clearAISettings();
     const clearedAi = (ai: AIConfig): AIConfig => ({
       ...DEFAULT_SETTINGS.ai,
+      cardTargetLanguage: ai.cardTargetLanguage,
       lastCustomBaseUrl: '',
       customBaseUrlPresets: ai.customBaseUrlPresets ?? [],
     });

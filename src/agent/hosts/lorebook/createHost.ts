@@ -1,4 +1,5 @@
 import type { AgentSkill, CharacterBook } from '../../../db/characterTypes';
+import type { Language } from '../../../i18n/languages';
 import { formatCustomContextChunk } from '../../../services/CustomContextService';
 import type { ActionResult, AgentHost, AgentToolSpec, ParsedAction } from '../../core/types';
 import type { LorebookReviewPayload } from '../../review/types';
@@ -39,6 +40,7 @@ export interface LorebookAgentHost extends AgentHost {
 }
 
 export interface LorebookHostIO {
+  cardTargetLanguage?: Language;
   getBook: () => CharacterBook;
   setBook: (book: CharacterBook) => Promise<void>;
   getCustomContext: () => Promise<string | null>;
@@ -85,7 +87,7 @@ export function createLorebookHost(io: LorebookHostIO): LorebookAgentHost {
     tools: lorebookAgentToolSpecs(skills),
 
     buildSystemPrompt(input: { extraChunks: string[] }): string {
-      return buildLorebookAgentSystemPrompt(input.extraChunks, skills);
+      return buildLorebookAgentSystemPrompt(input.extraChunks, skills, io.cardTargetLanguage);
     },
 
     async extraContextChunks(): Promise<string[]> {

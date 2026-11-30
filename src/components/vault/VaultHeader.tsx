@@ -17,6 +17,7 @@ import {
 import { StagingPromoBanner } from '../StagingPromoBanner';
 import { IconButton } from './IconButton';
 import { logoSrc } from './utils';
+import { useLocale } from '../../i18n';
 
 export interface VaultHeaderProps {
   searchQuery: string;
@@ -54,6 +55,7 @@ function VaultSearchInput({
   inputRef,
   className,
 }: VaultSearchInputProps): React.ReactElement {
+  const { t } = useLocale();
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Escape') return;
     if (value) onChange('');
@@ -66,7 +68,7 @@ function VaultSearchInput({
       <input
         ref={inputRef}
         type="text"
-        placeholder={placeholder}
+        placeholder={t(placeholder)}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -79,8 +81,8 @@ function VaultSearchInput({
             onChange('');
             inputRef.current?.focus();
           }}
-          aria-label="Clear search"
-          title="Clear search (Esc)"
+          aria-label={t('Clear search')}
+          title={t('Clear search (Esc)')}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-fg-subtle hover:text-fg hover:bg-accent-soft transition-colors"
         >
           <X className="w-3.5 h-3.5" />
@@ -115,6 +117,7 @@ export function VaultHeader({
   importTitle = 'Import',
   createLabel = 'Create',
 }: VaultHeaderProps): React.ReactElement {
+  const { t } = useLocale();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -171,7 +174,7 @@ export function VaultHeader({
             <div className="flex items-center gap-2 shrink-0 min-w-0">
               <img
                 src={logoSrc}
-                alt="Character Vault Logo"
+                alt={t('Character Vault Logo')}
                 className="shrink-0 h-8 w-auto sm:h-9 lg:h-10 transition-[filter] dark:grayscale"
               />
             </div>
@@ -206,7 +209,7 @@ export function VaultHeader({
                   className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors disabled:opacity-50"
                 >
                   {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                  Import
+                  {t('Import')}
                 </button>
 
                 <button
@@ -214,8 +217,8 @@ export function VaultHeader({
                   onClick={onImportClick}
                   disabled={isImporting}
                   className="lg:hidden p-2 text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors disabled:opacity-50"
-                  title={importTitle}
-                  aria-label={importTitle}
+                  title={t(importTitle)}
+                  aria-label={t(importTitle)}
                 >
                   {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
                 </button>
@@ -225,10 +228,10 @@ export function VaultHeader({
                   onClick={onBackupClick}
                   disabled={!canBackup || isExportingVault}
                   className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors disabled:opacity-50"
-                  title="Download a full backup of cards, lorebooks, and settings"
+                  title={t('Download a full backup of cards, lorebooks, and settings')}
                 >
                   {isExportingVault ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                  Backup
+                  {t('Backup')}
                 </button>
 
                 <button
@@ -236,8 +239,8 @@ export function VaultHeader({
                   onClick={onBackupClick}
                   disabled={!canBackup || isExportingVault}
                   className="lg:hidden p-2 text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors disabled:opacity-50"
-                  title="Backup vault"
-                  aria-label="Backup vault"
+                  title={t('Backup vault')}
+                  aria-label={t('Backup vault')}
                 >
                   {isExportingVault ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 </button>
@@ -249,14 +252,14 @@ export function VaultHeader({
                   className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-accent bg-accent-soft border border-accent/30 hover:bg-accent hover:text-accent-fg rounded-xl transition-colors"
                 >
                   <Sparkles className="w-4 h-4" />
-                  AI Create
+                  {t('AI Create')}
                 </a>
 
                 <a
                   href="#/ai-create"
                   className="lg:hidden p-2 text-accent hover:bg-accent-soft rounded-lg transition-colors"
-                  title="AI Create"
-                  aria-label="AI Create"
+                  title={t('AI Create')}
+                  aria-label={t('AI Create')}
                 >
                   <Sparkles className="w-4 h-4" />
                 </a>
@@ -267,15 +270,15 @@ export function VaultHeader({
                   className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium bg-accent text-accent-fg hover:opacity-90 rounded-xl transition-opacity shadow-sm"
                 >
                   <Plus className="w-4 h-4" />
-                  {createLabel}
+                  {t(createLabel)}
                 </button>
 
                 <button
                   type="button"
                   onClick={onCreateClick}
                   className="lg:hidden p-2 text-accent-fg bg-accent hover:opacity-90 rounded-lg transition-opacity"
-                  title={createLabel}
-                  aria-label={createLabel}
+                  title={t(createLabel)}
+                  aria-label={t(createLabel)}
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -286,21 +289,21 @@ export function VaultHeader({
                   <IconButton
                     icon={Settings}
                     onClick={onOpenSettings}
-                    title="Settings"
+                    title={t('Settings')}
                   />
                 </div>
 
                 <IconButton
                   icon={isDark ? Sun : Moon}
                   onClick={onToggleTheme}
-                  title="Toggle Theme"
+                  title={t('Toggle Theme')}
                 />
 
                 <span className="hidden md:contents">
                   <IconButton
                     icon={HelpCircle}
                     onClick={onReplayTutorial}
-                    title="Replay Tutorial"
+                    title={t('Replay Tutorial')}
                   />
 
                   <a
@@ -308,8 +311,8 @@ export function VaultHeader({
                     target="_blank"
                     rel="noopener noreferrer"
                     className="p-2 rounded-lg transition-all duration-200 active:scale-95 text-fg-muted hover:text-accent hover:bg-accent-soft"
-                    title="Documentation"
-                    aria-label="Documentation"
+                    title={t('Documentation')}
+                    aria-label={t('Documentation')}
                   >
                     <BookOpen className="w-4 h-4" />
                   </a>
@@ -320,8 +323,8 @@ export function VaultHeader({
                 <a
                   href="#/ai-create"
                   className="p-2 text-accent hover:bg-accent-soft rounded-lg transition-colors"
-                  title="AI Create"
-                  aria-label="AI Create"
+                  title={t('AI Create')}
+                  aria-label={t('AI Create')}
                 >
                   <Sparkles className="w-5 h-5" />
                 </a>
@@ -330,8 +333,8 @@ export function VaultHeader({
                   type="button"
                   onClick={onCreateClick}
                   className="p-2 text-accent-fg bg-accent hover:opacity-90 rounded-lg transition-opacity"
-                  title={createLabel}
-                  aria-label={createLabel}
+                  title={t(createLabel)}
+                  aria-label={t(createLabel)}
                 >
                   <Plus className="w-5 h-5" />
                 </button>
@@ -342,8 +345,8 @@ export function VaultHeader({
                     type="button"
                     onClick={() => setIsMoreOpen((open) => !open)}
                     className="p-2 rounded-lg transition-colors text-fg-muted hover:text-accent hover:bg-accent-soft"
-                    title="More actions"
-                    aria-label="More actions"
+                    title={t('More actions')}
+                    aria-label={t('More actions')}
                     aria-haspopup="menu"
                     aria-expanded={isMoreOpen}
                   >
@@ -364,7 +367,7 @@ export function VaultHeader({
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-fg hover:bg-accent-soft hover:text-accent disabled:opacity-50"
                       >
                         {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 text-fg-subtle" />}
-                        {importTitle}
+                        {t(importTitle)}
                       </button>
                       <button
                         type="button"
@@ -374,7 +377,7 @@ export function VaultHeader({
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-fg hover:bg-accent-soft hover:text-accent disabled:opacity-50"
                       >
                         {isExportingVault ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-fg-subtle" />}
-                        Backup vault
+                        {t('Backup vault')}
                       </button>
                       <button
                         type="button"
@@ -383,7 +386,7 @@ export function VaultHeader({
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-fg hover:bg-accent-soft hover:text-accent"
                       >
                         <Settings className="w-4 h-4 text-fg-subtle" />
-                        Settings
+                        {t('Settings')}
                       </button>
                       <button
                         type="button"
@@ -392,7 +395,7 @@ export function VaultHeader({
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-fg hover:bg-accent-soft hover:text-accent"
                       >
                         {isDark ? <Sun className="w-4 h-4 text-fg-subtle" /> : <Moon className="w-4 h-4 text-fg-subtle" />}
-                        {isDark ? 'Light mode' : 'Dark mode'}
+                        {isDark ? t('Light mode') : t('Dark mode')}
                       </button>
                       <button
                         type="button"
@@ -401,7 +404,7 @@ export function VaultHeader({
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-fg hover:bg-accent-soft hover:text-accent"
                       >
                         <HelpCircle className="w-4 h-4 text-fg-subtle" />
-                        Replay tutorial
+                        {t('Replay tutorial')}
                       </button>
                       <a
                         href={`${import.meta.env.BASE_URL}docs/`}
@@ -412,7 +415,7 @@ export function VaultHeader({
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-fg hover:bg-accent-soft hover:text-accent"
                       >
                         <BookOpen className="w-4 h-4 text-fg-subtle" />
-                        Documentation
+                        {t('Documentation')}
                       </a>
                     </div>
                   )}

@@ -5,6 +5,7 @@ import type {
   RestorePreview,
   RestoreResult,
 } from '../../services/VaultRestoreService';
+import { useLocale } from '../../i18n';
 
 export interface VaultModalsProps {
   isCreating: boolean;
@@ -61,6 +62,7 @@ export function VaultModals({
   onRestoreDismiss,
   createPlaceholder = 'Character name...',
 }: VaultModalsProps): React.ReactElement {
+  const { t } = useLocale();
   const restoredAt =
     restorePreview?.exportedAt && !Number.isNaN(Date.parse(restorePreview.exportedAt))
       ? new Date(restorePreview.exportedAt).toLocaleString()
@@ -82,13 +84,13 @@ export function VaultModals({
               className="flex-1 bg-transparent border-none focus:ring-0 text-base sm:text-lg font-medium placeholder:text-fg-subtle min-w-0 outline-none"
             />
             <div className="flex gap-2 shrink-0">
-              <IconButton icon={X} onClick={onCreateCancel} title="Cancel" />
+              <IconButton icon={X} onClick={onCreateCancel} title={t('Cancel')} />
               <button
                 type="submit"
                 disabled={!newCharacterName.trim()}
                 className="px-4 py-2 bg-accent text-accent-fg rounded-lg text-sm font-medium disabled:opacity-50 whitespace-nowrap hover:opacity-90 transition-opacity"
               >
-                Create
+                {t('Create')}
               </button>
             </div>
           </form>
@@ -102,12 +104,11 @@ export function VaultModals({
               <div className="p-3 bg-danger-soft rounded-full">
                 <Trash2 className="w-6 h-6 text-danger" />
               </div>
-              <h3 className="text-lg font-semibold text-fg">Delete Character?</h3>
+              <h3 className="text-lg font-semibold text-fg">{t('Delete Character?')}</h3>
             </div>
             <p className="text-fg-muted mb-6">
-              Are you sure you want to delete{' '}
-              <span className="font-medium text-fg">{deleteConfirm.name}</span>? This action
-              cannot be undone.
+              {t('Are you sure you want to delete')}{' '}
+              <span className="font-medium text-fg">{deleteConfirm.name}</span>{t('? This action cannot be undone.')}
             </p>
             <div className="flex gap-3 justify-end">
               <button
@@ -115,14 +116,14 @@ export function VaultModals({
                 onClick={onDeleteCancel}
                 className="px-4 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors"
               >
-                Cancel
+                {t('Cancel')}
               </button>
               <button
                 type="button"
                 onClick={onDeleteConfirm}
                 className="px-4 py-2 text-sm font-medium text-white bg-danger hover:opacity-90 rounded-lg transition-opacity"
               >
-                Delete
+                {t('Delete')}
               </button>
             </div>
           </div>
@@ -136,10 +137,10 @@ export function VaultModals({
               <div className="p-3 bg-accent-soft rounded-full">
                 <Copy className="w-6 h-6 text-accent" />
               </div>
-              <h3 className="text-lg font-semibold text-fg">Copy Character?</h3>
+              <h3 className="text-lg font-semibold text-fg">{t('Copy Character?')}</h3>
             </div>
             <p className="text-fg-muted mb-6">
-              Create a copy of{' '}
+              {t('Create a copy of')}{' '}
               <span className="font-medium text-fg">{copyConfirm.name}</span>?
             </p>
             <div className="flex gap-3 justify-end">
@@ -148,14 +149,14 @@ export function VaultModals({
                 onClick={onCopyCancel}
                 className="px-4 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors"
               >
-                Cancel
+                {t('Cancel')}
               </button>
               <button
                 type="button"
                 onClick={onCopyConfirm}
                 className="px-4 py-2 text-sm font-medium bg-accent text-accent-fg hover:opacity-90 rounded-lg transition-opacity"
               >
-                Copy
+                {t('Copy')}
               </button>
             </div>
           </div>
@@ -169,14 +170,13 @@ export function VaultModals({
               <div className="p-3 bg-accent-soft rounded-full">
                 <Download className="w-6 h-6 text-accent" />
               </div>
-              <h3 className="text-lg font-semibold text-fg">Backup Vault?</h3>
+              <h3 className="text-lg font-semibold text-fg">{t('Backup Vault?')}</h3>
             </div>
             <p className="text-fg-muted mb-2">
-              Download a ZIP of every character, standalone lorebook, and your settings.
+              {t('Download a ZIP of every character, standalone lorebook, and your settings.')}
             </p>
             <p className="text-sm text-fg-subtle mb-4">
-              Cards with images export as PNG; cards without export as JSON. Lorebooks export
-              as SillyTavern JSON. This may take a moment for large vaults.
+              {t('Cards with images export as PNG; cards without export as JSON. Lorebooks export as SillyTavern JSON. This may take a moment for large vaults.')}
             </p>
             <label className="flex items-start gap-3 text-sm text-fg-muted cursor-pointer mb-4">
               <input
@@ -187,9 +187,9 @@ export function VaultModals({
                 className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
               />
               <span>
-                <span className="font-medium text-fg">Include API keys</span>
+                <span className="font-medium text-fg">{t('Include API keys')}</span>
                 <span className="block text-xs mt-0.5">
-                  Off by default. Only turn on to move your own setup between browsers.
+                  {t('Off by default. Only turn on to move your own setup between browsers.')}
                 </span>
               </span>
             </label>
@@ -200,9 +200,8 @@ export function VaultModals({
               >
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <p>
-                  <span className="font-semibold">This file will contain live API keys.</span>{' '}
-                  Anyone with it can spend your AI quota. Store it somewhere private and never
-                  share it publicly.
+                  <span className="font-semibold">{t('This file will contain live API keys.')}</span>{' '}
+                  {t('Anyone with it can spend your AI quota. Store it somewhere private and never share it publicly.')}
                 </p>
               </div>
             )}
@@ -213,7 +212,7 @@ export function VaultModals({
                 disabled={isExportingVault}
                 className="px-4 py-2.5 sm:py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors disabled:opacity-50 touch-manipulation"
               >
-                Cancel
+                {t('Cancel')}
               </button>
               <button
                 type="button"
@@ -224,12 +223,12 @@ export function VaultModals({
                 {isExportingVault ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Preparing…
+                    {t('Preparing…')}
                   </>
                 ) : (
                   <>
                     <Download className="w-4 h-4" />
-                    Download ZIP
+                    {t('Download ZIP')}
                   </>
                 )}
               </button>
@@ -246,7 +245,7 @@ export function VaultModals({
                 <Upload className="w-6 h-6 text-accent" />
               </div>
               <h3 className="text-lg font-semibold text-fg">
-                {restoreResult ? 'Restore Finished' : 'Restore Backup?'}
+                {restoreResult ? t('Restore Finished') : t('Restore Backup?')}
               </h3>
             </div>
 
@@ -254,31 +253,30 @@ export function VaultModals({
               <>
                 <ul className="text-fg-muted mb-2 space-y-1">
                   <li>
-                    {restorePreview.characterPaths.length} card
+                    {restorePreview.characterPaths.length}{' '}{t('card')}
                     {restorePreview.characterPaths.length === 1 ? '' : 's'}
                     {', '}
-                    {restorePreview.lorebookPaths.length} lorebook
+                    {restorePreview.lorebookPaths.length}{' '}{t('lorebook')}
                     {restorePreview.lorebookPaths.length === 1 ? '' : 's'}
                   </li>
                   {restorePreview.settings && (
                     <li>
-                      Settings from {restoredAt ?? 'unknown date'}
-                      {restorePreview.includeKeys ? ' (contains API keys)' : ' (no API keys)'}
+                      {t('Settings from')}{' '}{restoredAt ?? t('unknown date')}
+                      {restorePreview.includeKeys ? t(' (contains API keys)') : t(' (no API keys)')}
                     </li>
                   )}
                   {!restorePreview.settings && (
-                    <li>No settings in this backup. Cards and lorebooks only.</li>
+                    <li>{t('No settings in this backup. Cards and lorebooks only.')}</li>
                   )}
                 </ul>
                 {restorePreview.mode === 'legacy' && (
                   <p className="text-xs text-fg-subtle mb-2">
-                    This looks like an older cards-only backup. It will restore as content only.
+                    {t('This looks like an older cards-only backup. It will restore as content only.')}
                   </p>
                 )}
                 {restorePreview.settingsError && (
                   <p className="text-xs text-danger mb-2">
-                    The settings entry could not be read ({restorePreview.settingsError}).
-                    Content will still restore.
+                    {t('The settings entry could not be read (')}{restorePreview.settingsError}{t('). Content will still restore.')}
                   </p>
                 )}
                 {restorePreview.includeKeys && restorePreview.settings && (
@@ -288,13 +286,13 @@ export function VaultModals({
                   >
                     <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                     <p>
-                      <span className="font-semibold">This backup contains live API keys.</span>{' '}
-                      Restoring will replace the API keys on this device.
+                      <span className="font-semibold">{t('This backup contains live API keys.')}</span>{' '}
+                      {t('Restoring will replace the API keys on this device.')}
                     </p>
                   </div>
                 )}
                 <p className="text-sm text-fg-subtle mb-6">
-                  Restore adds copies. Nothing already in your vault is changed or deleted.
+                  {t('Restore adds copies. Nothing already in your vault is changed or deleted.')}
                 </p>
                 <div className="flex gap-3 justify-end">
                   <button
@@ -302,7 +300,7 @@ export function VaultModals({
                     onClick={onRestoreCancel}
                     className="px-4 py-2.5 sm:py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-lg transition-colors touch-manipulation"
                   >
-                    Cancel
+                    {t('Cancel')}
                   </button>
                   <button
                     type="button"
@@ -310,7 +308,7 @@ export function VaultModals({
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 text-sm font-medium bg-accent text-accent-fg hover:opacity-90 rounded-lg transition-opacity touch-manipulation"
                   >
                     <Upload className="w-4 h-4" />
-                    Restore
+                    {t('Restore')}
                   </button>
                 </div>
               </>
@@ -319,7 +317,7 @@ export function VaultModals({
             {isRestoring && (
               <div className="mb-2">
                 <p className="text-fg-muted mb-3">
-                  Restoring{restoreProgress ? ` ${restoreProgress.done} of ${restoreProgress.total}…` : '…'}
+                  {t('Restoring')}{restoreProgress ? t(' {done} of {total}…', { done: restoreProgress.done, total: restoreProgress.total }) : '…'}
                 </p>
                 {restoreProgress && restoreProgress.total > 0 && (
                   <div className="h-2 rounded-full bg-muted overflow-hidden">
@@ -338,17 +336,17 @@ export function VaultModals({
               <>
                 <ul className="text-fg-muted mb-2 space-y-1">
                   <li>
-                    Imported {restoreResult.charactersImported} card
+                    {t('Imported')}{' '}{restoreResult.charactersImported}{' '}{t('card')}
                     {restoreResult.charactersImported === 1 ? '' : 's'}
                     {', '}
-                    {restoreResult.lorebooksImported} lorebook
+                    {restoreResult.lorebooksImported}{' '}{t('lorebook')}
                     {restoreResult.lorebooksImported === 1 ? '' : 's'}
                   </li>
-                  {restoreResult.settingsApplied && <li>Settings applied.</li>}
+                  {restoreResult.settingsApplied && <li>{t('Settings applied.')}</li>}
                   {(restoreResult.charactersFailed > 0 || restoreResult.lorebooksFailed > 0) && (
                     <li className="text-danger">
-                      {restoreResult.charactersFailed + restoreResult.lorebooksFailed} file
-                      {restoreResult.charactersFailed + restoreResult.lorebooksFailed === 1 ? '' : 's'} failed.
+                      {restoreResult.charactersFailed + restoreResult.lorebooksFailed}{' '}{t('file')}
+                      {restoreResult.charactersFailed + restoreResult.lorebooksFailed === 1 ? '' : 's'}{' '}{t('failed.')}
                     </li>
                   )}
                 </ul>
@@ -359,7 +357,7 @@ export function VaultModals({
                 ))}
                 {restoreResult.errors.length > 5 && (
                   <p className="text-xs text-fg-subtle mb-2">
-                    And {restoreResult.errors.length - 5} more.
+                    {t('And')}{' '}{restoreResult.errors.length - 5}{' '}{t('more.')}
                   </p>
                 )}
                 <div className="flex gap-3 justify-end mt-4">
@@ -368,7 +366,7 @@ export function VaultModals({
                     onClick={onRestoreDismiss}
                     className="px-4 py-2.5 sm:py-2 text-sm font-medium bg-accent text-accent-fg hover:opacity-90 rounded-lg transition-opacity touch-manipulation"
                   >
-                    Done
+                    {t('Done')}
                   </button>
                 </div>
               </>

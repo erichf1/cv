@@ -9,6 +9,7 @@ import {
   type SplitRow,
 } from './lineDiff';
 import type { WordDiffSegment } from './wordDiff';
+import { useLocale } from '../../i18n';
 
 export interface DiffLabels {
   before: string;
@@ -136,6 +137,7 @@ function FoldBar({
   onExpand: () => void;
   className?: string;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <button
       type="button"
@@ -143,7 +145,7 @@ function FoldBar({
       className={`my-0.5 flex w-full items-center justify-center gap-1.5 border-y border-border bg-surface py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg ${className}`}
     >
       <UnfoldVertical className="h-3.5 w-3.5" />
-      Show {count} unchanged line{count === 1 ? '' : 's'}
+      {t('Show')}{' '}{count}{' '}{t('unchanged line')}{count === 1 ? '' : 's'}
     </button>
   );
 }
@@ -200,13 +202,14 @@ function InlineLine({
   side: DiffSide | 'same';
   children: React.ReactNode;
 }): React.ReactElement {
+  const { t } = useLocale();
   const sign = side === 'del' ? '−' : side === 'add' ? '+' : '';
   return (
     <div className={`flex gap-1.5 px-2 py-0.5 ${side === 'same' ? '' : LINE_TINT[side]}`}>
       <span aria-hidden="true" className="w-2.5 shrink-0 select-none text-center text-fg-subtle">
         {sign}
       </span>
-      {side !== 'same' && <span className="sr-only">{side === 'del' ? 'Removed: ' : 'Added: '}</span>}
+      {side !== 'same' && <span className="sr-only">{side === 'del' ? t('Removed: ') : t('Added: ')}</span>}
       <div className="min-w-0 flex-1 whitespace-pre-wrap wrap-break-word">{children}</div>
     </div>
   );
@@ -259,12 +262,13 @@ function InlineDiffView({ rows, labels }: { rows: LineRow[]; labels: DiffLabels 
 }
 
 export function LineDiffView({ diff, labels }: { diff: LineDiff; labels: DiffLabels }): React.ReactElement {
+  const { t } = useLocale();
   const narrow = useIsNarrow();
   const note = diff.whitespaceOnly && (
-    <p className="text-xs italic text-fg-subtle">Only spacing or blank lines changed.</p>
+    <p className="text-xs italic text-fg-subtle">{t('Only spacing or blank lines changed.')}</p>
   );
   if (diff.rows.length === 0) {
-    return note || <p className="text-xs italic text-fg-subtle">(empty)</p>;
+    return note || <p className="text-xs italic text-fg-subtle">{t('(empty)')}</p>;
   }
   return (
     <>

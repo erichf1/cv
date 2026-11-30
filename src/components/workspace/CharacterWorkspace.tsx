@@ -29,6 +29,7 @@ import { characterExportService } from '../../services/CharacterExportService';
 import { characterSnapshotService } from '../../services/CharacterSnapshotService';
 import { customContextService } from '../../services/CustomContextService';
 import { checkCardForExport, type ExportCheckFinding } from '../../services/exportChecklist';
+import { translateDocument } from '../../i18n/translateDocument';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
 import {
@@ -67,6 +68,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import { ConfirmDeleteDialog } from '../editor/ConfirmDeleteDialog';
+import { useLocale } from '../../i18n';
 
 interface ToastNotification {
   id: string;
@@ -82,6 +84,7 @@ function ToastContainer({
   toasts: ToastNotification[];
   onRemove: (id: string) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div className="pointer-events-none fixed right-4 bottom-4 z-100 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
       {toasts.map(toast => (
@@ -105,14 +108,14 @@ function ToastContainer({
             {toast.type === 'success' ? <Check className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold">{toast.title}</p>
-            <p className="text-sm opacity-90">{toast.message}</p>
+            <p className="text-sm font-semibold">{t(toast.title)}</p>
+            <p className="text-sm opacity-90">{t(toast.message)}</p>
           </div>
           <button
             type="button"
             onClick={() => onRemove(toast.id)}
             className="rounded p-1 hover:bg-hover"
-            aria-label="Dismiss notification"
+            aria-label={t('Dismiss notification')}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -154,6 +157,7 @@ interface SectionTabsProps {
 }
 
 function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsProps): React.ReactElement {
+  const { t } = useLocale();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = React.useRef<HTMLDivElement>(null);
   const portalRef = React.useRef<HTMLDivElement>(null);
@@ -224,7 +228,7 @@ function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsPr
                   }`}
               >
                 <Icon className="w-4 h-4" />
-                {section.label}
+                {t(section.label)}
               </button>
             );
           })}
@@ -240,7 +244,7 @@ function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsPr
           <div className="flex items-center gap-2">
             <ActiveIcon className="w-4 h-4 text-accent" />
             <span className="font-medium text-fg">
-              {activeSectionData?.label || 'Select Section'}
+              {activeSectionData ? t(activeSectionData.label) : t('Select Section')}
             </span>
           </div>
           <ChevronDown className={`w-4 h-4 text-fg-muted transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
@@ -272,7 +276,7 @@ function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsPr
                     }`}
                 >
                   <Icon className={`w-4 h-4 ${isActive ? 'text-accent' : ''}`} />
-                  {section.label}
+                  {t(section.label)}
                 </button>
               );
             })}
@@ -288,6 +292,7 @@ function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsPr
  * ImageEditor component - For image section
  */
 function ImageEditor(): React.ReactElement {
+  const { t } = useLocale();
   const { currentCharacter, updateCharacter } = useCharacterEditorContext();
   const [isDragging, setIsDragging] = React.useState(false);
   const [isConfirmingRemove, setIsConfirmingRemove] = React.useState(false);
@@ -297,7 +302,7 @@ function ImageEditor(): React.ReactElement {
 
   const handleFileSelect = React.useCallback(async (file: File) => {
     if (!file.type.startsWith('image/')) {
-      showEphemeralToast({ type: 'error', title: 'Invalid file', message: 'Please select an image file.' });
+      showEphemeralToast({ type: 'error', title: t('Invalid file'), message: t('Please select an image file.') });
       return;
     }
 
@@ -310,7 +315,7 @@ function ImageEditor(): React.ReactElement {
       }
     };
     reader.readAsDataURL(file);
-  }, [currentCharacter, updateCharacter]);
+  }, [currentCharacter, t, updateCharacter]);
 
   // A dropped or pasted image replaces the current one only after a confirm.
   const offerImage = React.useCallback((file: File) => {
@@ -365,7 +370,7 @@ function ImageEditor(): React.ReactElement {
 
   return (
     <div className="space-y-6">
-      <h2 className="text-xl font-bold text-fg">Character Image</h2>
+      <h2 className="text-xl font-bold text-fg">{t('Character Image')}</h2>
       
       {/* Image Preview */}
       <div
@@ -395,12 +400,12 @@ function ImageEditor(): React.ReactElement {
           >
             <Image className="w-16 h-16 text-fg-subtle" />
             <span className="text-sm text-fg-muted text-center px-4">
-              Drag and drop an image here<br />or click to browse
+              {t('Drag and drop an image here')}<br />{t('or click to browse')}
             </span>
           </button>
         )}
         <p className="text-xs text-fg-subtle text-center">
-          {hasImage ? 'Drop or paste an image to replace this one.' : 'You can also paste an image.'}
+          {hasImage ? t('Drop or paste an image to replace this one.') : t('You can also paste an image.')}
         </p>
       </div>
 
@@ -419,7 +424,7 @@ function ImageEditor(): React.ReactElement {
           className="inline-flex items-center gap-2 px-4 py-2 bg-accent hover:opacity-90 text-white rounded-xl font-medium transition-colors duration-200"
         >
           <Upload className="w-4 h-4" />
-          {hasImage ? 'Change Image' : 'Upload Image'}
+          {hasImage ? t('Change Image') : t('Upload Image')}
         </button>
         {hasImage && (
           <button
@@ -428,15 +433,15 @@ function ImageEditor(): React.ReactElement {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-border font-medium text-fg-muted transition-colors duration-200 hover:border-danger/40 hover:bg-danger-soft hover:text-danger"
           >
             <Trash2 className="w-4 h-4" />
-            Remove Image
+            {t('Remove Image')}
           </button>
         )}
       </div>
       <ConfirmDeleteDialog
         open={isConfirmingRemove}
-        title="Remove image?"
-        message="The image will be removed from this card."
-        confirmLabel="Remove"
+        title={t('Remove image?')}
+        message={t('The image will be removed from this card.')}
+        confirmLabel={t('Remove')}
         onConfirm={() => {
           setIsConfirmingRemove(false);
           void updateCharacter({ imageData: '', thumbnailData: '' });
@@ -445,9 +450,9 @@ function ImageEditor(): React.ReactElement {
       />
       <ConfirmDeleteDialog
         open={pendingReplacement !== null}
-        title="Replace image?"
-        message="The current image will be replaced with the one you dropped or pasted."
-        confirmLabel="Replace"
+        title={t('Replace image?')}
+        message={t('The current image will be replaced with the one you dropped or pasted.')}
+        confirmLabel={t('Replace')}
         onConfirm={() => {
           const file = pendingReplacement;
           setPendingReplacement(null);
@@ -493,6 +498,7 @@ function CharacterHeader({
   agentRunning = false,
   onOpenTarget,
 }: CharacterHeaderProps): React.ReactElement {
+  const { t } = useLocale();
   const { currentCharacter, settings } = useCharacterContext();
   const checkBeforeExport = settings?.ui.exportChecklist ?? DEFAULT_EXPORT_CHECKLIST;
   const { saveStatus, isDirty, flushPendingSaves } = useCharacterEditorContext();
@@ -544,7 +550,7 @@ function CharacterHeader({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } else {
-      showEphemeralToast({ type: 'error', title: 'Export failed', message: result.error || 'Failed to export character.' });
+      showEphemeralToast({ type: 'error', title: t('Export failed'), message: result.error || t('Failed to export character.') });
     }
   };
 
@@ -552,7 +558,7 @@ function CharacterHeader({
     const character = await latestForExport();
     if (!character) return;
     const findings = checkBeforeExport
-      ? checkCardForExport(character.data.spec, character.data.characterBook)
+      ? checkCardForExport(character.data.spec, character.data.characterBook, translateDocument)
       : [];
     if (findings.length > 0) {
       setExportCheck({ format, name: character.name, findings });
@@ -567,7 +573,7 @@ function CharacterHeader({
         <button
           onClick={onClose}
           className="p-2 text-fg-muted hover:text-accent hover:bg-accent-soft rounded-xl transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent active:scale-95 shrink-0"
-          title="Back to characters"
+          title={t('Back to characters')}
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
@@ -590,17 +596,17 @@ function CharacterHeader({
             </h1>
             <p className="flex items-center gap-2 text-xs">
               <span className="hidden text-fg-muted sm:inline">
-                Editing character
+                {t('Editing character')}
               </span>
               <span
                 role="status"
                 aria-live="polite"
                 title={
                   saveStatus === 'error'
-                    ? 'Saving failed. Edits stay local and will retry on next change.'
+                    ? t('Saving failed. Edits stay local and will retry on next change.')
                     : saveStatus === 'saving' || isDirty
-                      ? 'Saving changes locally…'
-                      : 'All changes saved locally'
+                      ? t('Saving changes locally…')
+                      : t('All changes saved locally')
                 }
                 className={`inline-flex items-center gap-1 ${saveTextClass}`}
               >
@@ -610,20 +616,20 @@ function CharacterHeader({
               {cardTokens ? (
                 <span
                   className="hidden whitespace-nowrap tabular-nums text-fg-subtle md:inline"
-                  title={`Active: ${cardTokens.active.toLocaleString()} tokens sent every message (name, description, appearance, personality, scenario, system, post-history, examples). Total: ${cardTokens.total.toLocaleString()}, adding greetings and lorebook entries.`}
+                  title={t('Active: {value1} tokens sent every message (name, description, appearance, personality, scenario, system, post-history, examples). Total: {value2}, adding greetings and lorebook entries.', { value1: cardTokens.active.toLocaleString(), value2: cardTokens.total.toLocaleString() })}
                 >
-                  <span className="text-accent">{formatTokenEstimate(cardTokens.active)}</span> active ·{' '}
-                  {formatTokenEstimate(cardTokens.total)} total tokens
+                  <span className="text-accent">{formatTokenEstimate(cardTokens.active)}</span>{' '}{t('active ·')}{' '}
+                  {formatTokenEstimate(cardTokens.total)}{' '}{t('total tokens')}
                 </span>
               ) : null}
               {agentRunning ? (
                 <span
                   role="status"
                   aria-live="polite"
-                  title="Changes appear when the run finishes. Use Snapshots to roll back."
+                  title={t('Changes appear when the run finishes. Use Snapshots to roll back.')}
                   className="text-accent animate-pulse sm:ml-2"
                 >
-                  Agent writing
+                  {t('Agent writing')}
                 </span>
               ) : null}
             </p>
@@ -642,7 +648,7 @@ function CharacterHeader({
                   ? 'bg-accent text-accent-fg' 
                   : 'text-fg-muted hover:text-accent hover:bg-accent-soft'
               }`}
-              title="Toggle AI Context Panel"
+              title={t('Toggle AI Context Panel')}
             >
               <Sparkles className="w-4 h-4 md:w-5 md:h-5" />
             </button>
@@ -653,7 +659,7 @@ function CharacterHeader({
                   ? 'bg-accent text-accent-fg' 
                   : 'text-fg-muted hover:text-accent hover:bg-accent-soft'
               }`}
-              title="Toggle Ask AI Panel"
+              title={t('Toggle Ask AI Panel')}
             >
               <MessageSquare className="w-4 h-4 md:w-5 md:h-5" />
             </button>
@@ -670,7 +676,7 @@ function CharacterHeader({
                   ? 'bg-accent text-accent-fg' 
                   : 'text-fg-muted hover:text-accent hover:bg-accent-soft'
               }`}
-              title={isContextOpen ? 'Hide AI Context Panel' : 'Show AI Context Panel'}
+              title={isContextOpen ? t('Hide AI Context Panel') : t('Show AI Context Panel')}
             >
               <PanelLeft className="w-4 h-4" />
             </button>
@@ -681,7 +687,7 @@ function CharacterHeader({
                   ? 'bg-accent text-accent-fg' 
                   : 'text-fg-muted hover:text-accent hover:bg-accent-soft'
               }`}
-              title={isChatOpen ? 'Hide Ask AI Panel' : 'Show Ask AI Panel'}
+              title={isChatOpen ? t('Hide Ask AI Panel') : t('Show Ask AI Panel')}
             >
               <PanelRight className="w-4 h-4" />
             </button>
@@ -693,29 +699,29 @@ function CharacterHeader({
         <button
           onClick={onOpenFindReplace}
           className="flex items-center gap-2 px-2 md:px-3 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-xl transition-colors duration-200"
-          title="Find & Replace (Ctrl+Shift+F)"
+          title={t('Find & Replace (Ctrl+Shift+F)')}
         >
           <Search className="w-4 h-4" />
-          <span className="hidden md:inline">Find</span>
+          <span className="hidden md:inline">{t('Find')}</span>
         </button>
 
         <button
           onClick={onOpenRevisions}
           disabled={isOpeningRevisions}
           className="flex items-center gap-2 px-2 md:px-3 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-xl transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50"
-          title="Open revisions"
+          title={t('Open revisions')}
         >
           <History className="w-4 h-4" />
-          <span className="hidden md:inline">Snapshots</span>
+          <span className="hidden md:inline">{t('Snapshots')}</span>
         </button>
 
         <button
           onClick={onOpenSettings}
           className="flex items-center gap-2 px-2 md:px-3 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-xl transition-colors duration-200"
-          title="AI Settings"
+          title={t('AI Settings')}
         >
           <Settings className="w-4 h-4" />
-          <span className="hidden md:inline">Settings</span>
+          <span className="hidden md:inline">{t('Settings')}</span>
         </button>
         
         {/* Export Dropdown */}
@@ -754,6 +760,7 @@ interface ExportDropdownProps {
 }
 
 function ExportDropdown({ onExportJSON, onExportPNG }: ExportDropdownProps): React.ReactElement {
+  const { t } = useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);
@@ -805,10 +812,10 @@ function ExportDropdown({ onExportJSON, onExportPNG }: ExportDropdownProps): Rea
         ref={buttonRef}
         onClick={handleToggle}
         className="flex items-center gap-2 px-2 md:px-3 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-xl transition-colors duration-200"
-        title="Export character"
+        title={t('Export character')}
       >
         <Download className="w-4 h-4" />
-        <span className="hidden md:inline">Export</span>
+        <span className="hidden md:inline">{t('Export')}</span>
         <ChevronDown className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
@@ -823,14 +830,14 @@ function ExportDropdown({ onExportJSON, onExportPNG }: ExportDropdownProps): Rea
             className="flex items-center gap-2 w-full px-4 py-2 text-sm text-fg-muted hover:bg-accent-soft hover:text-accent transition-colors"
           >
             <FileJson className="w-4 h-4" />
-            <span>Export JSON</span>
+            <span>{t('Export JSON')}</span>
           </button>
           <button
             onClick={handleExportPNG}
             className="flex items-center gap-2 w-full px-4 py-2 text-sm text-fg-muted hover:bg-accent-soft hover:text-accent transition-colors"
           >
             <ImageIcon className="w-4 h-4" />
-            <span>Export PNG</span>
+            <span>{t('Export PNG')}</span>
           </button>
         </div>,
         document.body
@@ -866,6 +873,7 @@ function getIsMobileViewport(): boolean {
 }
 
 function CharacterWorkspaceContent(): React.ReactElement {
+  const { t } = useLocale();
   const { currentCharacter } = useCharacterContext();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
@@ -901,7 +909,7 @@ function CharacterWorkspaceContent(): React.ReactElement {
     return (
       <div className="h-dvh w-full flex items-center justify-center">
         <div className="text-center">
-          <p className="text-fg-muted">No character selected</p>
+          <p className="text-fg-muted">{t('No character selected')}</p>
         </div>
       </div>
     );
@@ -945,6 +953,7 @@ function CharacterWorkspaceInner({
   setIsChatOpen,
   isMobile,
 }: CharacterWorkspaceInnerProps): React.ReactElement {
+  const { t } = useLocale();
   const { closeCharacter } = useCharacterContext();
   const closingRef = React.useRef(false);
   const [lorebookFocusEntry, setLorebookFocusEntry] = useState<{ id: number; nonce: number } | null>(
@@ -1335,8 +1344,8 @@ function CharacterWorkspaceInner({
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize AI chat panel"
-              title="Drag to resize"
+              aria-label={t('Resize AI chat panel')}
+              title={t('Drag to resize')}
               onPointerDown={onChatResizePointerDown}
               className="absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 z-10 cursor-col-resize group touch-none max-lg:hidden"
             >

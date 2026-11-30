@@ -3,6 +3,7 @@ import { DEFAULT_STUDIO_PROMPTS, normalizeStudioSettings } from '../../src/db/ch
 import { LEGACY_STUDIO_PROMPTS } from '../../src/db/legacyStudioPrompts';
 import {
   buildRevisionBlock,
+  buildStudioMessages,
   replaceNameWithCharMacro,
   renderStudioTemplate,
   validateStudioPrompts,
@@ -20,6 +21,39 @@ describe('renderStudioTemplate', () => {
   it('leaves unprovided vars intact', () => {
     const out = renderStudioTemplate('a${styleBlock}b', {});
     expect(out).toBe('a${styleBlock}b');
+  });
+
+  it('preserves template-like text supplied as content', () => {
+    const out = renderStudioTemplate('Concept: ${concept}\nName: ${name}', {
+      concept: 'Keep the literal ${name} macro.',
+      name: '{{char}}',
+    });
+    expect(out).toBe('Concept: Keep the literal ${name} macro.\nName: {{char}}');
+  });
+});
+
+describe('buildStudioMessages', () => {
+  const style = { perspective: 'third_person', tense: 'past_tense' } as const;
+
+  it('uses Korean templates and keeps roleplay scaffolding and source text', () => {
+    const messages = buildStudioMessages(
+      DEFAULT_STUDIO_PROMPTS, 'mes_example', 'A mountain outpost', { name: '{{char}}', description: 'Source body' },
+      style, 'ko',
+    );
+    expect(messages[0].content).toContain('## Card Target Language');
+    expect(messages[1].content).toContain('<START>\n{{user}}:');
+    expect(messages[1].content).toContain('Description:\nSource body');
+    expect(messages[1].content).toContain('과거형');
+  });
+
+  it('keeps customized system and field templates and attaches the selected language directive', () => {
+    const prompts = { ...DEFAULT_STUDIO_PROMPTS, system: 'My custom system', name: 'Custom name for ${concept}' };
+    const korean = buildStudioMessages(prompts, 'name', 'the concept', {}, style, 'ko');
+    const english = buildStudioMessages(prompts, 'name', 'the concept', {}, style, 'en');
+    expect(korean[0].content).toMatch(/^My custom system\n\n## Card Target Language/);
+    expect(english[0].content).toBe('My custom system');
+    expect(korean[1].content).toBe(english[1].content);
+    expect(korean[1].content).toBe('Custom name for the concept');
   });
 });
 

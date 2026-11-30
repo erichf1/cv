@@ -14,6 +14,7 @@ import { VaultModals } from './VaultModals';
 import { LorebookVaultView } from './LorebookVaultView';
 import { CharacterSettingsPanel } from '../settings/CharacterSettingsPanel';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
+import { useLocale } from '../../i18n';
 
 const VAULT_TAB_KEY = 'characterVaultActiveTab';
 
@@ -22,6 +23,7 @@ export function CharacterSelectionView({
 }: {
   onReplayTutorial: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const {
     characterListItems,
     isLoading,
@@ -111,7 +113,7 @@ export function CharacterSelectionView({
     try {
       await action(target);
     } catch {
-      showEphemeralToast({ type: 'error', title: errorTitle, message: 'Please try again.' });
+      showEphemeralToast({ type: 'error', title: errorTitle, message: t('Please try again.') });
     } finally {
       confirmBusyRef.current = false;
     }
@@ -134,8 +136,8 @@ export function CharacterSelectionView({
     } catch {
       showEphemeralToast({
         type: 'error',
-        title: vaultTab === 'lorebooks' ? 'Failed to create lorebook' : 'Failed to create character',
-        message: 'Please try again.',
+        title: vaultTab === 'lorebooks' ? t('Failed to create lorebook') : t('Failed to create character'),
+        message: t('Please try again.'),
       });
     }
   };
@@ -155,10 +157,10 @@ export function CharacterSelectionView({
           <div className="rounded-2xl border-2 border-dashed border-accent/50 bg-surface/90 px-10 py-8 text-center shadow-2xl">
             <Upload className="mx-auto mb-3 h-10 w-10 text-accent opacity-90" />
             <p className="text-lg font-semibold text-fg">
-              {isLorebooksTab ? 'Drop lorebooks to import' : 'Drop character cards to import'}
+              {isLorebooksTab ? t('Drop lorebooks to import') : t('Drop character cards to import')}
             </p>
             <p className="mt-1 text-sm text-fg-muted">
-              {isLorebooksTab ? 'JSON — multiple files supported' : 'PNG or JSON — multiple files supported'}
+              {isLorebooksTab ? t('JSON — multiple files supported') : t('PNG or JSON — multiple files supported')}
             </p>
           </div>
         </div>
@@ -217,7 +219,7 @@ export function CharacterSelectionView({
               }`}
             >
               <User className="h-4 w-4" />
-              Characters
+              {t('Characters')}
               <span className="text-xs opacity-70">{characterListItems.length}</span>
             </button>
             <button
@@ -230,7 +232,7 @@ export function CharacterSelectionView({
               }`}
             >
               <Book className="h-4 w-4" />
-              Lorebooks
+              {t('Lorebooks')}
               <span className="text-xs opacity-70">{lorebookListItems.length}</span>
             </button>
           </div>
@@ -308,8 +310,7 @@ export function CharacterSelectionView({
                 />
               </svg>
               <span>
-                Thumbnails appear blurry to save memory. Your full images are preserved in the card when
-                you export.
+                {t('Thumbnails appear blurry to save memory. Your full images are preserved in the card when you export.')}
               </span>
             </div>
 
@@ -365,7 +366,7 @@ export function CharacterSelectionView({
 
       <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 pt-2">
         <nav
-          aria-label="Site"
+          aria-label={t('Site')}
           className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-fg-subtle"
         >
           <a
@@ -374,7 +375,7 @@ export function CharacterSelectionView({
             rel="noopener noreferrer"
             className="hover:text-accent transition-colors"
           >
-            Privacy
+            {t('Privacy')}
           </a>
           <span className="text-border" aria-hidden="true">
             ·
@@ -385,7 +386,7 @@ export function CharacterSelectionView({
             rel="noopener noreferrer"
             className="hover:text-accent transition-colors"
           >
-            Docs
+            {t('Docs')}
           </a>
           <span className="text-border" aria-hidden="true">
             ·
@@ -419,7 +420,7 @@ export function CharacterSelectionView({
             className="inline-flex items-center gap-1 hover:text-accent transition-colors"
           >
             <Coffee className="w-3.5 h-3.5 text-[#FF5E5B]" aria-hidden="true" />
-            Support on Ko-fi
+            {t('Support on Ko-fi')}
           </a>
         </nav>
       </footer>

@@ -39,6 +39,7 @@ import { lorebookSuggestions } from './suggestions';
 import type { AgentToolTarget } from './types';
 import { useLeaveWarning } from './useLeaveWarning';
 import { useLorebookAgent, type SetAgentBook } from './useLorebookAgent';
+import { useLocale } from '../../i18n';
 
 export interface LorebookAgentChatProps {
   aiConfig: AIConfig;
@@ -93,6 +94,7 @@ export function LorebookAgentChat({
   chatOwnerType,
   chatOwnerId,
 }: LorebookAgentChatProps): React.ReactElement {
+  const { t } = useLocale();
   const [review, setReview] = useState<LorebookReviewPayload | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [isApplyingReview, setIsApplyingReview] = useState(false);
@@ -258,9 +260,11 @@ export function LorebookAgentChat({
       ),
       contextLength: agentSampler.contextLength,
       skills,
+      cardTargetLanguage: aiConfig.cardTargetLanguage,
     });
   }, [
     aiConfig.modelId,
+    aiConfig.cardTargetLanguage,
     customContextCharLength,
     customContextIncluded,
     getBook,
@@ -376,7 +380,7 @@ export function LorebookAgentChat({
       title={title}
       emptyTitle={title}
       emptyBody={emptyBody}
-      placeholder="Tell the agent what to add…"
+      placeholder={t('Tell the agent what to add…')}
       contextLabels={contextLabels}
       contextEmptyHint={contextEmptyHint}
       composerHint={composerHint}
@@ -424,7 +428,7 @@ export function LorebookAgentChat({
             <span className="text-xs">
               {session.busyAction
                 ? formatAgentBusyLabel(session.busyAction, getBook().entries)
-                : 'Working…'}
+                : t('Working…')}
             </span>
           </div>
           {aiConfig.showReasoning !== false ? (

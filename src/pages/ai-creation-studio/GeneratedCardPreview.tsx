@@ -10,6 +10,7 @@ import { GENERATION_FIELDS } from './types';
 import type { StudioSettings } from '../../db/characterTypes';
 import { estimateTokens } from '../../services/AIService';
 import { FoldedText } from '../../components/ai/components/FoldedText';
+import { useLocale } from '../../i18n';
 
 interface GeneratedCardPreviewProps {
   generatedData: Record<string, string | undefined>;
@@ -79,13 +80,14 @@ export const GeneratedCardPreview: React.FC<GeneratedCardPreviewProps> = ({
   activeField,
   onFieldChange,
 }) => {
+  const { t } = useLocale();
   const visibleFields = enabledFields
     ? GENERATION_FIELDS.filter((f) => enabledFields[f.key] !== false)
     : GENERATION_FIELDS;
   return (
     <div className="space-y-4">
       <h3 className="text-sm font-semibold text-fg-muted mb-3">
-        Generated Card
+        {t('Generated Card')}
       </h3>
 
       {visibleFields.map((field) => {
@@ -98,11 +100,11 @@ export const GeneratedCardPreview: React.FC<GeneratedCardPreviewProps> = ({
             <div className="flex items-center justify-between">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider">
                 {FIELD_ICONS[field.key]}
-                {field.label}
+                {t(field.label)}
               </label>
               {value && (
                 <span className="text-xs text-fg-subtle">
-                  ~{tokenCount} tokens
+                  ~{tokenCount}{' '}{t('tokens')}
                 </span>
               )}
             </div>
@@ -110,7 +112,7 @@ export const GeneratedCardPreview: React.FC<GeneratedCardPreviewProps> = ({
             {reasoning?.trim() && (
               <FoldedText
                 key={activeField === field.key ? 'live' : 'done'}
-                label="Thinking"
+                label={t('Thinking')}
                 defaultOpen={activeField === field.key}
               >
                 {reasoning.trim()}
@@ -122,14 +124,14 @@ export const GeneratedCardPreview: React.FC<GeneratedCardPreviewProps> = ({
                 type="text"
                 value={value}
                 onChange={(e) => onFieldChange(field.key, e.target.value)}
-                placeholder={FIELD_PLACEHOLDERS[field.key]}
+                placeholder={t(FIELD_PLACEHOLDERS[field.key])}
                 className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-sm text-fg focus:outline-none focus:ring-2 focus:ring-accent transition-all"
               />
             ) : (
               <StreamingTextarea
                 value={value}
                 onChange={(e) => onFieldChange(field.key, e.target.value)}
-                placeholder={FIELD_PLACEHOLDERS[field.key]}
+                placeholder={t(FIELD_PLACEHOLDERS[field.key])}
                 rows={field.key === 'description' ? 6 : 4}
                 className={`w-full px-3 py-2 bg-surface border border-border rounded-lg text-sm text-fg resize-y overflow-y-auto focus:outline-none focus:ring-2 focus:ring-accent transition-all ${
                   field.key === 'description' ? 'max-h-48' : 'max-h-36'

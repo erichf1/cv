@@ -1,4 +1,10 @@
 import { LEGACY_STUDIO_PROMPTS } from './legacyStudioPrompts';
+import {
+  DEFAULT_CARD_TARGET_LANGUAGE,
+  DEFAULT_UI_LANGUAGE,
+  type Language,
+  type UILanguage,
+} from '../i18n/languages';
 
 export type UUID = string;
 
@@ -284,6 +290,13 @@ export interface StoredChatResponseStats {
 }
 
 /** Vault-local Orion/Agent transcript row. Not part of card export. */
+export interface StoredChatThread {
+  ownerType: ChatOwnerType;
+  ownerId: string;
+  panel: ChatPanel;
+  providerSessionId: string;
+}
+
 export interface StoredChatMessage {
   /** UI message id (`msg_<uuid>` or legacy `msg_${timestamp}_${random}`). */
   id: string;
@@ -520,6 +533,7 @@ export interface CharacterVaultSettings {
   id: 'app-settings';
   ui: {
     theme: 'light' | 'dark' | 'system';
+    language?: UILanguage;
     editorFontSize: number;
     sidebarWidth: number;
     showLuckyVortex?: boolean;
@@ -571,6 +585,7 @@ export interface CharacterVaultSettings {
 export const DEFAULT_CHARACTER_VAULT_SETTINGS: Omit<CharacterVaultSettings, 'id'> = {
   ui: {
     theme: 'system',
+    language: DEFAULT_UI_LANGUAGE,
     editorFontSize: 16,
     sidebarWidth: 280,
     markdownImageOpenLinks: true,
@@ -743,8 +758,14 @@ export interface CustomBaseUrlPreset {
   modelId?: string;
 }
 
+export type AIEndpointMode = 'anthropic' | 'per-model';
+
 export interface AIConfig {
   baseUrl: string;
+  cardTargetLanguage?: Language;
+  endpointModesByBaseUrl?: Record<string, AIEndpointMode>;
+  openCodeGoProxyUrl?: string;
+  zaiCodingPlanProxyUrl?: string;
   apiKey: string;
   apiKeysByBaseUrl?: Record<string, string>;
   modelId: string;
@@ -1096,6 +1117,7 @@ export function normalizeStudioSettings(value: unknown): StudioSettings {
 export const DEFAULT_SETTINGS = {
   ai: {
     baseUrl: 'https://nano-gpt.com/api/v1',
+    cardTargetLanguage: DEFAULT_CARD_TARGET_LANGUAGE,
     apiKey: '',
     apiKeysByBaseUrl: {},
     modelId: '',

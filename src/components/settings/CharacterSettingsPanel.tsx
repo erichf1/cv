@@ -18,12 +18,14 @@ import type {
   SettingsTabId,
   ToastNotification,
 } from './types';
+import { useLocale } from '../../i18n';
 
 export function CharacterSettingsPanel({
   isOpen,
   onClose,
   reloadSettings: propReloadSettings,
 }: CharacterSettingsPanelProps): React.ReactElement | null {
+  const { t } = useLocale();
   const reloadSettings = useReloadSettings(propReloadSettings);
 
   const [isVisible, setIsVisible] = useState(false);
@@ -221,10 +223,10 @@ export function CharacterSettingsPanel({
       await clearAISettings();
       modelCatalog.resetProviderState();
       await reloadSettings();
-      addToast('success', 'AI settings cleared. Your characters are safe.');
+      addToast('success', t('AI settings cleared. Your characters are safe.'));
       setShowClearConfirm(false);
     } catch {
-      addToast('error', 'Failed to clear AI settings');
+      addToast('error', t('Failed to clear AI settings'));
     } finally {
       setIsClearing(false);
     }
@@ -298,10 +300,10 @@ export function CharacterSettingsPanel({
                   id="settings-title"
                   className="truncate text-base font-bold text-fg sm:text-lg"
                 >
-                  AI Settings
+                  {t('AI Settings')}
                 </h2>
                 <p className="hidden text-xs text-fg-muted sm:block">
-                  Configure your AI generation preferences
+                  {t('Configure your AI generation preferences')}
                 </p>
               </div>
             </div>
@@ -309,7 +311,7 @@ export function CharacterSettingsPanel({
               type="button"
               onClick={() => void requestClose()}
               className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-muted hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-              aria-label="Close settings panel"
+              aria-label={t('Close settings panel')}
             >
               <X className="h-5 w-5" />
             </button>
@@ -340,7 +342,7 @@ export function CharacterSettingsPanel({
                 >
                   <span className="flex items-center gap-2">
                     <Icon className="w-4 h-4 shrink-0" />
-                    {tab.label}
+                    {t(tab.label)}
                   </span>
                   {activeTab === tab.id && (
                     <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-accent" />
@@ -355,7 +357,7 @@ export function CharacterSettingsPanel({
               <div className="flex items-center justify-center py-12">
                 <div className="flex flex-col items-center gap-3">
                   <Loader2 className="w-8 h-8 animate-spin text-fg-muted" />
-                  <span className="text-sm text-fg-muted">Loading settings...</span>
+                  <span className="text-sm text-fg-muted">{t('Loading settings...')}</span>
                 </div>
               </div>
             )}
@@ -364,14 +366,14 @@ export function CharacterSettingsPanel({
               <div className="flex flex-col items-center gap-3 py-12 text-center">
                 <AlertCircle className="h-8 w-8 text-danger" />
                 <p className="text-sm text-fg-muted">
-                  Settings could not be loaded. Saving is off so nothing gets overwritten.
+                  {t('Settings could not be loaded. Saving is off so nothing gets overwritten.')}
                 </p>
                 <button
                   type="button"
                   onClick={retryLoad}
                   className="min-h-11 rounded-lg border border-border-strong bg-surface px-4 py-2.5 text-sm font-medium text-fg transition-colors hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
                 >
-                  Try again
+                  {t('Try again')}
                 </button>
               </div>
             )}
@@ -403,7 +405,7 @@ export function CharacterSettingsPanel({
               onClick={() => void requestClose()}
               className="min-h-11 shrink-0 rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 sm:min-h-9 sm:px-4 sm:py-1.5"
             >
-              Close
+              {t('Close')}
             </button>
           </div>
         </div>

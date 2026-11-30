@@ -3,6 +3,8 @@
  * @module editor/extensions/toolbarSearch
  */
 
+import type { Translate } from '../../i18n/translate';
+import { editorTranslation } from './editorBasics';
 import { EditorView, keymap } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { Prec, StateEffect, StateField } from '@codemirror/state';
@@ -140,6 +142,7 @@ const MATCH_COUNT_CAP = 1000;
 // Counts with CodeMirror's own cursor so the number always agrees with the highlights
 function renderMatchCount(view: EditorView, countEl: HTMLSpanElement): void {
   const query = getSearchQuery(view.state);
+  const t = view.state.facet(editorTranslation);
   if (!query.search) {
     countEl.style.display = 'none';
     countEl.textContent = '';
@@ -148,7 +151,7 @@ function renderMatchCount(view: EditorView, countEl: HTMLSpanElement): void {
 
   countEl.style.display = 'inline';
   if (!query.valid) {
-    countEl.textContent = 'Invalid regex';
+    countEl.textContent = t('Invalid regex');
     return;
   }
 
@@ -164,11 +167,11 @@ function renderMatchCount(view: EditorView, countEl: HTMLSpanElement): void {
 
   const totalLabel = total >= MATCH_COUNT_CAP ? `${MATCH_COUNT_CAP}+` : `${total}`;
   if (total === 0) {
-    countEl.textContent = 'No matches';
+    countEl.textContent = t('No matches');
   } else if (current) {
     countEl.textContent = `${current}/${totalLabel}`;
   } else {
-    countEl.textContent = total === 1 ? '1 match' : `${totalLabel} matches`;
+    countEl.textContent = total === 1 ? t('1 match') : t('{count} matches', { count: totalLabel });
   }
 }
 
@@ -195,7 +198,9 @@ function applyQueryToControls(query: SearchQuery, controls: SearchPanelControls)
 }
 
 // Create search panel DOM
-function createSearchPanelControls(view: EditorView): SearchPanelControls {
+function createSearchPanelControls(view: EditorView) {
+  const t: Translate = (source, values) =>
+    view.state.facet(editorTranslation)(source, values);
   const dom = document.createElement('div');
   dom.className = 'cm-toolbar-search-panel';
   dom.style.cssText = `
@@ -237,17 +242,13 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   const searchInput = document.createElement('input');
   searchInput.type = 'text';
   searchInput.className = 'search-input';
-  searchInput.placeholder = 'Find...';
   searchInput.setAttribute('main-field', 'true');
-  searchInput.setAttribute('aria-label', 'Find in editor');
   searchRow.appendChild(searchInput);
 
   const prevBtn = document.createElement('button');
   prevBtn.type = 'button';
   prevBtn.className = 'search-btn prev';
   prevBtn.textContent = '^';
-  prevBtn.title = 'Previous match (Shift+Enter, Shift+F3)';
-  prevBtn.setAttribute('aria-label', 'Previous match');
   prevBtn.style.cssText = `
     display: flex;
     align-items: center;
@@ -278,8 +279,6 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   nextBtn.type = 'button';
   nextBtn.className = 'search-btn next';
   nextBtn.textContent = 'v';
-  nextBtn.title = 'Next match (Enter, F3)';
-  nextBtn.setAttribute('aria-label', 'Next match');
   nextBtn.style.cssText = prevBtn.style.cssText;
   nextBtn.addEventListener('mouseenter', () => {
     nextBtn.style.backgroundColor = 'var(--ai-toolbar-active-bg)';
@@ -310,24 +309,28 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
     text: string,
     tooltip: string,
     ariaLabel: string
-  ): { label: HTMLLabelElement; input: HTMLInputElement } => {
+  ) => {
     // Look (including the checked state) comes from toolbarSearchTheme so
     // setting `.checked` from code restyles the pill too
     const label = document.createElement('label');
     label.className = 'search-option';
-    label.title = tooltip;
 
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.className = cssClass;
-    input.setAttribute('aria-label', ariaLabel);
 
     const span = document.createElement('span');
-    span.textContent = text;
 
     label.appendChild(input);
     label.appendChild(span);
-    return { label, input };
+    return {
+      label, input,
+      refreshLabels() {
+        label.title = t(tooltip);
+        input.setAttribute('aria-label', t(ariaLabel));
+        span.textContent = t(text);
+      },
+    };
   };
 
   const caseOption = createOption('case-sensitive', 'Aa', 'Match case', 'Match case');
@@ -341,8 +344,6 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   closeBtn.type = 'button';
   closeBtn.className = 'search-btn close';
   closeBtn.textContent = '×';
-  closeBtn.title = 'Close search (Escape)';
-  closeBtn.setAttribute('aria-label', 'Close search');
   closeBtn.style.cssText = `
     display: flex;
     align-items: center;
@@ -373,16 +374,11 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   const replaceInput = document.createElement('input');
   replaceInput.type = 'text';
   replaceInput.className = 'replace-input';
-  replaceInput.placeholder = 'Replace...';
-  replaceInput.setAttribute('aria-label', 'Replace in editor');
   replaceRow.appendChild(replaceInput);
 
   const replaceBtn = document.createElement('button');
   replaceBtn.type = 'button';
   replaceBtn.className = 'search-btn replace';
-  replaceBtn.textContent = 'Replace';
-  replaceBtn.title = 'Replace current match (Enter in the Replace box)';
-  replaceBtn.setAttribute('aria-label', 'Replace current match');
   replaceBtn.style.cssText = prevBtn.style.cssText;
   replaceBtn.addEventListener('mouseenter', () => {
     replaceBtn.style.backgroundColor = 'var(--ai-toolbar-active-bg)';
@@ -399,9 +395,6 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   const replaceAllBtn = document.createElement('button');
   replaceAllBtn.type = 'button';
   replaceAllBtn.className = 'search-btn replace-all';
-  replaceAllBtn.textContent = 'Replace All';
-  replaceAllBtn.title = 'Replace all matches';
-  replaceAllBtn.setAttribute('aria-label', 'Replace all matches');
   replaceAllBtn.style.cssText = prevBtn.style.cssText;
   replaceAllBtn.addEventListener('mouseenter', () => {
     replaceAllBtn.style.backgroundColor = 'var(--ai-toolbar-active-bg)';
@@ -420,12 +413,13 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   const regexpCb = regexOption.input;
 
   // Replaces the match count until the query, document or selection changes again
-  let notice: { text: string; title: string } | null = null;
+  let notice: (() => { text: string; title: string }) | null = null;
 
   const refreshCount = () => {
-    countEl.title = notice?.title ?? '';
-    if (notice) {
-      countEl.textContent = notice.text;
+    const activeNotice = notice?.();
+    countEl.title = activeNotice?.title ?? '';
+    if (activeNotice) {
+      countEl.textContent = activeNotice.text;
       countEl.style.display = 'inline';
       return;
     }
@@ -439,7 +433,7 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
   // The editor is only read-only while an AI edit waits for Accept/Reject
   const blockedByReadOnly = (): boolean => {
     if (!view.state.readOnly) return false;
-    notice = { text: 'AI edit pending', title: 'Accept or reject the AI edit before replacing' };
+    notice = () => ({ text: t('AI edit pending'), title: t('Accept or reject the AI edit before replacing') });
     refreshCount();
     return true;
   };
@@ -539,13 +533,36 @@ function createSearchPanelControls(view: EditorView): SearchPanelControls {
       const cursor = query.getCursor(view.state);
       while (!cursor.next().done) matches++;
     }
-    notice = replaceAll(view) ? { text: `Replaced ${matches}`, title: '' } : null;
+    notice = replaceAll(view) ? () => ({ text: t('Replaced {matches}', { matches }), title: '' }) : null;
     refreshCount();
   });
 
-  refreshCount();
+  const refreshLabels = () => {
+    searchInput.placeholder = t('Find...');
+    searchInput.setAttribute('aria-label', t('Find in editor'));
+    prevBtn.title = t('Previous match (Shift+Enter, Shift+F3)');
+    prevBtn.setAttribute('aria-label', t('Previous match'));
+    nextBtn.title = t('Next match (Enter, F3)');
+    nextBtn.setAttribute('aria-label', t('Next match'));
+    closeBtn.title = t('Close search (Escape)');
+    closeBtn.setAttribute('aria-label', t('Close search'));
+    replaceInput.placeholder = t('Replace...');
+    replaceInput.setAttribute('aria-label', t('Replace in editor'));
+    replaceBtn.textContent = t('Replace');
+    replaceBtn.title = t('Replace current match (Enter in the Replace box)');
+    replaceBtn.setAttribute('aria-label', t('Replace current match'));
+    replaceAllBtn.textContent = t('Replace All');
+    replaceAllBtn.title = t('Replace all matches');
+    replaceAllBtn.setAttribute('aria-label', t('Replace all matches'));
+    caseOption.refreshLabels();
+    wordOption.refreshLabels();
+    regexOption.refreshLabels();
+    refreshCount();
+  };
+  refreshLabels();
 
   return {
+    refreshLabels,
     dom,
     searchInput,
     replaceInput,
@@ -572,6 +589,9 @@ function createSearchPanel(view: EditorView) {
     dom: controls.dom,
     top: true,
     update(update: ViewUpdate) {
+      if (update.startState.facet(editorTranslation) !== update.state.facet(editorTranslation)) {
+        controls.refreshLabels();
+      }
       const prevQuery = getSearchQuery(update.startState);
       const currentQuery = getSearchQuery(update.state);
       const queryChanged = !queryEquals(prevQuery, currentQuery);

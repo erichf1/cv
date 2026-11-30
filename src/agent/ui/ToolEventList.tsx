@@ -3,6 +3,7 @@ import { Check, Eye, ScrollText, X } from 'lucide-react';
 import { formatToolEvent } from './formatToolEvent';
 import { foldToolRows, isLookupEvent } from './notices';
 import type { AgentToolEvent, AgentToolTarget } from './types';
+import { useLocale } from '../../i18n';
 
 export function ToolEventList({
   events,
@@ -14,6 +15,7 @@ export function ToolEventList({
   lost?: boolean;
   onOpenTarget?: (target: AgentToolTarget) => void;
 }): React.ReactElement | null {
+  const { t } = useLocale();
   if (events.length === 0) return null;
   return (
     <ul className="space-y-1">
@@ -33,13 +35,13 @@ export function ToolEventList({
         const times = count > 1 ? <span className="ml-auto shrink-0 pl-2 tabular-nums opacity-70">×{count}</span> : null;
         const inner = notSaved ? (
           <>
-            <span className="line-through" title="Not saved">{formatToolEvent(event)}</span>
+            <span className="line-through" title={t('Not saved')}>{formatToolEvent(event, t)}</span>
             {times}
           </>
         ) : (
           <>
             <Icon className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
-            <span>{formatToolEvent(event)}</span>
+            <span>{formatToolEvent(event, t)}</span>
             {times}
           </>
         );

@@ -17,6 +17,7 @@ import { PromptVariableChips } from '../components/PromptVariableChips';
 import type { PromptVariable } from '../components/PromptVariableChips';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import type { SettingsTabProps } from '../types';
+import { useLocale } from '../../../i18n';
 
 const STUDIO_OPTIONAL_FIELDS: Array<{ key: StudioGenerationField; label: string; hint: string }> = [
   { key: 'first_mes', label: 'First Message', hint: 'Toggle off to skip the opening greeting and save an API call.' },
@@ -66,6 +67,7 @@ const StudioPromptEditor: React.FC<{
   onToggle: () => void;
   onChange: (value: string) => void;
 }> = ({ promptKey, label, hint, value, expanded, onToggle, onChange }) => {
+  const { t } = useLocale();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const variables = studioPromptVariables(promptKey);
   const missing = STUDIO_PROMPT_REQUIRED_VARS[promptKey].filter((v) => !value.includes(`\${${v}}`));
@@ -80,7 +82,7 @@ const StudioPromptEditor: React.FC<{
       >
         <span className="flex items-center gap-2 text-sm font-semibold text-fg-muted min-w-0">
           <MessageSquare className="w-4 h-4 text-fg-muted shrink-0" />
-          <span className="truncate">{label}</span>
+          <span className="truncate">{t(label)}</span>
           {edited && <EditedBadge />}
           {missing.length > 0 && <AlertCircle className="w-4 h-4 text-danger shrink-0" />}
         </span>
@@ -97,15 +99,15 @@ const StudioPromptEditor: React.FC<{
             value={value}
             onChange={(e) => onChange(e.target.value)}
             className="w-full min-h-28 h-40 px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-base sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-accent/50 resize-y transition-all duration-200"
-            placeholder={`Enter ${label.toLowerCase()}...`}
+            placeholder={t('Enter {value1}...', { value1: t(label).toLowerCase() })}
           />
           <PromptVariableChips variables={variables} value={value} textareaRef={textareaRef} onChange={onChange} />
           {(hint || edited) && (
             <div className="mt-2 flex items-start justify-between gap-2">
-              {hint && <p className="text-xs text-fg-muted">{hint}</p>}
+              {hint && <p className="text-xs text-fg-muted">{t(hint)}</p>}
               {edited && (
                 <ResetPromptButton
-                  label={label}
+                  label={t(label)}
                   defaultValue={defaultValue}
                   textareaRef={textareaRef}
                   onReset={() => onChange(defaultValue)}
@@ -120,6 +122,7 @@ const StudioPromptEditor: React.FC<{
 };
 
 export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft }) => {
+  const { t } = useLocale();
   const [expandedPrompts, setExpandedPrompts] = useState<Record<string, boolean>>({});
   const [confirmingResetAll, setConfirmingResetAll] = useState(false);
 
@@ -142,10 +145,10 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <SlidersHorizontal className="w-4 h-4" />
-          Generation Fields
+          {t('Generation Fields')}
         </h3>
         <p className="text-xs text-fg-muted mb-4 leading-relaxed">
-          Name and Description are always generated.
+          {t('Name and Description are always generated.')}
         </p>
         <div className="space-y-4">
           {STUDIO_OPTIONAL_FIELDS.map(({ key, label, hint }) => (
@@ -162,8 +165,8 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
                   },
                 }))
               }
-              label={label}
-              description={hint}
+              label={t(label)}
+              description={t(hint)}
             />
           ))}
         </div>
@@ -172,7 +175,7 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Tag className="w-4 h-4" />
-          Tag Browser
+          {t('Tag Browser')}
         </h3>
         <div className="space-y-4">
           <SettingsToggle
@@ -187,13 +190,13 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
                 },
               }))
             }
-            label="Hide NSFW tags"
-            description="Hides the Kink & Fetish category from the tag browser, search, and I'm Feeling Lucky."
+            label={t('Hide NSFW tags')}
+            description={t('Hides the Kink & Fetish category from the tag browser, search, and I\'m Feeling Lucky.')}
           />
           <div>
-            <p className="text-sm font-medium text-fg mb-1">Visible categories</p>
+            <p className="text-sm font-medium text-fg mb-1">{t('Visible categories')}</p>
             <p className="text-xs text-fg-muted mb-3 leading-relaxed">
-              Hidden categories stay out of the browser but already-selected tags still generate.
+              {t('Hidden categories stay out of the browser but already-selected tags still generate.')}
             </p>
             <div className="space-y-2">
               {TAG_CATEGORIES.filter((c) => c.key !== 'generation').map((cat) => {
@@ -219,7 +222,7 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
                         };
                       })
                     }
-                    label={`${cat.label}${cat.nsfw ? ' (NSFW)' : ''}`}
+                    label={`${t(cat.label)}${cat.nsfw ? ' (NSFW)' : ''}`}
                   />
                 );
               })}
@@ -232,20 +235,20 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider flex items-center gap-2">
             <Wand2 className="w-4 h-4" />
-            Generation Prompts
+            {t('Generation Prompts')}
           </h3>
           <button
             type="button"
             onClick={() => setConfirmingResetAll(true)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-accent hover:bg-accent-soft rounded-lg transition-colors"
-            title="Reset all Studio prompts to defaults"
+            title={t('Reset all Studio prompts to defaults')}
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Reset to defaults
+            {t('Reset to defaults')}
           </button>
         </div>
         <p className="text-xs text-fg-muted mb-3 leading-relaxed">
-          Fully customizable. Use the variable chips under each prompt to insert the values the Studio fills in.
+          {t('Fully customizable. Use the variable chips under each prompt to insert the values the Studio fills in.')}
         </p>
         {STUDIO_PROMPT_META.map(({ key, label, hint }) => (
           <StudioPromptEditor
@@ -261,9 +264,9 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
         ))}
         <ConfirmDialog
           open={confirmingResetAll}
-          title="Reset all Studio prompts?"
-          message="All five generation prompts will be replaced with the defaults."
-          confirmLabel="Reset"
+          title={t('Reset all Studio prompts?')}
+          message={t('All five generation prompts will be replaced with the defaults.')}
+          confirmLabel={t('Reset')}
           onConfirm={() => {
             setConfirmingResetAll(false);
             resetStudioPrompts();
@@ -275,18 +278,16 @@ export const CreationStudioTab: React.FC<SettingsTabProps> = ({ draft, setDraft 
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Wand2 className="w-4 h-4" />
-          Lucky vortex
+          {t('Lucky vortex')}
         </h3>
         <SettingsToggle
           stacked
           checked={draft.showLuckyVortex}
           onChange={(checked) => setDraft((prev) => ({ ...prev, showLuckyVortex: checked }))}
-          label={'Show "I\'m Feeling Lucky" vortex animation'}
+          label={t('Show "I\'m Feeling Lucky" vortex animation')}
           description={
             <>
-              When enabled, pressing the &quot;I&apos;m Feeling Lucky&quot; button plays a swirling
-              tag vortex animation before generating. When disabled, random tags are chosen
-              instantly without any visual effect.
+              {t('When enabled, pressing the "I\'m Feeling Lucky" button plays a swirling tag vortex animation before generating. When disabled, random tags are chosen instantly without any visual effect.')}
             </>
           }
         />

@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { json } from '@codemirror/lang-json';
 import { html as htmlLang } from '@codemirror/lang-html';
-import { syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree } from '@codemirror/language';
 import { tokenize } from '../../src/editor/spellcheck/tokenizer';
 
 interface SkipRange { from: number; to: number }
@@ -33,7 +33,8 @@ function collectSkipRanges(state: EditorState, mode: 'html' | 'json'): SkipRange
   ]);
   const JSON_SKIP = new Set(['PropertyName', 'String']);
   const set = mode === 'html' ? HTML_SKIP : JSON_SKIP;
-  const tree = syntaxTree(state);
+  const tree = ensureSyntaxTree(state, state.doc.length, 1000);
+  if (!tree) throw new Error('Could not complete the syntax tree for the spellcheck fixture.');
   const ranges: SkipRange[] = [];
   tree.iterate({
     enter(node) {

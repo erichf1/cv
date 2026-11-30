@@ -12,6 +12,7 @@ import { StatsInfoButton } from '../../components/ai/components/StatsInfoButton'
 import { TURN_LIMIT_NOTICE } from './notices';
 import { ToolEventList } from './ToolEventList';
 import type { AgentToolEvent, AgentToolTarget } from './types';
+import { useLocale } from '../../i18n';
 
 export const AgentChatMessage = memo(function AgentChatMessage({
   message,
@@ -52,6 +53,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
   /** Pass only while this message is being edited. */
   onCancelEdit?: () => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const handleDelete = useCallback(() => {
     onDelete(message.id);
   }, [onDelete, message.id]);
@@ -72,8 +74,8 @@ export const AgentChatMessage = memo(function AgentChatMessage({
           <span className="mt-1.5 flex items-center text-[11px] text-accent-fg/70">
             {formatTime(message.timestamp)}
             {onCancelEdit ? (
-              <span className="ml-1.5" title="Send to replace this message and the replies after it">
-                · Editing
+              <span className="ml-1.5" title={t('Send to replace this message and the replies after it')}>
+                {t('· Editing')}
               </span>
             ) : null}
           </span>
@@ -91,7 +93,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
   return (
     <div className={`group space-y-1.5 ${message.suppressInitialAnimation ? '' : 'message-animate'}`}>
       {reasoning ? (
-        <FoldedText label="Thinking">
+        <FoldedText label={t('Thinking')}>
           {reasoning}
         </FoldedText>
       ) : null}
@@ -135,6 +137,7 @@ function NoticeList({
   notices: string[];
   onContinue?: () => void;
 }): React.ReactElement | null {
+  const { t } = useLocale();
   if (notices.length === 0) return null;
   return (
     <ul className="space-y-1">
@@ -156,7 +159,7 @@ function NoticeList({
                 onClick={onContinue}
                 className="shrink-0 rounded-md border border-warning/40 px-2 font-medium hover:opacity-90"
               >
-                Continue
+                {t('Continue')}
               </button>
             ) : null}
           </li>

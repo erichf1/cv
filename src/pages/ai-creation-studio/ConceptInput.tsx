@@ -16,6 +16,7 @@ import { GenerationStyleSelector } from './GenerationStyle';
 import type { InputMode } from './types';
 import type { TagCategory, TaggedRef } from './tags/tagData';
 import { hasRequiredGenerationTags } from './tags/tagData';
+import { useLocale } from '../../i18n';
 
 interface ConceptInputProps {
   /* Write mode state */
@@ -69,6 +70,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
   onAddCustomTag,
   onRemoveCustomTag,
 }) => {
+  const { t } = useLocale();
   const trimmed = concept.trim();
   const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
   const hasMinimumWords = wordCount >= WORD_COUNT_MIN;
@@ -88,7 +90,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
           }`}
         >
           <PenLine className="w-4 h-4" />
-          Write
+          {t('Write')}
         </button>
         <button
           onClick={() => onInputModeChange('tags')}
@@ -99,7 +101,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
           }`}
         >
           <Tag className="w-4 h-4" />
-          Tags
+          {t('Tags')}
         </button>
       </div>
 
@@ -116,10 +118,10 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
           {/* Header */}
           <div className="text-center sm:text-left">
             <h2 className="text-lg font-bold text-fg">
-              What character do you want to create?
+              {t('What character do you want to create?')}
             </h2>
             <p className="text-sm text-fg-muted mt-1">
-              Describe your idea and the AI will generate a complete character card.
+              {t('Describe your idea and the AI will generate a complete character card.')}
             </p>
           </div>
 
@@ -128,7 +130,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
             <textarea
               value={concept}
               onChange={(e) => onConceptChange(e.target.value)}
-              placeholder="A cynical dwarven blacksmith with a secret past, living in a mountain fortress who speaks in riddles..."
+              placeholder={t('A cynical dwarven blacksmith with a secret past, living in a mountain fortress who speaks in riddles...')}
               disabled={isGenerating}
               className="w-full h-36 p-4 bg-bg/50 border border-border rounded-xl text-sm resize-none focus:outline-none focus:ring-2 focus:ring-accent/50 focus:bg-surface disabled:opacity-50 disabled:cursor-not-allowed transition-all placeholder:text-fg-subtle"
             />
@@ -141,7 +143,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
                       : 'text-warning'
                   }`}
                 >
-                  {wordCount} {wordCount === 1 ? 'word' : 'words'}
+                  {wordCount} {wordCount === 1 ? t('word') : t('words')}
                 </span>
               )}
             </div>
@@ -149,7 +151,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
 
           {/* API call cost notice */}
           <p className="text-xs text-fg-subtle text-center">
-            Generation uses a minimum of {minApiCalls} API call{minApiCalls === 1 ? '' : 's'}. At least one per field.
+            {t('Generation uses a minimum of')}{' '}{minApiCalls}{' '}{t('API call')}{minApiCalls === 1 ? '' : 's'}{t('. At least one per field.')}
           </p>
 
           {/* Action Bar */}
@@ -164,7 +166,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
               ) : (
                 <Sparkles className="w-4 h-4" />
               )}
-              {isGenerating ? 'Generating Character...' : 'Generate Character'}
+              {isGenerating ? t('Generating Character...') : t('Generate Character')}
             </button>
             {isGenerating && (
               <button
@@ -172,7 +174,7 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
                 className="flex items-center gap-2 px-4 py-2.5 border border-border-strong text-fg-muted font-medium rounded-xl hover:bg-hover active:scale-[0.98] transition-all"
               >
                 <X className="w-4 h-4" />
-                Stop
+                {t('Stop')}
               </button>
             )}
           </div>
@@ -180,13 +182,13 @@ export const ConceptInput: React.FC<ConceptInputProps> = ({
           {/* Subtle hint when configured but too short */}
           {isConfigured && !isGenerating && trimmed && !hasMinimumWords && (
             <p className="text-xs text-warning text-center">
-              Add a few more words to help the AI understand your concept.
+              {t('Add a few more words to help the AI understand your concept.')}
             </p>
           )}
 
           {isConfigured && !isGenerating && hasMinimumWords && !hasGenerationTags && (
             <p className="text-xs text-warning text-center">
-              Choose a generation style before creating the character.
+              {t('Choose a generation style before creating the character.')}
             </p>
           )}
         </>

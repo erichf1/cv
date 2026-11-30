@@ -5,6 +5,7 @@
 
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Trash2 } from 'lucide-react';
+import { useLocale } from '../../../i18n';
 
 export interface DeleteMessageButtonProps {
   onDelete: () => void;
@@ -16,6 +17,7 @@ const CONFIRM_TIMEOUT_MS = 4000;
 
 export const DeleteMessageButton: React.FC<DeleteMessageButtonProps> = memo(
   ({ onDelete, disabled = false, variant = 'default' }) => {
+    const { t } = useLocale();
     const [confirming, setConfirming] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -92,13 +94,13 @@ export const DeleteMessageButton: React.FC<DeleteMessageButtonProps> = memo(
         }`}
         title={
           showConfirm
-            ? 'Click again to confirm delete'
-            : 'Delete this and all messages after'
+            ? t('Click again to confirm delete')
+            : t('Delete this and all messages after')
         }
         aria-label={
           showConfirm
-            ? 'Confirm delete this and all messages after'
-            : 'Delete this and all messages after'
+            ? t('Confirm delete this and all messages after')
+            : t('Delete this and all messages after')
         }
       >
         {showConfirm ? <Check className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}

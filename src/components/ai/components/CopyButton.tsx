@@ -5,6 +5,7 @@
 
 import React, { useState, useCallback, memo, useRef, useEffect } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useLocale } from '../../../i18n';
 
 /**
  * Props for the CopyButton component
@@ -19,6 +20,7 @@ export interface CopyButtonProps {
  * Shows a copy icon that changes to a checkmark for 2 seconds after copying.
  */
 export const CopyButton: React.FC<CopyButtonProps> = memo(({ content }) => {
+  const { t } = useLocale();
   const [copied, setCopied] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -51,7 +53,7 @@ export const CopyButton: React.FC<CopyButtonProps> = memo(({ content }) => {
     <button
       onClick={handleCopy}
       className="p-1.5 rounded-md text-fg-subtle hover:text-fg hover:bg-hover/50 transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100"
-      title={copied ? 'Copied!' : 'Copy to clipboard'}
+      title={copied ? t('Copied!') : t('Copy to clipboard')}
     >
       {copied ? (
         <Check className="w-3.5 h-3.5 text-success" />

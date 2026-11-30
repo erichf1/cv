@@ -6,6 +6,7 @@
 import React from 'react';
 import { AlertCircle, Check, X } from 'lucide-react';
 import type { ToastNotification } from '../types';
+import { useLocale } from '../../../i18n';
 
 interface ToastContainerProps {
   toasts: ToastNotification[];
@@ -13,6 +14,7 @@ interface ToastContainerProps {
 }
 
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove }) => {
+  const { t } = useLocale();
   return (
     <div className="fixed top-4 right-4 z-100 space-y-2">
       {toasts.map((toast) => (
@@ -31,7 +33,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove
           ) : (
             <AlertCircle className="w-4 h-4" />
           )}
-          <span className="text-sm font-medium">{toast.message}</span>
+          <span className="text-sm font-medium">{t(toast.message)}</span>
           <button
             onClick={() => onRemove(toast.id)}
             className="ml-2 p-1 hover:bg-hover rounded"

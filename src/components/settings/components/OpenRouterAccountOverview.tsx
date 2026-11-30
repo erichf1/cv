@@ -5,6 +5,7 @@ import {
   type OpenRouterKeyInfo,
 } from '../../../services/providers';
 import { SettingsCard } from './SettingsCard';
+import { useLocale, type Language, type Translate } from '../../../i18n';
 
 const openRouterProvider = new OpenRouterProvider();
 
@@ -48,7 +49,7 @@ function getCooldownRemainingSec(baseUrl: string, apiKey: string): number {
   return ms > 0 ? Math.ceil(ms / 1000) : 0;
 }
 
-function formatExpiresAt(iso: string | null): string | null {
+function formatExpiresAt(iso: string | null, language: Language, t: Translate): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -57,12 +58,12 @@ function formatExpiresAt(iso: string | null): string | null {
   if (diff > 0 && diff < 48 * 60 * 60 * 1000) {
     const hours = Math.floor(diff / (60 * 60 * 1000));
     const mins = Math.floor((diff % (60 * 60 * 1000)) / (60 * 1000));
-    if (hours >= 1) return `in ${hours}h ${mins}m`;
-    if (mins >= 1) return `in ${mins}m`;
-    return 'soon';
+    if (hours >= 1) return t('in {hours}h {mins}m', { hours, mins });
+    if (mins >= 1) return t('in {mins}m', { mins });
+    return t('soon');
   }
 
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(language, {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -141,18 +142,19 @@ const UsageBar: React.FC<{
 };
 
 const KeyLimitBar: React.FC<{ info: OpenRouterKeyInfo }> = ({ info }) => {
+  const { t } = useLocale();
   if (info.limit === null || info.limitRemaining === null || info.limit <= 0) return null;
   const used = Math.max(0, info.limit - info.limitRemaining);
   const percentUsed = Math.min(1, used / info.limit);
   const reset = info.limitReset
-    ? `Resets ${info.limitReset}`
-    : 'Does not reset';
+    ? t('Resets {interval}', { interval: t(info.limitReset) })
+    : t('Does not reset');
 
   return (
     <UsageBar
-      label="Key spending limit"
-      usedLabel={`${formatUsd(used)} / ${formatUsd(info.limit)} used`}
-      remainingLabel={`${formatUsd(Math.max(0, info.limitRemaining))} left`}
+      label={t('Key spending limit')}
+      usedLabel={t('{used} / {limit} used', { used: formatUsd(used), limit: formatUsd(info.limit) })}
+      remainingLabel={t('{remaining} left', { remaining: formatUsd(Math.max(0, info.limitRemaining)) })}
       percentUsed={percentUsed}
       footnote={reset}
     />
@@ -160,6 +162,7 @@ const KeyLimitBar: React.FC<{ info: OpenRouterKeyInfo }> = ({ info }) => {
 };
 
 const SpendGrid: React.FC<{ info: OpenRouterKeyInfo }> = ({ info }) => {
+  const { t } = useLocale();
   const cells = [
     { label: 'Today', value: info.usageDaily },
     { label: 'This week', value: info.usageWeekly },
@@ -171,7 +174,7 @@ const SpendGrid: React.FC<{ info: OpenRouterKeyInfo }> = ({ info }) => {
     <div className="grid grid-cols-2 gap-2">
       {cells.map((cell) => (
         <div key={cell.label} className="p-3 rounded-lg bg-bg/40 border border-border">
-          <p className="text-xs text-fg-muted">{cell.label}</p>
+          <p className="text-xs text-fg-muted">{t(cell.label)}</p>
           <p className="mt-1 text-sm font-semibold tabular-nums text-fg">{formatUsd(cell.value)}</p>
         </div>
       ))}
@@ -184,6 +187,7 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
   apiKey,
   enabled,
 }) => {
+  const { language, t } = useLocale();
   const cachedOnMount = readFreshCache(baseUrl, apiKey);
   const [keyInfo, setKeyInfo] = useState<OpenRouterKeyInfo | null>(
     () => cachedOnMount?.keyInfo ?? null
@@ -305,7 +309,7 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
   const refreshDisabled =
     status === 'loading' || isRefreshing || cooldownSec > 0 || !apiKey.trim();
   const showContent = status === 'success' || keyInfo !== null;
-  const expires = formatExpiresAt(keyInfo?.expiresAt ?? null);
+  const expires = formatExpiresAt(keyInfo?.expiresAt ?? null, language, t);
   const hasKeyCap =
     keyInfo !== null &&
     keyInfo.limit !== null &&
@@ -317,7 +321,7 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
       <div className="flex items-center justify-between gap-2 mb-4">
         <h3 className="text-sm font-semibold text-fg flex items-center gap-2">
           <Wallet className="w-4 h-4 text-fg-muted" />
-          OpenRouter Usage
+          {t('OpenRouter Usage')}
         </h3>
         {apiKey.trim() && (
           <button
@@ -326,20 +330,20 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
             disabled={refreshDisabled}
             title={
               cooldownSec > 0
-                ? `Wait ${cooldownSec}s before refreshing again`
-                : 'Refresh key usage'
+                ? t('Wait {cooldownSec}s before refreshing again', { cooldownSec })
+                : t('Refresh key usage')
             }
             className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-fg-muted hover:bg-hover rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent/50"
             aria-label={
               cooldownSec > 0
-                ? `Refresh available in ${cooldownSec} seconds`
-                : 'Refresh OpenRouter usage'
+                ? t('Refresh available in {cooldownSec} seconds', { cooldownSec })
+                : t('Refresh OpenRouter usage')
             }
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isRefreshing || status === 'loading' ? 'animate-spin' : ''}`}
             />
-            {cooldownSec > 0 ? `Refresh (${cooldownSec}s)` : 'Refresh'}
+            {cooldownSec > 0 ? t('Refresh ({cooldownSec}s)', { cooldownSec }) : t('Refresh')}
           </button>
         )}
       </div>
@@ -348,9 +352,9 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
         <div className="flex items-start gap-3 p-3 rounded-lg bg-bg/40 border border-border">
           <KeyRound className="w-4 h-4 text-fg-muted shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm font-medium text-fg">Add your API key to view usage</p>
+            <p className="text-sm font-medium text-fg">{t('Add your API key to view usage')}</p>
             <p className="text-xs text-fg-muted mt-0.5">
-              Paste an OpenRouter API key above to see credit spend for this key.
+              {t('Paste an OpenRouter API key above to see credit spend for this key.')}
             </p>
           </div>
         </div>
@@ -360,14 +364,14 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
         <div className="flex items-start gap-3 p-3 rounded-lg bg-danger-soft border border-danger/30">
           <AlertCircle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-danger-soft-fg">Could not load usage</p>
-            <p className="text-xs text-danger mt-0.5">{error || 'Unknown error'}</p>
+            <p className="text-sm font-medium text-danger-soft-fg">{t('Could not load usage')}</p>
+            <p className="text-xs text-danger mt-0.5">{error || t('Unknown error')}</p>
             <button
               type="button"
               onClick={() => void fetchAccount({ manual: true })}
               className="mt-2 text-xs font-medium text-danger-soft-fg hover:underline"
             >
-              Try again
+              {t('Try again')}
             </button>
           </div>
         </div>
@@ -379,15 +383,14 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
             <div className="flex items-start gap-2 p-3 rounded-lg bg-warning-soft border border-warning/30">
               <AlertCircle className="w-4 h-4 text-warning shrink-0 mt-0.5" />
               <p className="text-xs text-warning-soft-fg">
-                Free-tier key: models ending in :free are limited to 20 requests per minute and 50
-                per day until you buy credits.
+                {t('Free-tier key: models ending in :free are limited to 20 requests per minute and 50 per day until you buy credits.')}
               </p>
             </div>
           )}
           {showContent && hasKeyCap && keyInfo && <KeyLimitBar info={keyInfo} />}
           {showContent && keyInfo && <SpendGrid info={keyInfo} />}
           {showContent && expires && (
-            <p className="text-xs text-fg-muted">This key expires {expires}.</p>
+            <p className="text-xs text-fg-muted">{t('This key expires')}{' '}{expires}.</p>
           )}
           {!showContent && (
             <div className="p-3 rounded-lg bg-bg/40 border border-border animate-pulse" aria-hidden>
@@ -399,20 +402,19 @@ export const OpenRouterAccountOverview: React.FC<OpenRouterAccountOverviewProps>
               <div className="h-3 w-48 rounded bg-hover/80" />
               <div className="mt-3 flex items-center gap-2 text-xs text-fg-muted">
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                Loading usage…
+                {t('Loading usage…')}
               </div>
             </div>
           )}
           <p className="text-xs text-fg-muted">
-            Spend is this API key&apos;s OpenRouter credit usage in USD. Account balance is not
-            returned by a normal inference key.{' '}
+            {t('Spend is this API key\'s OpenRouter credit usage in USD. Account balance is not returned by a normal inference key.')}{' '}
             <a
               href="https://openrouter.ai/settings/credits"
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-info hover:underline"
             >
-              Manage credits ↗
+              {t('Manage credits ↗')}
             </a>
           </p>
         </div>

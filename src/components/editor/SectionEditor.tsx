@@ -27,6 +27,8 @@ import { isImeComposing } from '../../utils/imeComposing';
 import { formatBytes, measureCreatorNotes } from '../../utils/creatorNotesSize';
 import { json } from '@codemirror/lang-json';
 import type { Extension } from '@codemirror/state';
+import { useLocale } from '../../i18n';
+import { displayTag } from '../../i18n/tagGlossary';
 
 const CREATOR_NOTES_TOOLBAR_ACTIONS: ToolbarActionConfig[] = [
   ...defaultToolbarActions,
@@ -61,14 +63,15 @@ interface TagsFieldEditorProps extends MinimalSectionHeaderProps {
 }
 
 function MinimalSectionHeader({ label, description }: MinimalSectionHeaderProps): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div className="mb-4 shrink-0">
       <h2 className="text-xl font-bold text-fg">
-        {label}
+        {label && t(label)}
       </h2>
       {description && (
         <p className="text-sm text-fg-muted">
-          {description}
+          {t(description)}
         </p>
       )}
     </div>
@@ -76,6 +79,7 @@ function MinimalSectionHeader({ label, description }: MinimalSectionHeaderProps)
 }
 
 function NameFieldEditor({ value, onChange, label, description }: NameFieldEditorProps): React.ReactElement {
+  const { t } = useLocale();
   const [draftName, setDraftName] = React.useState(value);
 
   React.useEffect(() => {
@@ -96,7 +100,7 @@ function NameFieldEditor({ value, onChange, label, description }: NameFieldEdito
         value={draftName}
         onChange={handleChange}
         className="w-full rounded-xl border px-4 py-3 text-base outline-none transition-all focus:ring-2 border-border bg-surface text-fg placeholder:text-fg-subtle focus:border-border-strong focus:ring-accent/20"
-        placeholder="Character name"
+        placeholder={t('Character name')}
       />
     </div>
   );
@@ -124,6 +128,7 @@ function mergeTags(currentTags: string[], incomingTags: string[]): string[] {
 }
 
 function TagsFieldEditor({ tags, onChange, label, description }: TagsFieldEditorProps): React.ReactElement {
+  const { language, t } = useLocale();
   const [currentTags, setCurrentTags] = React.useState(tags);
   const [draftTag, setDraftTag] = React.useState('');
 
@@ -191,12 +196,12 @@ function TagsFieldEditor({ tags, onChange, label, description }: TagsFieldEditor
             key={tag}
             className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-accent/25 bg-accent-soft px-2 text-xs font-medium text-accent"
           >
-            <span className="truncate">{tag}</span>
+            <span className="truncate">{displayTag(tag, language)}</span>
             <button
               type="button"
               onClick={() => removeTag(tag)}
               className="rounded-sm text-accent/70 transition-colors hover:text-danger focus:outline-none focus:ring-2 focus:ring-accent/30"
-              aria-label={`Remove ${tag}`}
+              aria-label={t('Remove {tag}', { tag })}
             >
               x
             </button>
@@ -209,7 +214,7 @@ function TagsFieldEditor({ tags, onChange, label, description }: TagsFieldEditor
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           className="min-w-36 flex-1 bg-transparent px-1 py-1 text-sm outline-none text-fg placeholder:text-fg-subtle"
-          placeholder={currentTags.length === 0 ? 'Type a tag and press Enter' : 'Add tag'}
+          placeholder={currentTags.length === 0 ? t('Type a tag and press Enter') : t('Add tag')}
         />
       </div>
     </div>
@@ -265,6 +270,7 @@ function getSectionValue(character: { data: { spec: { name: string; description:
  * Uses fixed AI toolbar panel at top of editor - no floating elements, no drag needed
  */
 export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEditorProps): React.ReactElement {
+  const { t } = useLocale();
   const {
     currentCharacter,
     updateCharacter,
@@ -419,8 +425,8 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
   // Split preview only changes layout (editor div stays mounted) so undo/focus survive.
   const sectionPlaceholder = React.useMemo(() => {
     const label = CHARACTER_SECTIONS.find(s => s.id === section)?.label ?? 'content';
-    return `Write ${label.toLowerCase()}...`;
-  }, [section]);
+    return t('Write {label}...', { label: t(label).toLowerCase() });
+  }, [section, t]);
   const { editorRef, payloadPreviewModal } = useAIEditor({
     key: section,
     restoreKey: characterId ? `${characterId}:${section}` : undefined,
@@ -450,7 +456,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
 
   // Early return for no character
   if (!currentCharacter) {
-    return <div>No character selected</div>;
+    return <div>{t('No character selected')}</div>;
   }
 
   const insertSnippet = (snippet: CreatorNotesSnippet) => {
@@ -484,8 +490,8 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
       <NameFieldEditor
         value={currentValue}
         onChange={(value) => void updateSpecField('name', value)}
-        label={sectionMeta?.label}
-        description={sectionMeta?.description}
+        label={sectionMeta?.label && t(sectionMeta.label)}
+        description={sectionMeta?.description && t(sectionMeta.description)}
       />
     );
   }
@@ -495,8 +501,8 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
       <NameFieldEditor
         value={currentValue}
         onChange={(value) => void updateSpecField('creator', value)}
-        label={sectionMeta?.label}
-        description={sectionMeta?.description}
+        label={sectionMeta?.label && t(sectionMeta.label)}
+        description={sectionMeta?.description && t(sectionMeta.description)}
       />
     );
   }
@@ -506,8 +512,8 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
       <TagsFieldEditor
         tags={currentCharacter.data.spec.tags ?? []}
         onChange={(tags) => void updateSpecField('tags', tags)}
-        label={sectionMeta?.label}
-        description={sectionMeta?.description}
+        label={sectionMeta?.label && t(sectionMeta.label)}
+        description={sectionMeta?.description && t(sectionMeta.description)}
       />
     );
   }
@@ -516,7 +522,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
   if (section === 'image') {
     return (
       <div className="h-full flex items-center justify-center text-fg-muted animate-fade-in-slow">
-        <p>Use the Image tab to upload a character image.</p>
+        <p>{t('Use the Image tab to upload a character image.')}</p>
       </div>
     );
   }
@@ -527,13 +533,13 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
       <div className="h-full flex flex-col min-h-0 overflow-hidden animate-fade-in-slow">
         <div className="mb-4 shrink-0 kb-open:hidden">
           <h2 className="text-xl font-bold text-fg">
-            {sectionMeta?.label}
+            {sectionMeta?.label && t(sectionMeta.label)}
           </h2>
           <p className="text-sm text-fg-muted">
-            Extension data (JSON format)
+            {t('Extension data (JSON format)')}
           </p>
           <p className="mt-1 text-xs text-fg-subtle" aria-live="off">
-            {liveStats.chars} chars · ~{liveStats.tokens} tokens
+            {liveStats.chars}{' '}{t('chars · ~')}{liveStats.tokens}{' '}{t('tokens')}
           </p>
         </div>
         <div
@@ -542,7 +548,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
         />
         {extensionsError ? (
           <p role="alert" className="mt-2 shrink-0 text-sm text-danger">
-            Invalid JSON — changes not saved: {extensionsError}
+            {t('Invalid JSON — changes not saved:')}{' '}{extensionsError}
           </p>
         ) : null}
         {payloadPreviewModal}
@@ -657,16 +663,16 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <h2 className="text-xl font-bold text-fg">
-              {sectionMeta?.label}
+              {sectionMeta?.label && t(sectionMeta.label)}
             </h2>
             <p className="text-sm text-fg-muted">
-              {sectionMeta?.description}
+              {sectionMeta?.description && t(sectionMeta.description)}
             </p>
             <p className="mt-1 text-xs text-fg-subtle" aria-live="off">
-              {liveStats.chars} chars · {liveStats.words} words · ~{liveStats.tokens} tokens
+              {liveStats.chars}{' '}{t('chars ·')}{' '}{liveStats.words}{' '}{t('words · ~')}{liveStats.tokens}{' '}{t('tokens')}
               {liveStats.size && ` · ${formatBytes(liveStats.size.bytes)}`}
               {liveStats.size && liveStats.size.embeddedImages > 0 && (
-                ` · ${liveStats.size.embeddedImages} embedded ${liveStats.size.embeddedImages === 1 ? 'image' : 'images'} (${formatBytes(liveStats.size.embeddedBytes)})`
+                t(' · {embeddedImages} embedded {value2} ({value3})', { embeddedImages: liveStats.size.embeddedImages, value2: liveStats.size.embeddedImages === 1 ? 'image' : 'images', value3: formatBytes(liveStats.size.embeddedBytes) })
               )}
             </p>
           </div>
@@ -680,7 +686,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent"
               >
                 <Eye className="h-4 w-4" aria-hidden="true" />
-                Preview
+                {t('Preview')}
               </button>
               <button
                 type="button"
@@ -693,7 +699,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
                 }`}
               >
                 <Columns2 className="h-4 w-4" aria-hidden="true" />
-                Dock
+                {t('Dock')}
               </button>
             </div>
           )}
@@ -714,7 +720,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
           <SplitDivider
             containerRef={splitContainerRef}
             ratio={splitRatio}
-            label="Resize editor and preview"
+            label={t('Resize editor and preview')}
             onDrag={setLiveSplitRatio}
             onCommit={(ratio) => {
               updatePreviewPrefs({ splitRatio: ratio });

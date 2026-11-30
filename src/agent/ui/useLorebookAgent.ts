@@ -83,11 +83,12 @@ export function useLorebookAgent(options: UseLorebookAgentOptions): UseLorebookA
       },
       getCustomContext,
       skills,
+      cardTargetLanguage: aiConfig.cardTargetLanguage,
       takeSnapshot,
       shouldReview: checkShouldReview,
       onPendingReview: forwardPendingReview,
     });
-  }, [getBook, getCustomContext, setBook, takeSnapshot, checkShouldReview, forwardPendingReview, skills]);
+  }, [getBook, getCustomContext, setBook, takeSnapshot, checkShouldReview, forwardPendingReview, skills, aiConfig.cardTargetLanguage]);
 
   const session = useAgentSession({
     aiConfig,

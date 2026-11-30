@@ -27,6 +27,8 @@ import {
 import { isImeComposing } from '../../utils/imeComposing';
 import { TagChip } from './TagChip';
 import { GenerationStyleOptions, RequiredBadge } from './GenerationStyle';
+import { useLocale } from '../../i18n';
+import { displayTag } from '../../i18n/tagGlossary';
 
 interface TagSelectorProps {
   selections: Record<string, string[]>;
@@ -54,6 +56,7 @@ const AddCustomTagForm: React.FC<{
   onAdd: (categoryKey: string, raw: string) => Promise<{ ok: boolean; slug?: string; error?: string }>;
   onAdded: (slug: string) => void;
 }> = ({ categoryKey, isGenerating, onAdd, onAdded }) => {
+  const { t } = useLocale();
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
@@ -68,7 +71,7 @@ const AddCustomTagForm: React.FC<{
       setValue('');
       if (result.slug) onAdded(result.slug);
     } else {
-      setError(result.error ?? 'Could not add tag.');
+      setError(result.error ?? t('Could not add tag.'));
     }
   };
 
@@ -85,7 +88,7 @@ const AddCustomTagForm: React.FC<{
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !isImeComposing(e)) void submit();
           }}
-          placeholder="Add your own tag..."
+          placeholder={t('Add your own tag...')}
           disabled={isGenerating || isAdding}
           maxLength={40}
           className="flex-1 min-w-0 px-2.5 py-1 bg-bg/50 border border-border rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-accent/50 focus:bg-surface disabled:opacity-50 disabled:cursor-not-allowed transition-all placeholder:text-fg-subtle"
@@ -96,7 +99,7 @@ const AddCustomTagForm: React.FC<{
           className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-border text-fg-muted hover:border-accent/40 hover:bg-accent-soft hover:text-accent transition-all disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {isAdding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-          Add
+          {t('Add')}
         </button>
       </div>
       {error && <p className="mt-1 text-xs text-danger">{error}</p>}
@@ -123,6 +126,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
   onAddCustomTag,
   onRemoveCustomTag,
 }) => {
+  const { language, t } = useLocale();
   const [search, setSearch] = useState('');
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
     () => new Set(hasRequiredGenerationTags(selections) ? [] : ['generation'])
@@ -190,6 +194,9 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
     [categories]
   );
 
+  const tagLabel = (category: string, tag: string) =>
+    isCustomTag(category, tag) ? formatTag(tag) : displayTag(tag, language, formatTag(tag));
+
   const isFavorite = (category: string, tag: string) =>
     favorites.some((f) => f.category === category && f.tag === tag);
 
@@ -232,7 +239,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search tags..."
+          placeholder={t('Search tags...')}
           disabled={isGenerating}
           className="w-full pl-9 pr-4 py-2 bg-bg/50 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 focus:bg-surface disabled:opacity-50 disabled:cursor-not-allowed transition-all placeholder:text-fg-subtle"
         />
@@ -250,14 +257,14 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
       <div className="space-y-3 p-4 bg-bg/50 border border-border rounded-xl">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-fg-muted uppercase tracking-wider">
-            Selected {hasConceptSelection && `(${selectedCount})`}
+            {t('Selected')}{' '}{hasConceptSelection && `(${selectedCount})`}
           </span>
           {hasConceptSelection && (
             <button
               onClick={() => onSelectionsChange({ generation: selections.generation ?? [] })}
               className="text-xs text-fg-muted hover:text-danger transition-colors"
             >
-              Clear all
+              {t('Clear all')}
             </button>
           )}
         </div>
@@ -270,12 +277,12 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
                     key={`${key}-${tag}`}
                     className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-lg border bg-accent-soft text-accent border-accent"
                   >
-                    {formatTag(tag)}
+                    {tagLabel(key, tag)}
                     <button
                       onClick={() => removeTag(key, tag)}
                       disabled={isGenerating}
                       className="ml-0.5 hover:opacity-75 transition-opacity disabled:opacity-40"
-                      aria-label={`Remove ${formatTag(tag)}`}
+                      aria-label={t('Remove {value1}', { value1: tagLabel(key, tag) })}
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -286,7 +293,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
           </div>
         ) : (
           <p className="text-xs text-fg-subtle italic transition-opacity duration-200">
-            Select a tag for it to appear here.
+            {t('Select a tag for it to appear here.')}
           </p>
         )}
       </div>
@@ -296,13 +303,13 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
         <div className="space-y-2 p-4 bg-bg/50 border border-border rounded-xl">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider">
             <Star className="w-3.5 h-3.5" />
-            Favorites
+            {t('Favorites')}
           </span>
           <div className="flex flex-wrap gap-1.5">
             {favoriteTags.map(({ category, tag }) => (
               <TagChip
                 key={`fav-${category}-${tag}`}
-                label={formatTag(tag)}
+                label={tagLabel(category, tag)}
                 selected={(selections[category] ?? []).includes(tag)}
                 favorite
                 onToggle={() => toggleTag(category, tag)}
@@ -319,7 +326,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
         <div className="space-y-2 p-4 bg-bg/50 border border-border rounded-xl">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider">
             <Clock className="w-3.5 h-3.5" />
-            Recent
+            {t('Recent')}
           </span>
           <div className="flex flex-wrap gap-1.5">
             {recentTags.map(({ category, tag }) => (
@@ -329,7 +336,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
                 disabled={isGenerating}
                 className="px-2.5 py-1 text-xs font-medium rounded-lg border border-border text-fg-muted hover:border-accent/40 hover:bg-accent-soft hover:text-accent transition-all disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {formatTag(tag)}
+                {tagLabel(category, tag)}
               </button>
             ))}
           </div>
@@ -344,7 +351,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
             className="w-full flex items-center justify-between px-3 py-2.5 bg-surface/30 hover:bg-hover/50 transition-colors"
           >
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-fg">Generation Style</span>
+              <span className="text-sm font-semibold text-fg">{t('Generation Style')}</span>
               {(selections.generation ?? []).length > 0 && (
                 <span className="font-bold px-1.5 py-0.5 rounded-full bg-accent-soft text-accent">
                   {(selections.generation ?? []).length}
@@ -395,7 +402,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
               >
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-fg">
-                    {category.label}
+                    {t(category.label)}
                   </span>
                   {category.nsfw && (
                     <span className="font-bold px-1.5 py-0.5 rounded-full bg-danger-soft text-danger-soft-fg">
@@ -424,7 +431,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
                     return (
                       <TagChip
                         key={tag}
-                        label={formatTag(tag)}
+                        label={tagLabel(category.key, tag)}
                         selected={isSelected}
                         favorite={isFavorite(category.key, tag)}
                         onToggle={() => toggleTag(category.key, tag)}
@@ -438,7 +445,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
                   })}
                   {filteredTags.length === 0 && searchLower && (
                     <span className="text-xs text-fg-subtle italic">
-                      No matching tags
+                      {t('No matching tags')}
                     </span>
                   )}
                   {category.key !== 'generation' && !searchLower && (
@@ -458,27 +465,27 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
 
       {hiddenCategoryCount > 0 && (
         <p className="text-xs text-fg-subtle text-center">
-          {hiddenCategoryCount} {hiddenCategoryCount === 1 ? 'category' : 'categories'} hidden.{' '}
+          {hiddenCategoryCount} {hiddenCategoryCount === 1 ? t('category') : t('categories')}{' '}{t('hidden.')}{' '}
           <button onClick={onOpenSettings} className="text-accent hover:underline">
-            Manage in Settings
+            {t('Manage in Settings')}
           </button>
         </p>
       )}
 
       {/* API call cost notice */}
       <p className="text-xs text-fg-subtle text-center">
-        Generation uses a minimum of {minApiCalls} API call{minApiCalls === 1 ? '' : 's'}. At least one per field.
+        {t('Generation uses a minimum of')}{' '}{minApiCalls}{' '}{t('API call')}{minApiCalls === 1 ? '' : 's'}{t('. At least one per field.')}
       </p>
 
       {isConfigured && !isGenerating && !hasGenerationTags && (
         <p className="text-xs text-warning text-center">
-          Choose one perspective and one tense before generating.
+          {t('Choose one perspective and one tense before generating.')}
         </p>
       )}
 
       {isConfigured && !isGenerating && hasGenerationTags && !hasConceptSelection && (
         <p className="text-xs text-warning text-center">
-          Select at least one character tag before generating, or press I'm Feeling Lucky.
+          {t('Select at least one character tag before generating, or press I\'m Feeling Lucky.')}
         </p>
       )}
 
@@ -494,7 +501,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
           ) : (
             <Sparkles className="w-4 h-4" />
           )}
-          {isGenerating ? 'Generating Character...' : 'Generate Character'}
+          {isGenerating ? t('Generating Character...') : t('Generate Character')}
         </button>
         {isGenerating && (
           <button
@@ -502,7 +509,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
             className="flex items-center gap-2 px-4 py-2.5 border border-border-strong text-fg-muted font-medium rounded-xl hover:bg-hover active:scale-[0.98] transition-all"
           >
             <X className="w-4 h-4" />
-            Stop
+            {t('Stop')}
           </button>
         )}
       </div>
@@ -515,10 +522,10 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
           className="w-full flex items-center justify-center gap-2 px-5 py-2.5 bg-accent-soft text-accent border border-accent font-semibold rounded-xl hover:bg-accent hover:text-accent-fg active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100 shadow-sm"
         >
           <Shuffle className="w-4 h-4" />
-          I'm Feeling Lucky
+          {t('I\'m Feeling Lucky')}
         </button>
         <p className="text-xs text-center text-fg-muted">
-          {hasGenerationTags ? 'Let fate decide. This can get wild.' : 'Choose generation style first.'}
+          {hasGenerationTags ? t('Let fate decide. This can get wild.') : t('Choose generation style first.')}
         </p>
       </div>
     </div>

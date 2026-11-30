@@ -19,6 +19,8 @@ import type { CharacterListItem } from '../../db';
 import type { CardExportFormat } from './types';
 import { formatRelativeTime } from './utils';
 import { CharacterCardDetailsSheet } from './CharacterCardDetailsSheet';
+import { useLocale } from '../../i18n';
+import { displayTag } from '../../i18n/tagGlossary';
 
 const TAG_CHIP_LIMIT = 3;
 
@@ -54,6 +56,7 @@ export function CharacterCard({
   onToggleFavorite,
   isExporting = false,
 }: CharacterCardProps): React.ReactElement {
+  const { language, t } = useLocale();
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
@@ -154,7 +157,7 @@ export function CharacterCard({
             <User className="w-14 h-14 sm:w-16 sm:h-16 opacity-60" />
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-surface/80 border border-border text-fg-muted">
               <ImageOff className="w-3 h-3" />
-              No image
+              {t('No image')}
             </span>
           </div>
         )}
@@ -172,8 +175,8 @@ export function CharacterCard({
               ? 'text-warning hover:bg-accent-soft'
               : 'text-fg-muted hover:bg-accent-soft hover:text-warning sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100'
           }`}
-          title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-          aria-label={isFavorite ? `Remove ${character.name} from favorites` : `Add ${character.name} to favorites`}
+          title={isFavorite ? t('Remove from favorites') : t('Add to favorites')}
+          aria-label={isFavorite ? t('Remove {name} from favorites', { name: character.name }) : t('Add {name} to favorites', { name: character.name })}
           aria-pressed={isFavorite}
         >
           <Star className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
@@ -187,8 +190,8 @@ export function CharacterCard({
             type="button"
             onClick={openDetails}
             className={cardActionBtnClass}
-            title="Card details"
-            aria-label={`Details for ${character.name}`}
+            title={t('Card details')}
+            aria-label={t('Details for {name}', { name: character.name })}
           >
             <Info className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
@@ -198,8 +201,8 @@ export function CharacterCard({
             onClick={openExportMenu}
             disabled={isExporting}
             className={cardActionBtnClass}
-            title="Export"
-            aria-label={`Export ${character.name}`}
+            title={t('Export')}
+            aria-label={t('Export {name}', { name: character.name })}
             aria-expanded={exportMenuOpen}
             aria-haspopup="menu"
           >
@@ -216,8 +219,8 @@ export function CharacterCard({
               onDuplicate(character.id, character.name);
             }}
             className={cardActionBtnClass}
-            title="Duplicate"
-            aria-label={`Duplicate ${character.name}`}
+            title={t('Duplicate')}
+            aria-label={t('Duplicate {name}', { name: character.name })}
           >
             <Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
@@ -228,8 +231,8 @@ export function CharacterCard({
               onDelete(character.id, character.name);
             }}
             className={cardActionBtnDangerClass}
-            title="Delete"
-            aria-label={`Delete ${character.name}`}
+            title={t('Delete')}
+            aria-label={t('Delete {name}', { name: character.name })}
           >
             <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
@@ -256,17 +259,17 @@ export function CharacterCard({
                     e.stopPropagation();
                     onTagClick(tag);
                   }}
-                  title={`Filter library by “${tag}”`}
+                  title={t('Filter library by “{tag}”', { tag })}
                   className="inline-flex max-w-full items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-accent-soft text-accent border border-accent/25 truncate hover:border-accent/60 hover:bg-accent/15 transition-colors touch-manipulation"
                 >
-                  <span className="truncate">{tag}</span>
+                  <span className="truncate">{displayTag(tag, language)}</span>
                 </button>
               ))}
               {overflowTagCount > 0 && (
                 <button
                   type="button"
                   onClick={openDetails}
-                  aria-label={`Show all tags for ${character.name}`}
+                  aria-label={t('Show all tags for {name}', { name: character.name })}
                   className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-fg-muted border border-border hover:text-accent hover:border-accent/40 transition-colors touch-manipulation"
                 >
                   +{overflowTagCount}
@@ -279,7 +282,7 @@ export function CharacterCard({
               onClick={openDetails}
               className="text-left text-[11px] text-fg-subtle italic hover:text-accent transition-colors touch-manipulation"
             >
-              No tags · click for details
+              {t('No tags · click for details')}
             </button>
           )}
 
@@ -287,18 +290,18 @@ export function CharacterCard({
             type="button"
             onClick={openDetails}
             className="flex flex-col gap-1 text-[11px] text-fg-muted mt-auto text-left rounded-lg -mx-0.5 px-0.5 py-0.5 hover:bg-accent-soft/40 active:bg-accent-soft/60 transition-colors touch-manipulation"
-            aria-label={`Show activity for ${character.name}`}
+            aria-label={t('Show activity for {name}', { name: character.name })}
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <Clock className="w-3 h-3 shrink-0 text-fg-subtle" />
               <span className="truncate">
-                Opened {formatRelativeTime(character.lastOpenedAt)}
+                {t('Opened')}{' '}{formatRelativeTime(character.lastOpenedAt)}
               </span>
             </div>
             <div className="flex items-center gap-1.5 min-w-0">
               <Pencil className="w-3 h-3 shrink-0 text-fg-subtle" />
               <span className="truncate">
-                Edited {formatRelativeTime(character.updatedAt)}
+                {t('Edited')}{' '}{formatRelativeTime(character.updatedAt)}
               </span>
             </div>
           </button>
@@ -307,13 +310,13 @@ export function CharacterCard({
             type="button"
             onClick={openDetails}
             className="inline-flex self-start items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold tabular-nums bg-muted text-fg border border-border hover:border-accent/40 hover:bg-accent-soft active:scale-[0.98] transition-all touch-manipulation"
-            aria-label={`Show token details for ${character.name}`}
-            title="Click for token breakdown"
+            aria-label={t('Show token details for {name}', { name: character.name })}
+            title={t('Click for token breakdown')}
           >
             <span className="text-accent">{formatTokenEstimate(character.activeTokens)}</span>
             <span className="text-fg-subtle font-normal">/</span>
             <span className="text-fg-muted">{formatTokenEstimate(character.totalTokens)}</span>
-            <span className="text-fg-subtle font-medium normal-case tracking-normal">tok</span>
+            <span className="text-fg-subtle font-medium normal-case tracking-normal">{t('tok')}</span>
           </button>
         </div>
       </div>
@@ -322,7 +325,7 @@ export function CharacterCard({
         <div
           ref={exportMenuRef}
           role="menu"
-          aria-label={`Export ${character.name}`}
+          aria-label={t('Export {name}', { name: character.name })}
           className="fixed z-9999 w-44 rounded-xl border border-border bg-surface shadow-xl py-1 animate-in fade-in zoom-in-95"
           style={{ top: menuPosition.top, left: menuPosition.left }}
           onClick={(e) => e.stopPropagation()}
@@ -334,7 +337,7 @@ export function CharacterCard({
             onClick={() => void handleExport('png')}
           >
             <ImageIcon className="w-4 h-4 shrink-0 text-fg-muted" />
-            <span>Export PNG</span>
+            <span>{t('Export PNG')}</span>
           </button>
           <button
             type="button"
@@ -343,7 +346,7 @@ export function CharacterCard({
             onClick={() => void handleExport('json')}
           >
             <FileJson className="w-4 h-4 shrink-0 text-fg-muted" />
-            <span>Export JSON</span>
+            <span>{t('Export JSON')}</span>
           </button>
         </div>,
         document.body

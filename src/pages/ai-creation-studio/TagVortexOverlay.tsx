@@ -6,6 +6,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Dices } from 'lucide-react';
 import { formatTag, getAllTags } from './tags/tagData';
+import { useLocale } from '../../i18n';
+import { displayTag } from '../../i18n/tagGlossary';
 
 interface TagVortexOverlayProps {
   selectedTags: string[];
@@ -86,6 +88,7 @@ export const TagVortexOverlay: React.FC<TagVortexOverlayProps> = ({
   onComplete,
   onAnimationStart,
 }) => {
+  const { language, t } = useLocale();
   const [phase, setPhase] = useState<Phase>('waiting');
   const [fadeOut, setFadeOut] = useState(false);
   const [swirlExiting, setSwirlExiting] = useState(false);
@@ -201,7 +204,7 @@ export const TagVortexOverlay: React.FC<TagVortexOverlayProps> = ({
       role="dialog"
       aria-modal="true"
       aria-busy={phase !== 'reveal'}
-      aria-label="Choosing random tags"
+      aria-label={t('Choosing random tags')}
       className={`fixed inset-0 z-9999 flex items-center justify-center bg-overlay backdrop-blur-md transition-opacity duration-500 ease-out ${
         fadeOut ? 'opacity-0' : 'opacity-100'
       }`}
@@ -241,7 +244,7 @@ export const TagVortexOverlay: React.FC<TagVortexOverlayProps> = ({
                       : undefined,
                   }}
                 >
-                  {formatTag(tag.label)}
+                  {displayTag(tag.label, language, formatTag(tag.label))}
                 </div>
               </div>
             ))}
@@ -269,7 +272,7 @@ export const TagVortexOverlay: React.FC<TagVortexOverlayProps> = ({
                     boxShadow: '0 0 22px color-mix(in srgb, var(--accent) 35%, transparent)',
                   }}
                 >
-                  {formatTag(tag)}
+                  {displayTag(tag, language, formatTag(tag))}
                 </div>
               ))}
             </div>
@@ -287,7 +290,7 @@ export const TagVortexOverlay: React.FC<TagVortexOverlayProps> = ({
                 />
               </div>
               <span className="text-xl font-semibold tracking-wide text-fg sm:text-2xl">
-                Good luck…
+                {t('Good luck…')}
               </span>
             </div>
           </div>

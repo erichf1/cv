@@ -7,6 +7,7 @@ import {
   type SyntheticWeeklyTokenLimit,
 } from '../../../services/providers';
 import { SettingsCard } from './SettingsCard';
+import { useLocale, type Language, type Translate } from '../../../i18n';
 
 const syntheticProvider = new SyntheticProvider();
 
@@ -50,7 +51,7 @@ function getCooldownRemainingSec(baseUrl: string, apiKey: string): number {
   return ms > 0 ? Math.ceil(ms / 1000) : 0;
 }
 
-function formatRenewsAt(iso: string | null): string | null {
+function formatRenewsAt(iso: string | null, language: Language, t: Translate): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -59,12 +60,12 @@ function formatRenewsAt(iso: string | null): string | null {
   if (diff > 0 && diff < 48 * 60 * 60 * 1000) {
     const hours = Math.floor(diff / (60 * 60 * 1000));
     const mins = Math.floor((diff % (60 * 60 * 1000)) / (60 * 1000));
-    if (hours >= 1) return `in ${hours}h ${mins}m`;
-    if (mins >= 1) return `in ${mins}m`;
-    return 'soon';
+    if (hours >= 1) return t('in {hours}h {mins}m', { hours, mins });
+    if (mins >= 1) return t('in {mins}m', { mins });
+    return t('soon');
   }
 
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(language, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -152,21 +153,23 @@ const UsageBar: React.FC<{
 };
 
 const FiveHourBar: React.FC<{ window: SyntheticRollingFiveHourLimit }> = ({ window }) => {
+  const { language, t } = useLocale();
   const used = Math.max(0, window.max - window.remaining);
   const percentUsed = window.max > 0 ? Math.min(1, used / window.max) : 0;
-  const tick = formatRenewsAt(window.nextTickAt);
+  const tick = formatRenewsAt(window.nextTickAt, language, t);
   return (
     <UsageBar
-      label="Five-hour requests"
-      usedLabel={`${formatQuotaCount(used)} / ${formatQuotaCount(window.max)} used`}
-      remainingLabel={`${formatQuotaCount(Math.max(0, window.remaining))} left`}
+      label={t('Five-hour requests')}
+      usedLabel={t('{used} / {limit} used', { used: formatQuotaCount(used), limit: formatQuotaCount(window.max) })}
+      remainingLabel={t('{remaining} left', { remaining: formatQuotaCount(Math.max(0, window.remaining)) })}
       percentUsed={percentUsed}
-      footnote={tick ? `Next tick ${tick}` : null}
+      footnote={tick ? t('Next tick {time}', { time: tick }) : null}
     />
   );
 };
 
 const WeeklyCreditBar: React.FC<{ weekly: SyntheticWeeklyTokenLimit }> = ({ weekly }) => {
+  const { language, t } = useLocale();
   const max = weekly.maxCreditsAmount;
   const remaining = weekly.remainingCreditsAmount;
   const used =
@@ -179,25 +182,25 @@ const WeeklyCreditBar: React.FC<{ weekly: SyntheticWeeklyTokenLimit }> = ({ week
         : 0;
   const usedLabel =
     used !== null && max !== null
-      ? `${formatMoney(used, null)} / ${formatMoney(max, weekly.maxCredits)} used`
+      ? t('{used} / {limit} used', { used: formatMoney(used, null), limit: formatMoney(max, weekly.maxCredits) })
       : weekly.maxCredits
-        ? `${weekly.remainingCredits ?? '—'} of ${weekly.maxCredits} left`
-        : 'Weekly credits';
+        ? t('{remaining} of {limit} left', { remaining: weekly.remainingCredits ?? "—", limit: weekly.maxCredits })
+        : t('Weekly credits');
   const remainingLabel =
     remaining !== null
-      ? `${formatMoney(remaining, weekly.remainingCredits)} left`
+      ? t('{remaining} left', { remaining: formatMoney(remaining, weekly.remainingCredits) })
       : weekly.remainingCredits
-        ? `${weekly.remainingCredits} left`
+        ? t('{remaining} left', { remaining: weekly.remainingCredits })
         : '—';
-  const regen = formatRenewsAt(weekly.nextRegenAt);
+  const regen = formatRenewsAt(weekly.nextRegenAt, language, t);
 
   return (
     <UsageBar
-      label="Weekly credits"
+      label={t('Weekly credits')}
       usedLabel={usedLabel}
       remainingLabel={remainingLabel}
       percentUsed={percentUsed}
-      footnote={regen ? `Regenerates ${regen}` : null}
+      footnote={regen ? t('Regenerates {time}', { time: regen }) : null}
     />
   );
 };
@@ -207,6 +210,7 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
   apiKey,
   enabled,
 }) => {
+  const { language, t } = useLocale();
   const cachedOnMount = readFreshCache(baseUrl, apiKey);
   const [quotas, setQuotas] = useState<SyntheticQuotas | null>(
     () => cachedOnMount?.quotas ?? null
@@ -337,7 +341,7 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
       <div className="flex items-center justify-between gap-2 mb-4">
         <h3 className="text-sm font-semibold text-fg flex items-center gap-2">
           <Wallet className="w-4 h-4 text-fg-muted" />
-          Synthetic Usage
+          {t('Synthetic Usage')}
         </h3>
         {apiKey.trim() && (
           <button
@@ -346,20 +350,20 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
             disabled={refreshDisabled}
             title={
               cooldownSec > 0
-                ? `Wait ${cooldownSec}s before refreshing again`
-                : 'Refresh subscription usage'
+                ? t('Wait {cooldownSec}s before refreshing again', { cooldownSec })
+                : t('Refresh subscription usage')
             }
             className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-fg-muted hover:bg-hover rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-accent/50"
             aria-label={
               cooldownSec > 0
-                ? `Refresh available in ${cooldownSec} seconds`
-                : 'Refresh Synthetic usage'
+                ? t('Refresh available in {cooldownSec} seconds', { cooldownSec })
+                : t('Refresh Synthetic usage')
             }
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isRefreshing || status === 'loading' ? 'animate-spin' : ''}`}
             />
-            {cooldownSec > 0 ? `Refresh (${cooldownSec}s)` : 'Refresh'}
+            {cooldownSec > 0 ? t('Refresh ({cooldownSec}s)', { cooldownSec }) : t('Refresh')}
           </button>
         )}
       </div>
@@ -368,9 +372,9 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
         <div className="flex items-start gap-3 p-3 rounded-lg bg-bg/40 border border-border">
           <KeyRound className="w-4 h-4 text-fg-muted shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm font-medium text-fg">Add your API key to view usage</p>
+            <p className="text-sm font-medium text-fg">{t('Add your API key to view usage')}</p>
             <p className="text-xs text-fg-muted mt-0.5">
-              Paste a Synthetic API key above to see remaining subscription requests.
+              {t('Paste a Synthetic API key above to see remaining subscription requests.')}
             </p>
           </div>
         </div>
@@ -380,14 +384,14 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
         <div className="flex items-start gap-3 p-3 rounded-lg bg-danger-soft border border-danger/30">
           <AlertCircle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-danger-soft-fg">Could not load usage</p>
-            <p className="text-xs text-danger mt-0.5">{error || 'Unknown error'}</p>
+            <p className="text-sm font-medium text-danger-soft-fg">{t('Could not load usage')}</p>
+            <p className="text-xs text-danger mt-0.5">{error || t('Unknown error')}</p>
             <button
               type="button"
               onClick={() => void fetchAccount({ manual: true })}
               className="mt-2 text-xs font-medium text-danger-soft-fg hover:underline"
             >
-              Try again
+              {t('Try again')}
             </button>
           </div>
         </div>
@@ -399,15 +403,15 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
             <div className="flex items-start gap-2 p-3 rounded-lg bg-warning-soft border border-warning/30">
               <AlertCircle className="w-4 h-4 text-warning shrink-0 mt-0.5" />
               <p className="text-xs text-warning-soft-fg">
-                Five-hour request limit reached. Quota regenerates on the next tick
-                {fiveHour.nextTickAt ? ` (${formatRenewsAt(fiveHour.nextTickAt)})` : ''}.
+                {t('Five-hour request limit reached. Quota regenerates on the next tick')}
+                {fiveHour.nextTickAt ? ` (${formatRenewsAt(fiveHour.nextTickAt, language, t)})` : ''}.
               </p>
             </div>
           )}
           {showContent && fiveHour && <FiveHourBar window={fiveHour} />}
           {showContent && weekly && <WeeklyCreditBar weekly={weekly} />}
           {showContent && !hasUsageBars && (
-            <p className="text-xs text-fg-muted">No subscription quota reported for this account.</p>
+            <p className="text-xs text-fg-muted">{t('No subscription quota reported for this account.')}</p>
           )}
           {!showContent && (
             <div className="p-3 rounded-lg bg-bg/40 border border-border animate-pulse" aria-hidden>
@@ -419,20 +423,19 @@ export const SyntheticAccountOverview: React.FC<SyntheticAccountOverviewProps> =
               <div className="h-3 w-48 rounded bg-hover/80" />
               <div className="mt-3 flex items-center gap-2 text-xs text-fg-muted">
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                Loading usage…
+                {t('Loading usage…')}
               </div>
             </div>
           )}
           <p className="text-xs text-fg-muted">
-            Five-hour requests and weekly credits are the live limits. Cheaper models spend a
-            fraction of one request.{' '}
+            {t('Five-hour requests and weekly credits are the live limits. Cheaper models spend a fraction of one request.')}{' '}
             <a
               href="https://synthetic.new/billing"
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-info hover:underline"
             >
-              View billing ↗
+              {t('View billing ↗')}
             </a>
           </p>
         </div>

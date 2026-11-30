@@ -3,6 +3,7 @@
  * @module components/settings/hooks/useModelCatalog
  */
 
+import { translateDocument as t } from '../../../i18n/translateDocument';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AIConfig,
@@ -13,8 +14,13 @@ import type {
 import { AIService, AIError } from '../../../services/AIService';
 import {
   OpenRouterProvider,
+  ZAI_CODING_PLAN_BASE_URL,
+  createProviderSessionId,
   filterOpenRouterModels,
+  getKnownZaiModels,
+  isOpenCodeGoBaseUrl,
   isOpenRouterBaseUrl,
+  isZaiCodingPlanBaseUrl,
   type ModelProvider,
 } from '../../../services/providers';
 import {
@@ -103,6 +109,7 @@ export function useModelCatalog({
   // A built-in picked from the dropdown stays selected even when its model matches a saved preset.
   const [pickedBuiltinId, setPickedBuiltinId] = useState<string | null>(null);
   const catalogAbortRef = useRef<AbortController | null>(null);
+  const catalogSessionIdRef = useRef<string | undefined>(undefined);
   /** Skip setState after unmount when in-flight model/provider fetches complete */
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -115,6 +122,7 @@ export function useModelCatalog({
   useEffect(() => {
     if (!isOpen) {
       setPickedBuiltinId(null);
+      catalogSessionIdRef.current = undefined;
       catalogAbortRef.current?.abort();
       catalogAbortRef.current = null;
       setModelsByBaseUrl({});
@@ -177,6 +185,9 @@ export function useModelCatalog({
           subscriptionOnly,
           detailed: true,
           signal,
+          ...(isOpenCodeGoBaseUrl(normalizedUrl) && {
+            sessionId: catalogSessionIdRef.current ??= createProviderSessionId(),
+          }),
         });
         if (mountedRef.current && isOpenRef.current && !signal?.aborted) {
           setModelsByBaseUrl((prev) => ({
@@ -210,7 +221,7 @@ export function useModelCatalog({
   const showModelsIfCurrent = useCallback(
     (normalizedUrl: string, models: AIModelInfo[]) => {
       setDraft((prev) =>
-        normalizeBaseUrl(prev.ai.baseUrl) === normalizedUrl
+        normalizeBaseUrl(prev.ai.baseUrl) === normalizedUrl && !getKnownZaiModels(prev.ai)
           ? { ...prev, ai: { ...prev.ai, availableModels: models } }
           : prev
       );
@@ -235,7 +246,7 @@ export function useModelCatalog({
         const normalizedUrl = normalizeBaseUrl(presetUrl);
         const apiKey = draftRef.current.ai.apiKeysByBaseUrl?.[normalizedUrl];
 
-        if (!apiKey) continue;
+        if (!apiKey || getKnownZaiModels(draftRef.current.ai, normalizedUrl)) continue;
 
         const subscriptionOnly = !!draftRef.current.ai.subscriptionModelsOnly;
 
@@ -271,6 +282,10 @@ export function useModelCatalog({
     async (options?: FetchModelsCallOptions) => {
       if (mountedRef.current) setIsFetchingModels(true);
       const fetchedUrl = normalizeBaseUrl(draftRef.current.ai.baseUrl);
+      if (getKnownZaiModels(draftRef.current.ai, fetchedUrl)) {
+        if (mountedRef.current) setIsFetchingModels(false);
+        return;
+      }
       try {
         const { ai, sampler } = draftRef.current;
         const subscriptionOnly =
@@ -294,6 +309,9 @@ export function useModelCatalog({
           subscriptionOnly,
           detailed: true,
           signal,
+          ...(isOpenCodeGoBaseUrl(fetchedUrl) && {
+            sessionId: catalogSessionIdRef.current ??= createProviderSessionId(),
+          }),
         });
         if (!mountedRef.current || !isOpenRef.current || signal?.aborted) return;
         showModelsIfCurrent(fetchedUrl, models);
@@ -302,7 +320,7 @@ export function useModelCatalog({
           [fetchedUrl]: { models, fetchedAt: Date.now(), subscriptionOnly },
         }));
         setModelFetchErrorByBaseUrl((prev) => withoutKey(prev, fetchedUrl));
-        addToast('success', `Fetched ${models.length} models`);
+        addToast('success', t('Fetched {count} models', { count: models.length }));
       } catch (err) {
         if (!mountedRef.current || !isOpenRef.current || isAbortError(err)) return;
         const message = err instanceof AIError ? err.message : 'Failed to fetch models';
@@ -411,7 +429,7 @@ export function useModelCatalog({
 
       if (cachedModels.length === 0) {
         const apiKey = draftRef.current.ai.apiKeysByBaseUrl?.[normalizedUrl];
-        if (apiKey) {
+        if (apiKey && !getKnownZaiModels(draftRef.current.ai, normalizedUrl)) {
           void fetchModelsForUrl(baseUrl, apiKey, { subscriptionOnly }).then((models) => {
             if (!mountedRef.current || !isOpenRef.current) return;
             showModelsIfCurrent(normalizedUrl, models);
@@ -472,7 +490,7 @@ export function useModelCatalog({
 
       if (cachedModels.length === 0 && normalizedUrl) {
         const apiKey = draftRef.current.ai.apiKeysByBaseUrl?.[normalizedUrl];
-        if (apiKey) {
+        if (apiKey && !getKnownZaiModels(draftRef.current.ai, normalizedUrl)) {
           void fetchModelsForUrl(baseUrl, apiKey, { subscriptionOnly }).then((models) => {
             if (!mountedRef.current || !isOpenRef.current) return;
             showModelsIfCurrent(normalizedUrl, models);
@@ -666,6 +684,7 @@ export function useModelCatalog({
   }, []);
 
   const openRouterOptions = draft.ai.openRouter;
+  const zaiModels = getKnownZaiModels(draft.ai, ZAI_CODING_PLAN_BASE_URL);
   const zdrOnly = !!openRouterOptions?.zdrOnly;
   const [zdrModelIds, setZdrModelIds] = useState<Set<string> | null>(null);
 
@@ -684,38 +703,45 @@ export function useModelCatalog({
   }, [isOpen, zdrOnly]);
 
   const filterModelsForUrl = useCallback(
-    (baseUrl: string, models: AIModelInfo[]) =>
-      isOpenRouterBaseUrl(baseUrl)
+    (baseUrl: string, models: AIModelInfo[]) => {
+      if (zaiModels && isZaiCodingPlanBaseUrl(baseUrl)) return zaiModels;
+      return isOpenRouterBaseUrl(baseUrl)
         ? filterOpenRouterModels(models, openRouterOptions, zdrModelIds)
-        : models,
-    [openRouterOptions, zdrModelIds]
+        : models;
+    },
+    [openRouterOptions, zaiModels, zdrModelIds]
   );
 
-  const modelsByBaseUrlList = useMemo(
-    () =>
-      Object.fromEntries(
+  const modelsByBaseUrlList = useMemo<Record<string, AIModelInfo[]>>(
+    () => ({
+      ...Object.fromEntries(
         Object.entries(modelsByBaseUrl).map(([url, cache]) => [
           url,
           filterModelsForUrl(url, cache.models),
         ])
       ),
-    [modelsByBaseUrl, filterModelsForUrl]
+      ...(zaiModels ? { [ZAI_CODING_PLAN_BASE_URL]: zaiModels } : {}),
+    }),
+    [modelsByBaseUrl, filterModelsForUrl, zaiModels]
   );
 
   const isFetchingModelsForUrl = useCallback(
-    (baseUrl: string) => !!fetchingModelsByBaseUrl[normalizeBaseUrl(baseUrl)],
-    [fetchingModelsByBaseUrl]
+    (baseUrl: string) =>
+      !(zaiModels && isZaiCodingPlanBaseUrl(baseUrl)) && !!fetchingModelsByBaseUrl[normalizeBaseUrl(baseUrl)],
+    [fetchingModelsByBaseUrl, zaiModels]
   );
 
   const modelFetchErrorForUrl = useCallback(
-    (baseUrl: string) => modelFetchErrorByBaseUrl[normalizeBaseUrl(baseUrl)] ?? null,
-    [modelFetchErrorByBaseUrl]
+    (baseUrl: string) => zaiModels && isZaiCodingPlanBaseUrl(baseUrl)
+      ? null
+      : modelFetchErrorByBaseUrl[normalizeBaseUrl(baseUrl)] ?? null,
+    [modelFetchErrorByBaseUrl, zaiModels]
   );
 
   const fetchModelsForUrlPublic = useCallback(
     async (baseUrl: string) => {
       const normalizedUrl = normalizeBaseUrl(baseUrl);
-      if (!normalizedUrl) return;
+      if (!normalizedUrl || getKnownZaiModels(draftRef.current.ai, normalizedUrl)) return;
       const apiKey =
         getStoredApiKey(draftRef.current.ai.apiKeysByBaseUrl, normalizedUrl) ||
         (normalizeBaseUrl(draftRef.current.ai.baseUrl) === normalizedUrl

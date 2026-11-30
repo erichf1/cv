@@ -35,7 +35,7 @@ import { searchPanelOpen, toolbarSearch, toolbarSearchTheme } from '../editor/ex
 import { themeSync } from '../editor/extensions/themeSync';
 import { fontSizeExtension, setFontSize, editorFontSizeField, DEFAULT_FONT_SIZE } from '../editor/extensions/fontSizeControl';
 import { characterMacroHelper } from '../editor/extensions/characterMacroHelper';
-import { editorBasics } from '../editor/extensions/editorBasics';
+import { editorBasics, editorLabels } from '../editor/extensions/editorBasics';
 import { createEditorState, saveEditorState } from '../editor/savedEditorStates';
 import { externalSyncSpec } from '../editor/externalSync';
 import { macroHighlight } from '../editor/extensions/macroHighlight';
@@ -60,6 +60,7 @@ import { ChunkString } from '../utils/chunkString';
 import { AIService, AIError, estimateTokens, type AIRequestPreview } from '../services/AIService';
 import { getProviderSelectionId } from '../services/providers';
 import { showEphemeralToast } from '../utils/ephemeralToast';
+import { useLocale } from '../i18n';
 import { AIPayloadPreviewModal } from '../components/editor/AIPayloadPreviewModal';
 
 /** Locked editor range for the current AI op (accept replaces this, not the live caret). */
@@ -291,6 +292,11 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     roleplayHighlight = DEFAULT_ROLEPLAY_HIGHLIGHT_SETTINGS,
   } = options;
 
+  const { t } = useLocale();
+  const labelsCompartment = useRef(new Compartment());
+  const labels = useMemo(() => editorLabels(placeholder, t), [placeholder, t]);
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const restoreKeyRef = useRef(restoreKey);
@@ -1159,7 +1165,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       keymap.of(historyKeymap),
       history(),
       themeSync(),
-      ...editorBasics({ placeholderText: placeholder }),
+      ...editorBasics({ labels: labelsCompartment.current.of(labelsRef.current) }),
       EditorView.lineWrapping,
       // Custom in-editor spellcheck (see src/editor/spellcheck)
       spellcheckExtension({ settings: spellcheck, mode: spellcheckMode }),
@@ -1391,7 +1397,15 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       panelUpdateRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, isActive, minHeight, maxHeight, placeholder, JSON.stringify(editorStyles), flushPendingPersist, schedulePersist, toolbarActions, abortInFlightRequest, setSelectedText, handlePreviewPayload]);
+  }, [key, isActive, minHeight, maxHeight, JSON.stringify(editorStyles), flushPendingPersist, schedulePersist, toolbarActions, abortInFlightRequest, setSelectedText, handlePreviewPayload]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = labelsCompartment.current;
+    if (view && compartment.get(view.state) !== labels) {
+      view.dispatch({ effects: compartment.reconfigure(labels) });
+    }
+  }, [labels]);
 
   // Update editor content when value changes externally
   useEffect(() => {

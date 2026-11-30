@@ -4,6 +4,7 @@
  * @module @editor/extensions/fontSizeControl
  */
 
+import { editorTranslation } from './editorBasics';
 import { EditorView, keymap } from '@codemirror/view';
 import { StateEffect, StateField, Compartment } from '@codemirror/state';
 import { closeToolbarSearch } from './toolbarSearch';
@@ -84,7 +85,7 @@ function createFontSizePopup(
   view: EditorView,
   onFontSizeChange: (size: number) => void,
   onClose: () => void
-): HTMLElement {
+) {
   const container = document.createElement('div');
   container.className = 'cm-font-size-popup';
   
@@ -119,7 +120,6 @@ function createFontSizePopup(
   `;
 
   const label = document.createElement('span');
-  label.textContent = 'Font Size';
   label.style.fontWeight = '500';
 
   const valueDisplay = document.createElement('span');
@@ -157,7 +157,6 @@ function createFontSizePopup(
   slider.min = `${MIN_FONT_SIZE}`;
   slider.max = `${MAX_FONT_SIZE}`;
   slider.step = '1';
-  slider.setAttribute('aria-label', 'Editor font size');
   slider.style.cssText = `
     flex: 1;
     height: ${isMobile ? '8px' : '4px'};
@@ -237,8 +236,6 @@ function createFontSizePopup(
 
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
-  resetBtn.textContent = `Reset (${DEFAULT_FONT_SIZE}px)`;
-  resetBtn.setAttribute('aria-label', 'Reset editor font size');
   resetBtn.style.cssText = `
     padding: 6px 10px;
     font-size: 12px;
@@ -271,12 +268,19 @@ function createFontSizePopup(
   };
   window.addEventListener('keydown', handleKeyDown, true);
 
-  // Store cleanup function on the element
-  (container as unknown as Record<string, () => void>).__cleanup = () => {
-    window.removeEventListener('keydown', handleKeyDown, true);
+  const refreshLabels = () => {
+    const t = view.state.facet(editorTranslation);
+    label.textContent = t('Font Size');
+    slider.setAttribute('aria-label', t('Editor font size'));
+    resetBtn.textContent = t('Reset ({size}px)', { size: DEFAULT_FONT_SIZE });
+    resetBtn.setAttribute('aria-label', t('Reset editor font size'));
   };
-
-  return container;
+  refreshLabels();
+  return {
+    element: container,
+    refreshLabels,
+    cleanup: () => window.removeEventListener('keydown', handleKeyDown, true),
+  };
 }
 
 /**
@@ -286,7 +290,7 @@ function createFontSizePopup(
 export function createFontSizeControl(
   view: EditorView,
   onFontSizeChange: (size: number) => void
-): { button: HTMLElement; cleanup: () => void } {
+) {
   const container = document.createElement('div');
   container.style.cssText = 'position: relative;';
 
@@ -294,8 +298,6 @@ export function createFontSizeControl(
   const button = document.createElement('button');
   button.className = 'ai-toolbar-btn-font-size';
   button.innerHTML = 'aA';
-  button.title = 'Font Size (Ctrl+= / Ctrl+- / Ctrl+0)';
-  button.setAttribute('aria-label', 'Editor font size');
   button.style.cssText = `
     display: flex;
     align-items: center;
@@ -313,14 +315,13 @@ export function createFontSizeControl(
     font-family: ui-sans-serif, system-ui, sans-serif;
   `;
 
-  let popup: HTMLElement | null = null;
+  let popup: ReturnType<typeof createFontSizePopup> | null = null;
 
   const closePopup = () => {
     if (popup) {
-      const cleanup = (popup as unknown as Record<string, () => void>).__cleanup;
-      if (cleanup) cleanup();
-      const hadFocus = popup.contains(document.activeElement);
-      popup.remove();
+      popup.cleanup();
+      const hadFocus = popup.element.contains(document.activeElement);
+      popup.element.remove();
       if (hadFocus) view.focus();
       popup = null;
       button.style.background = 'transparent';
@@ -340,8 +341,8 @@ export function createFontSizeControl(
 
     // Create and show popup
     popup = createFontSizePopup(view, onFontSizeChange, closePopup);
-    container.appendChild(popup);
-    popup.querySelector('input')?.focus();
+    container.appendChild(popup.element);
+    popup.element.querySelector('input')?.focus();
 
     button.style.background = 'var(--ai-toolbar-active-bg)';
     button.style.borderColor = 'var(--ai-toolbar-active)';
@@ -368,7 +369,14 @@ export function createFontSizeControl(
     document.removeEventListener('click', handleClickOutside);
   };
 
-  return { button: container, cleanup };
+  const refreshLabels = () => {
+    const t = view.state.facet(editorTranslation);
+    button.title = t('Font Size (Ctrl+= / Ctrl+- / Ctrl+0)');
+    button.setAttribute('aria-label', t('Editor font size'));
+    popup?.refreshLabels();
+  };
+  refreshLabels();
+  return { button: container, cleanup, refreshLabels };
 }
 
 /**

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GitFork, Sparkles, Square, X } from 'lucide-react';
 import { AIService } from '../../../services/AIService';
+import { buildLorebookKeyInstruction } from '../../../services/cardLanguagePrompts';
 import { resolveConfigForOperation } from '../../../services/resolveOperationConfig';
 import { getEntryOrder } from '../../../services/LorebookConverter';
 import { useAIEditor } from '../../../hooks';
@@ -28,6 +29,7 @@ import type { LorebookEntryDetailProps } from './types';
 import { registerLorebookDraftFlush } from './draftFlush';
 import { ToggleChip } from './ToggleChip';
 import { NumberField } from './NumberField';
+import { useLocale } from '../../../i18n';
 
 export function LorebookEntryDetail({
   entry,
@@ -49,6 +51,7 @@ export function LorebookEntryDetail({
   isOptionsOpen,
   onOptionsOpenChange,
 }: LorebookEntryDetailProps): React.ReactElement {
+  const { t } = useLocale();
   const [draftEntry, setDraftEntry] = useState(entry);
   const draftEntryRef = useRef(entry);
   draftEntryRef.current = draftEntry;
@@ -56,7 +59,7 @@ export function LorebookEntryDetail({
   const { editorRef, payloadPreviewModal, flushPendingPersist } = useAIEditor({
     key: String(entry.id),
     value: draftEntry.content,
-    placeholder: 'Write entry content...',
+    placeholder: t('Write entry content...'),
     onImmediateChange: (value) => {
       setDraftEntry((prev) => {
         const next = { ...prev, content: value };
@@ -246,7 +249,7 @@ export function LorebookEntryDetail({
         if (!service || !isCurrent()) return;
         result = await service.instructText(
           contentSnapshot,
-          'Generate 2-5 comma-separated trigger keywords/keys that would cause this lorebook entry to activate. Output ONLY the comma-separated keywords, nothing else.',
+          buildLorebookKeyInstruction(effectiveConfig.cardTargetLanguage),
           context,
         );
       } finally {
@@ -333,22 +336,22 @@ export function LorebookEntryDetail({
             help={FIELD_HELP.primaryKeys}
             className="mb-0 hidden shrink-0 items-center gap-1 text-xs font-semibold uppercase tracking-wider text-fg-subtle sm:flex"
           >
-            Keys
+            {t('Keys')}
           </FieldLabel>
           <input
             type="text"
             value={keysInput}
             onChange={(e) => setKeysInput(e.target.value)}
             onBlur={handleKeysBlur}
-            placeholder="Primary keys, comma separated"
-            aria-label="Primary keys"
+            placeholder={t('Primary keys, comma separated')}
+            aria-label={t('Primary keys')}
             className={FIELD_CLASS}
           />
           <button
             type="button"
             onClick={() => void handleGenerateKeys()}
             disabled={!generatingKeys && !draftEntry.content.trim()}
-            title={generatingKeys ? 'Stop generation' : 'Generate trigger keys with AI'}
+            title={generatingKeys ? t('Stop generation') : t('Generate trigger keys with AI')}
             className={`shrink-0 rounded-lg p-2 transition-colors touch-manipulation ${
               generatingKeys
                 ? 'animate-pulse text-danger hover:bg-danger-soft'
@@ -367,16 +370,16 @@ export function LorebookEntryDetail({
             pressed={draftEntry.enabled}
             onPressedChange={(next) => persistPatch({ enabled: next })}
           >
-            Enabled
+            {t('Enabled')}
           </ToggleChip>
-          <FieldInfoTip text={FIELD_HELP.enabled} label="About Enabled" />
+          <FieldInfoTip text={FIELD_HELP.enabled} label={t('About Enabled')} />
           <ToggleChip
             pressed={draftEntry.constant ?? false}
             onPressedChange={(next) => persistPatch({ constant: next })}
           >
-            Constant
+            {t('Constant')}
           </ToggleChip>
-          <FieldInfoTip text={FIELD_HELP.constant} label="About Constant" />
+          <FieldInfoTip text={FIELD_HELP.constant} label={t('About Constant')} />
         </div>
       </div>
 
@@ -390,18 +393,18 @@ export function LorebookEntryDetail({
           <div
             id="lorebook-entry-options"
             role="dialog"
-            aria-label="Entry options"
+            aria-label={t('Entry options')}
             className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xl"
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <p className="text-sm font-semibold text-fg">Entry options</p>
+              <p className="text-sm font-semibold text-fg">{t('Entry options')}</p>
               <button
                 type="button"
                 onClick={() => onOptionsOpenChange(false)}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg touch-manipulation"
               >
                 <X className="h-3.5 w-3.5" />
-                Done
+                {t('Done')}
               </button>
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 [-webkit-overflow-scrolling:touch]">
@@ -411,15 +414,15 @@ export function LorebookEntryDetail({
                 help={FIELD_HELP.secondaryKeys}
                 className="mb-0 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-fg-subtle"
               >
-                Secondary Keys
+                {t('Secondary Keys')}
               </FieldLabel>
               <ToggleChip
                 pressed={draftEntry.selective ?? false}
                 onPressedChange={(next) => persistPatch({ selective: next })}
               >
-                Selective
+                {t('Selective')}
               </ToggleChip>
-              <FieldInfoTip text={FIELD_HELP.selective} label="About Selective" />
+              <FieldInfoTip text={FIELD_HELP.selective} label={t('About Selective')} />
               {(draftEntry.selective ?? false) && (
                 <>
                   <select
@@ -433,7 +436,7 @@ export function LorebookEntryDetail({
                   >
                     {SELECTIVE_LOGIC_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                        {t(opt.label)}
                       </option>
                     ))}
                   </select>
@@ -443,7 +446,7 @@ export function LorebookEntryDetail({
                         (draftEntry.selectiveLogic ?? 0) as 0 | 1 | 2 | 3
                       ]
                     }
-                    label="About selective logic"
+                    label={t('About selective logic')}
                   />
                 </>
               )}
@@ -453,7 +456,7 @@ export function LorebookEntryDetail({
               value={secondaryKeysInput}
               onChange={(e) => setSecondaryKeysInput(e.target.value)}
               onBlur={handleSecondaryKeysBlur}
-              placeholder="optional filter keys"
+              placeholder={t('optional filter keys')}
               disabled={!(draftEntry.selective ?? false)}
               className={`${FIELD_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
             />
@@ -461,7 +464,7 @@ export function LorebookEntryDetail({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <FieldLabel help={FIELD_HELP.insertionOrder}>Insertion Order</FieldLabel>
+              <FieldLabel help={FIELD_HELP.insertionOrder}>{t('Insertion Order')}</FieldLabel>
               <NumberField
                 value={getEntryOrder(draftEntry)}
                 fallback={0}
@@ -470,7 +473,7 @@ export function LorebookEntryDetail({
               />
             </div>
             <div>
-              <FieldLabel help={FIELD_HELP.position}>Position</FieldLabel>
+              <FieldLabel help={FIELD_HELP.position}>{t('Position')}</FieldLabel>
               <select
                 value={draftEntry.position || 'before_char'}
                 onChange={(e) => handlePositionChange(e.target.value as LorebookPosition)}
@@ -478,7 +481,7 @@ export function LorebookEntryDetail({
               >
                 {POSITION_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {t(opt.label)}
                   </option>
                 ))}
               </select>
@@ -488,7 +491,7 @@ export function LorebookEntryDetail({
           {(draftEntry.position || 'before_char') === 'at_depth' && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <FieldLabel help={FIELD_HELP.depth}>Depth</FieldLabel>
+                <FieldLabel help={FIELD_HELP.depth}>{t('Depth')}</FieldLabel>
                 <NumberField
                   value={draftEntry.depth ?? 4}
                   fallback={0}
@@ -498,7 +501,7 @@ export function LorebookEntryDetail({
                 />
               </div>
               <div>
-                <FieldLabel help={FIELD_HELP.role}>Role</FieldLabel>
+                <FieldLabel help={FIELD_HELP.role}>{t('Role')}</FieldLabel>
                 <select
                   value={draftEntry.role ?? 0}
                   onChange={(e) =>
@@ -508,7 +511,7 @@ export function LorebookEntryDetail({
                 >
                   {DEPTH_ROLE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                      {t(opt.label)}
                     </option>
                   ))}
                 </select>
@@ -518,28 +521,28 @@ export function LorebookEntryDetail({
 
           <div>
             <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-fg-subtle">
-              Matching
+              {t('Matching')}
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
               <ToggleChip
                 pressed={draftEntry.case_sensitive ?? false}
                 onPressedChange={(next) => persistPatch({ case_sensitive: next })}
               >
-                Case sensitive
+                {t('Case sensitive')}
               </ToggleChip>
-              <FieldInfoTip text={FIELD_HELP.caseSensitive} label="About Case Sensitive" />
+              <FieldInfoTip text={FIELD_HELP.caseSensitive} label={t('About Case Sensitive')} />
               <ToggleChip
                 pressed={draftEntry.matchWholeWords ?? false}
                 onPressedChange={(next) => persistPatch({ matchWholeWords: next })}
               >
-                Match whole words
+                {t('Match whole words')}
               </ToggleChip>
-              <FieldInfoTip text={FIELD_HELP.matchWholeWords} label="About Match Whole Words" />
+              <FieldInfoTip text={FIELD_HELP.matchWholeWords} label={t('About Match Whole Words')} />
             </div>
           </div>
 
           <div>
-            <FieldLabel help={FIELD_HELP.probability}>Probability %</FieldLabel>
+            <FieldLabel help={FIELD_HELP.probability}>{t('Probability %')}</FieldLabel>
             <div className="flex items-center gap-3">
               <NumberField
                 value={draftEntry.probability ?? 100}
@@ -559,26 +562,26 @@ export function LorebookEntryDetail({
                 pressed={draftEntry.useProbability ?? (draftEntry.probability ?? 100) < 100}
                 onPressedChange={(next) => persistPatch({ useProbability: next })}
               >
-                Use %
+                {t('Use %')}
               </ToggleChip>
-              <FieldInfoTip text={FIELD_HELP.useProbability} label="About Use %" />
+              <FieldInfoTip text={FIELD_HELP.useProbability} label={t('About Use %')} />
             </div>
           </div>
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
-                Recursion
+                {t('Recursion')}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] tabular-nums text-fg-muted">
                   {egoStats.triggers === 0 && egoStats.triggeredBy === 0 ? (
-                    'No recursion links'
+                    t('No recursion links')
                   ) : (
                     <>
-                      Triggers {egoStats.triggers}
+                      {t('Triggers')}{' '}{egoStats.triggers}
                       <span className="text-fg-subtle"> · </span>
-                      Triggered by {egoStats.triggeredBy}
+                      {t('Triggered by')}{' '}{egoStats.triggeredBy}
                     </>
                   )}
                 </span>
@@ -586,10 +589,10 @@ export function LorebookEntryDetail({
                   type="button"
                   onClick={onOpenRecursionMap}
                   className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg touch-manipulation"
-                  title="Open recursion map"
+                  title={t('Open recursion map')}
                 >
                   <GitFork className="h-3.5 w-3.5" />
-                  Map
+                  {t('Map')}
                 </button>
               </div>
             </div>
@@ -598,39 +601,39 @@ export function LorebookEntryDetail({
                 pressed={draftEntry.excludeRecursion ?? false}
                 onPressedChange={(next) => persistPatch({ excludeRecursion: next })}
               >
-                Non-recursable
+                {t('Non-recursable')}
               </ToggleChip>
-              <FieldInfoTip text={FIELD_HELP.excludeRecursion} label="About Non-recursable" />
+              <FieldInfoTip text={FIELD_HELP.excludeRecursion} label={t('About Non-recursable')} />
               <ToggleChip
                 pressed={draftEntry.preventRecursion ?? false}
                 onPressedChange={(next) => persistPatch({ preventRecursion: next })}
               >
-                Prevent further
+                {t('Prevent further')}
               </ToggleChip>
               <FieldInfoTip
                 text={FIELD_HELP.preventRecursion}
-                label="About Prevent further recursion"
+                label={t('About Prevent further recursion')}
               />
               <ToggleChip
                 pressed={draftEntry.delayUntilRecursion ?? false}
                 onPressedChange={(next) => persistPatch({ delayUntilRecursion: next })}
               >
-                Delay until recursion
+                {t('Delay until recursion')}
               </ToggleChip>
               <FieldInfoTip
                 text={FIELD_HELP.delayUntilRecursion}
-                label="About Delay until recursion"
+                label={t('About Delay until recursion')}
               />
             </div>
           </div>
 
           <div>
-            <FieldLabel help={FIELD_HELP.internalNotes}>Internal notes</FieldLabel>
+            <FieldLabel help={FIELD_HELP.internalNotes}>{t('Internal notes')}</FieldLabel>
             <input
               type="text"
               value={draftEntry.name || ''}
               onChange={(e) => handleNameChange(e.target.value)}
-              placeholder="Optional notes (not used in output)"
+              placeholder={t('Optional notes (not used in output)')}
               className={FIELD_CLASS}
             />
           </div>

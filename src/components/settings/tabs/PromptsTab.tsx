@@ -24,6 +24,7 @@ import { EditedBadge, ResetPromptButton } from '../components/ResetPromptButton'
 import { PromptVariableChips } from '../components/PromptVariableChips';
 import type { PromptVariable } from '../components/PromptVariableChips';
 import type { SettingsTabProps } from '../types';
+import { useLocale } from '../../../i18n';
 
 const PRIMARY_PROMPTS = ['expand', 'rewrite', 'instruct'] as const;
 const POLISH_PROMPTS = ['shorten', 'lengthen', 'vivid', 'emotion', 'grammar'] as const;
@@ -96,6 +97,7 @@ const PromptEditor: React.FC<PromptEditorProps> = ({
   helpers,
   globalAi,
 }) => {
+  const { t } = useLocale();
   const endpoint = binding?.baseUrl ?? '';
   const isFetching =
     !!helpers && endpoint
@@ -116,7 +118,7 @@ const PromptEditor: React.FC<PromptEditorProps> = ({
           <MessageSquare className="w-4 h-4 text-fg-muted shrink-0 mt-0.5 sm:mt-0" />
           <span className="min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-2">
             <span className="flex items-center gap-1.5 min-w-0">
-              <span className="capitalize truncate">{promptLabel(promptType)}</span>
+              <span className="capitalize truncate">{t(promptLabel(promptType))}</span>
               {edited && <EditedBadge />}
             </span>
             {binding?.modelId && (
@@ -139,7 +141,7 @@ const PromptEditor: React.FC<PromptEditorProps> = ({
             value={value}
             onChange={(e) => onChange(e.target.value)}
             className="w-full min-h-28 h-32 px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 resize-y transition-all duration-200"
-            placeholder={`Enter ${promptType} prompt...`}
+            placeholder={t('Enter {promptType} prompt...', { promptType })}
           />
           <PromptVariableChips
             variables={promptType === 'instruct' ? [TEXT_VARIABLE, INSTRUCTION_VARIABLE] : [TEXT_VARIABLE]}
@@ -150,7 +152,7 @@ const PromptEditor: React.FC<PromptEditorProps> = ({
           {edited && (
             <div className="mt-2 flex justify-end">
               <ResetPromptButton
-                label={promptLabel(promptType)}
+                label={t(promptLabel(promptType))}
                 defaultValue={defaultValue}
                 textareaRef={textareaRef}
                 onReset={() => onChange(defaultValue)}
@@ -179,22 +181,25 @@ const ColorSelect: React.FC<{ value: string; onChange: (color: string) => void; 
   value,
   onChange,
   label,
-}) => (
-  <select
-    value={value}
-    onChange={(e) => onChange(e.target.value)}
-    aria-label={label}
-    title={label}
-    style={{ color: value }}
-    className="px-3 py-2 border border-border-strong rounded-lg bg-surface text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
-  >
-    {TOOLBAR_COLOR_PALETTE.map((entry) => (
-      <option key={entry.value} value={entry.value} style={{ color: entry.value }}>
-        ● {entry.label}
-      </option>
-    ))}
-  </select>
-);
+}) => {
+  const { t } = useLocale();
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={label}
+      title={label}
+      style={{ color: value }}
+      className="px-3 py-2 border border-border-strong rounded-lg bg-surface text-sm font-medium focus:outline-none focus:ring-2 focus:ring-accent/50"
+    >
+      {TOOLBAR_COLOR_PALETTE.map((entry) => (
+        <option key={entry.value} value={entry.value} style={{ color: entry.value }}>
+          ● {t(entry.label)}
+        </option>
+      ))}
+    </select>
+  );
+};
 
 const ToolbarButtonsSection: React.FC<{
   draft: SettingsTabProps['draft'];
@@ -202,6 +207,7 @@ const ToolbarButtonsSection: React.FC<{
   helpers: SettingsTabProps['helpers'];
   globalAi: SettingsTabProps['draft']['ai'];
 }> = ({ draft, setDraft, helpers, globalAi }) => {
+  const { t } = useLocale();
   const toolbar = normalizeToolbarConfig(draft.toolbar);
   const buttons = resolveToolbarButtons(toolbar);
   const [expandedCustom, setExpandedCustom] = useState<Record<string, boolean>>({});
@@ -377,7 +383,7 @@ const ToolbarButtonsSection: React.FC<{
       <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider flex items-center gap-2">
           <SlidersHorizontal className="w-4 h-4" />
-          Toolbar Buttons
+          {t('Toolbar Buttons')}
         </h3>
         {selectableCount > 0 && (
           <button
@@ -385,16 +391,16 @@ const ToolbarButtonsSection: React.FC<{
             onClick={() => (bulkMode ? exitBulkMode() : setBulkMode(true))}
             className="shrink-0 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg"
           >
-            {bulkMode ? 'Done' : 'Select'}
+            {bulkMode ? t('Done') : t('Select')}
           </button>
         )}
       </div>
       <p className="text-xs text-fg-muted mb-3">
-        Order the buttons left to right. Extras collapse into the More menu on narrow screens.
-        Custom is always kept.
+        {t('Order the buttons left to right. Extras collapse into the More menu on narrow screens. Custom is always kept.')}
       </p>
       {buttons.map((def, index) => {
         const isLocked = def.id === 'instruct';
+        const label = def.isCustom ? def.label : t(def.label);
         const custom = def.isCustom
           ? toolbar.customOps.find((op) => op.id === def.id)
           : undefined;
@@ -419,7 +425,7 @@ const ToolbarButtonsSection: React.FC<{
                   />
                   <span className="text-base leading-none" aria-hidden="true">{def.icon}</span>
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg-muted">
-                    {def.label}
+                    {label}
                   </span>
                 </label>
               ) : (
@@ -429,21 +435,21 @@ const ToolbarButtonsSection: React.FC<{
                     <button
                       type="button"
                       onClick={toggleEdit}
-                      title={expanded ? 'Finish editing' : 'Edit button'}
+                      title={expanded ? t('Finish editing') : t('Edit button')}
                       className="flex-1 min-w-0 truncate text-left text-sm font-semibold text-fg-muted transition-colors hover:text-fg"
                     >
-                      {def.label}
+                      {label}
                     </button>
                   ) : (
                     <span className="text-sm font-semibold text-fg-muted truncate flex-1 min-w-0">
-                      {def.label}
+                      {label}
                     </span>
                   )}
                 </>
               )}
               {def.isCustom && (
                 <span className="text-[10px] font-bold uppercase tracking-wider text-accent shrink-0">
-                  Custom
+                  {t('Custom')}
                 </span>
               )}
               {custom && !bulkMode && (
@@ -452,7 +458,7 @@ const ToolbarButtonsSection: React.FC<{
                   onClick={toggleEdit}
                   className="shrink-0 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg"
                 >
-                  {expanded ? 'Done' : 'Edit'}
+                  {expanded ? t('Done') : t('Edit')}
                 </button>
               )}
               {!bulkMode && (
@@ -461,7 +467,7 @@ const ToolbarButtonsSection: React.FC<{
                     type="button"
                     onClick={() => move(def.id, -1)}
                     disabled={index === 0}
-                    title="Move left"
+                    title={t('Move left')}
                     className="p-1.5 rounded-md text-fg-muted hover:bg-hover disabled:opacity-30"
                   >
                     <ArrowUp className="w-4 h-4" />
@@ -470,7 +476,7 @@ const ToolbarButtonsSection: React.FC<{
                     type="button"
                     onClick={() => move(def.id, 1)}
                     disabled={index === buttons.length - 1}
-                    title="Move right"
+                    title={t('Move right')}
                     className="p-1.5 rounded-md text-fg-muted hover:bg-hover disabled:opacity-30"
                   >
                     <ArrowDown className="w-4 h-4" />
@@ -479,7 +485,7 @@ const ToolbarButtonsSection: React.FC<{
               )}
               {isLocked ? (
                 <span
-                  title="Always kept on the toolbar"
+                  title={t('Always kept on the toolbar')}
                   className="inline-flex shrink-0 p-1.5"
                 >
                   <Lock className="w-4 h-4 text-fg-muted" />
@@ -488,7 +494,7 @@ const ToolbarButtonsSection: React.FC<{
                 <button
                   type="button"
                   onClick={() => setPendingDeleteId(def.id)}
-                  title={def.isCustom ? 'Delete button' : 'Remove from toolbar'}
+                  title={def.isCustom ? t('Delete button') : t('Remove from toolbar')}
                   className="p-1.5 rounded-md text-fg-muted hover:bg-hover hover:text-danger"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -500,7 +506,7 @@ const ToolbarButtonsSection: React.FC<{
                 <div className="flex flex-wrap gap-2">
                   <label className="flex flex-col gap-1 min-w-32 flex-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                      Label
+                      {t('Label')}
                     </span>
                     <input
                       value={custom.label}
@@ -511,7 +517,7 @@ const ToolbarButtonsSection: React.FC<{
                   </label>
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                      Icon
+                      {t('Icon')}
                     </span>
                     <select
                       value={custom.icon}
@@ -528,18 +534,18 @@ const ToolbarButtonsSection: React.FC<{
                 </div>
                 <div className="flex flex-col gap-1">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    Color
+                    {t('Color')}
                   </span>
                   <ColorSelect
                     value={custom.color}
                     onChange={(color) => patchCustom(custom.id, { color })}
-                    label="Button color"
+                    label={t('Button color')}
                   />
                 </div>
                 <CustomPromptField
                   value={custom.prompt}
                   onChange={(prompt) => patchCustom(custom.id, { prompt })}
-                  placeholder="Enter custom prompt..."
+                  placeholder={t('Enter custom prompt...')}
                   className="min-h-28 h-32 text-base sm:text-sm transition-all duration-200"
                 />
                 {helpers && (
@@ -568,8 +574,8 @@ const ToolbarButtonsSection: React.FC<{
         <div className="mt-1 mb-3 flex flex-wrap items-center gap-2">
           <span className="text-xs text-fg-muted">
             {selectedIds.length === 0
-              ? 'Tick buttons to remove'
-              : `${selectedIds.length} selected`}
+              ? t('Tick buttons to remove')
+              : t('{length} selected', { length: selectedIds.length })}
           </span>
           <span className="flex-1" />
           <button
@@ -577,7 +583,7 @@ const ToolbarButtonsSection: React.FC<{
             onClick={exitBulkMode}
             className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg"
           >
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -590,14 +596,14 @@ const ToolbarButtonsSection: React.FC<{
             }`}
           >
             {selectedCustoms.length > 0
-              ? `Delete (${selectedIds.length})`
-              : `Remove (${selectedIds.length})`}
+              ? t('Delete ({length})', { length: selectedIds.length })
+              : t('Remove ({length})', { length: selectedIds.length })}
           </button>
         </div>
       )}
       <div className="mt-4 border-t border-border pt-3">
         <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-          Add buttons
+          {t('Add buttons')}
         </div>
         {hiddenBuiltins.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 mb-3">
@@ -611,31 +617,31 @@ const ToolbarButtonsSection: React.FC<{
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  {builtin.icon} {builtin.label}
+                  {builtin.icon} {t(builtin.label)}
                 </button>
               );
             })}
           </div>
         ) : (
-          <p className="text-xs text-fg-muted mb-3">All built-in buttons are on the toolbar.</p>
+          <p className="text-xs text-fg-muted mb-3">{t('All built-in buttons are on the toolbar.')}</p>
         )}
         <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-          New custom button
+          {t('New custom button')}
         </div>
         <div className="flex flex-wrap items-end gap-2 mb-2">
           <input
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
             maxLength={40}
-            placeholder="Label"
-            aria-label="Button label"
+            placeholder={t('Label')}
+            aria-label={t('Button label')}
             className="px-3 py-2 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 min-w-32 flex-1"
           />
           <select
             value={newIcon}
             onChange={(e) => setNewIcon(e.target.value)}
-            title="Icon"
-            aria-label="Button icon"
+            title={t('Icon')}
+            aria-label={t('Button icon')}
             className="px-3 py-2 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
           >
             {TOOLBAR_ICON_PALETTE.map((icon) => (
@@ -644,27 +650,27 @@ const ToolbarButtonsSection: React.FC<{
               </option>
             ))}
           </select>
-          <ColorSelect value={newColor} onChange={setNewColor} label="Button color" />
+          <ColorSelect value={newColor} onChange={setNewColor} label={t('Button color')} />
           <button
             type="button"
             onClick={addCustom}
             className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-fg hover:opacity-90 transition-opacity"
           >
             <Plus className="w-4 h-4" />
-            Add
+            {t('Add')}
           </button>
         </div>
         <CustomPromptField
           value={newPrompt}
           onChange={setNewPrompt}
           rows={2}
-          placeholder="Prompt template"
+          placeholder={t('Prompt template')}
           className="text-sm"
         />
         {newError && (
           <p className="mt-2 text-xs text-danger flex items-start gap-1">
             <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
-            {newError}
+            {t(newError)}
           </p>
         )}
       </div>
@@ -674,13 +680,13 @@ const ToolbarButtonsSection: React.FC<{
         className="mt-3 inline-flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg transition-colors"
       >
         <RotateCcw className="w-3.5 h-3.5" />
-        Reset toolbar to defaults
+        {t('Reset toolbar to defaults')}
       </button>
       <ConfirmDialog
         open={pendingReset}
-        title="Reset toolbar to defaults?"
-        message="Your button order and all custom buttons will be replaced with the defaults. This cannot be undone."
-        confirmLabel="Reset"
+        title={t('Reset toolbar to defaults?')}
+        message={t('Your button order and all custom buttons will be replaced with the defaults. This cannot be undone.')}
+        confirmLabel={t('Reset')}
         variant="danger"
         onConfirm={() => {
           const next = normalizeToolbarConfig(undefined);
@@ -697,28 +703,28 @@ const ToolbarButtonsSection: React.FC<{
         if (!pendingBulk || selectedButtons.length === 0) return null;
         const hasCustoms = selectedCustoms.length > 0;
         const names = (list: typeof selectedButtons) => {
-          const quoted = list.map((b) => `"${b.label}"`);
+          const quoted = list.map((b) => `"${b.isCustom ? b.label : t(b.label)}"`);
           return quoted.length <= 3
             ? quoted.join(', ')
-            : `${quoted.slice(0, 2).join(', ')} and ${quoted.length - 2} others`;
+            : t('{names} and {count} others', { names: quoted.slice(0, 2).join(", "), count: quoted.length - 2 });
         };
         const parts: string[] = [];
         if (selectedCustoms.length > 0) {
-          parts.push(`${names(selectedCustoms)} will be permanently deleted.`);
+          parts.push(t('{names} will be permanently deleted.', { names: names(selectedCustoms) }));
         }
         if (selectedBuiltins.length > 0) {
-          parts.push(`${names(selectedBuiltins)} will be removed and can be re-added below.`);
+          parts.push(t('{names} will be removed and can be re-added below.', { names: names(selectedBuiltins) }));
         }
         return (
           <ConfirmDialog
             open
             title={
               hasCustoms
-                ? `Delete ${selectedButtons.length} buttons?`
-                : `Remove ${selectedButtons.length} buttons?`
+                ? t('Delete {length} buttons?', { length: selectedButtons.length })
+                : t('Remove {length} buttons?', { length: selectedButtons.length })
             }
             message={parts.join(' ')}
-            confirmLabel={hasCustoms ? 'Delete' : 'Remove'}
+            confirmLabel={hasCustoms ? t('Delete') : t('Remove')}
             variant={hasCustoms ? 'danger' : 'default'}
             onConfirm={confirmBulkRemove}
             onCancel={() => setPendingBulk(false)}
@@ -731,13 +737,13 @@ const ToolbarButtonsSection: React.FC<{
         return (
           <ConfirmDialog
             open
-            title={pending.isCustom ? `Delete "${pending.label}"?` : `Remove "${pending.label}"?`}
+            title={pending.isCustom ? t('Delete "{label}"?', { label: pending.label }) : t('Remove "{label}"?', { label: t(pending.label) })}
             message={
               pending.isCustom
-                ? 'The button and its prompt template will be removed. This cannot be undone.'
-                : 'You can re-add it under Add buttons below.'
+                ? t('The button and its prompt template will be removed. This cannot be undone.')
+                : t('You can re-add it under Add buttons below.')
             }
-            confirmLabel={pending.isCustom ? 'Delete' : 'Remove'}
+            confirmLabel={pending.isCustom ? t('Delete') : t('Remove')}
             variant={pending.isCustom ? 'danger' : 'default'}
             onConfirm={() => {
               if (pending.isCustom) deleteCustom(pending.id);
@@ -753,6 +759,7 @@ const ToolbarButtonsSection: React.FC<{
 };
 
 export const PromptsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helpers }) => {
+  const { t } = useLocale();
   const [expandedPrompts, setExpandedPrompts] = useState<Record<string, boolean>>({});
 
   const setPrompt = (key: keyof PromptSettings, value: string) => {
@@ -789,11 +796,10 @@ export const PromptsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helper
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Bot className="w-4 h-4" />
-          Agent
+          {t('Agent')}
         </h3>
         <p className="text-xs text-fg-muted mb-3">
-          Uses the default AI Config model unless you pick another endpoint and model. Keys stay on
-          the AI Config tab.
+          {t('Uses the default AI Config model unless you pick another endpoint and model. Keys stay on the AI Config tab.')}
         </p>
         {helpers && (
           <PromptModelBindingSelect
@@ -823,11 +829,10 @@ export const PromptsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helper
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Target className="w-4 h-4" />
-          Primary Operations
+          {t('Primary Operations')}
         </h3>
         <p className="text-xs text-fg-muted mb-3">
-          Optionally route each prompt to a different endpoint and model. Keys are configured on the
-          AI Config tab.
+          {t('Optionally route each prompt to a different endpoint and model. Keys are configured on the AI Config tab.')}
         </p>
         {PRIMARY_PROMPTS.map((promptType) => (
           <PromptEditor
@@ -848,7 +853,7 @@ export const PromptsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helper
       <SettingsCard>
         <h3 className="text-xs font-bold text-fg-muted uppercase tracking-wider mb-4 flex items-center gap-2">
           <Sparkles className="w-4 h-4" />
-          Polish Operations (More Menu)
+          {t('Polish Operations (More Menu)')}
         </h3>
         {POLISH_PROMPTS.map((promptType) => (
           <PromptEditor

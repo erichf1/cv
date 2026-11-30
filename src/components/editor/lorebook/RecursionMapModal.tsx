@@ -10,6 +10,7 @@ import type { LorebookEntry } from '../../../db/characterTypes';
 import type { RecursionEntryPatch, RecursionFlagPatch, RecursionGraph } from './recursionGraph';
 import { countEdges } from './recursionGraph';
 import { RecursionBookPanel } from './RecursionBookPanel';
+import { useLocale } from '../../../i18n';
 
 export type RecursionMapModalProps = {
   focusEntry: LorebookEntry | null;
@@ -30,6 +31,7 @@ export function RecursionMapModal({
   onUpdateEntries,
   onPatchEntry,
 }: RecursionMapModalProps): React.ReactElement {
+  const { t } = useLocale();
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
   const edgeCount = countEdges(graph);
@@ -81,13 +83,13 @@ export function RecursionMapModal({
             <div className="flex items-center gap-2">
               <GitFork className="h-4 w-4 shrink-0 text-accent" />
               <h2 id={titleId} className="text-sm font-semibold text-fg">
-                Recursion map
+                {t('Recursion map')}
               </h2>
             </div>
             <p className="mt-0.5 truncate text-xs text-fg-muted">
-              Whole book{' '}
+              {t('Whole book')}{' '}
               <span className="text-fg-subtle">
-                · {entries.length} entries · {edgeCount} links
+                · {entries.length}{' '}{t('entries ·')}{' '}{edgeCount}{' '}{t('links')}
               </span>
             </p>
           </div>
@@ -96,7 +98,7 @@ export function RecursionMapModal({
             type="button"
             onClick={onClose}
             className="rounded-lg p-2.5 text-fg-muted hover:bg-hover hover:text-fg touch-manipulation md:p-1.5"
-            aria-label="Close"
+            aria-label={t('Close')}
           >
             <X className="h-4 w-4" />
           </button>
@@ -104,8 +106,7 @@ export function RecursionMapModal({
 
         {recursionOff && (
           <div className="shrink-0 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs text-fg-muted">
-            Recursive scanning is off for this book. Links show potential key→content hits; SillyTavern
-            will not recurse until recursive scanning is enabled (book or global).
+            {t('Recursive scanning is off for this book. Links show potential key→content hits; SillyTavern will not recurse until recursive scanning is enabled (book or global).')}
           </div>
         )}
 
@@ -120,8 +121,7 @@ export function RecursionMapModal({
         </div>
 
         <div className="shrink-0 border-t border-border px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] text-[11px] leading-snug text-fg-subtle">
-          Authoring aid based on primary keys in entry content. Selective filters, probability, token
-          budget, and multi-step depth are not simulated.
+          {t('Authoring aid based on primary keys in entry content. Selective filters, probability, token budget, and multi-step depth are not simulated.')}
         </div>
       </div>
     </div>

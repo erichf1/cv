@@ -1,6 +1,7 @@
 import { ArrowUpDown, Play, User } from 'lucide-react';
 import type { CharacterListItem } from '../../db';
 import type { VaultSortMode } from './types';
+import { useLocale } from '../../i18n';
 
 const SORT_OPTIONS: { mode: VaultSortMode; label: string; title: string }[] = [
   { mode: 'name', label: 'Name', title: 'Sort A–Z by name' },
@@ -27,16 +28,17 @@ export function VaultToolbar({
   lastActive,
   onContinue,
 }: VaultToolbarProps): React.ReactElement | null {
+  const { t } = useLocale();
   if (totalCount === 0) return null;
 
   return (
     <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mb-8">
       <div>
-        <h2 className="text-2xl font-bold tracking-tight text-fg">Library</h2>
+        <h2 className="text-2xl font-bold tracking-tight text-fg">{t('Library')}</h2>
         <p className="text-fg-muted text-sm mt-1">
           {searchQuery
-            ? `${filteredCount} of ${totalCount} ${totalCount === 1 ? 'character' : 'characters'}`
-            : `${totalCount} ${totalCount === 1 ? 'character' : 'characters'} stored locally`}
+            ? t('{filteredCount} of {totalCount} {value3}', { filteredCount, totalCount, value3: totalCount === 1 ? 'character' : 'characters' })
+            : t('{totalCount} {value2} stored locally', { totalCount, value2: totalCount === 1 ? 'character' : 'characters' })}
         </p>
       </div>
 
@@ -48,14 +50,14 @@ export function VaultToolbar({
               key={mode}
               type="button"
               onClick={() => onSortChange(mode)}
-              title={title}
+              title={t(title)}
               className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
                 sortMode === mode
                   ? 'bg-accent text-accent-fg'
                   : 'text-fg-muted hover:text-fg hover:bg-accent-soft'
               }`}
             >
-              {label}
+              {t(label)}
             </button>
           ))}
         </div>
@@ -68,7 +70,7 @@ export function VaultToolbar({
           >
             <div className="text-right min-w-0">
               <p className="text-[10px] font-bold text-fg-subtle uppercase tracking-wider">
-                Continue
+                {t('Continue')}
               </p>
               <p className="text-sm font-semibold max-w-36 truncate text-fg">
                 {lastActive.name}

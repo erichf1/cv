@@ -12,6 +12,7 @@ import type { LorebookEntry } from '../../../db/characterTypes';
 import type { RecursionGraph } from './recursionGraph';
 import { entryDisplayName, listEdges } from './recursionGraph';
 import { NODE_H, NODE_W, backArcRise, computeLayout, type NodePos } from './recursionLayout';
+import { useLocale } from '../../../i18n';
 
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 3;
@@ -91,6 +92,7 @@ export const RecursionWebView = React.memo(function RecursionWebView({
   onInspect,
   onToggleSelect,
 }: RecursionWebViewProps): React.ReactElement {
+  const { t } = useLocale();
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
   const hlRootRef = useRef<SVGGElement>(null);
@@ -413,7 +415,7 @@ export const RecursionWebView = React.memo(function RecursionWebView({
       <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-border bg-surface/90 px-2.5 py-1.5 text-[10px] leading-snug text-fg-subtle shadow-sm backdrop-blur-sm">
         <span className="inline-flex items-center gap-1">
           <MousePointerClick className="h-3 w-3" />
-          Click inspects & pins paths · click again clears · Ctrl-click selects · drag pans · scroll zooms
+          {t('Click inspects & pins paths · click again clears · Ctrl-click selects · drag pans · scroll zooms')}
         </span>
       </div>
       <div className="absolute right-3 top-3 z-10 flex gap-1.5">
@@ -421,25 +423,25 @@ export const RecursionWebView = React.memo(function RecursionWebView({
           type="button"
           onClick={() => onToggleShowStandalone(!showStandalone)}
           className="rounded-lg border border-border bg-surface/90 px-2.5 py-1.5 text-[10px] font-medium text-fg-muted shadow-sm backdrop-blur-sm hover:bg-hover hover:text-fg touch-manipulation"
-          title="Standalone entries have no links; showing them can clutter the web"
+          title={t('Standalone entries have no links; showing them can clutter the web')}
         >
-          {showStandalone ? 'Hide' : 'Show'} standalone ({layout.standaloneCount})
+          {showStandalone ? t('Hide') : t('Show')}{' '}{t('standalone (')}{layout.standaloneCount})
         </button>
         <button
           type="button"
           onClick={fitView}
           className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/90 px-2.5 py-1.5 text-[10px] font-medium text-fg-muted shadow-sm backdrop-blur-sm hover:bg-hover hover:text-fg touch-manipulation"
-          title="Fit the whole web into view"
+          title={t('Fit the whole web into view')}
         >
           <Maximize2 className="h-3 w-3" />
-          Reset view
+          {t('Reset view')}
         </button>
       </div>
 
       <svg
         ref={svgRef}
         role="img"
-        aria-label="Recursion web: entries linked where one entry's content mentions another's keys"
+        aria-label={t('Recursion web: entries linked where one entry\'s content mentions another\'s keys')}
         className="min-h-0 w-full flex-1 cursor-grab touch-none active:cursor-grabbing"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -510,7 +512,7 @@ export const RecursionWebView = React.memo(function RecursionWebView({
               >
                 <title>
                   {entryDisplayName(fromEntry)} →{' '}
-                  {entryDisplayName(toEntry)} via{' '}
+                  {entryDisplayName(toEntry)}{' '}{t('via')}{' '}
                   {edge.matchedKeys.join(', ')}
                 </title>
               </path>
@@ -560,7 +562,7 @@ export const RecursionWebView = React.memo(function RecursionWebView({
                 tabIndex={0}
                 role="button"
                 aria-pressed={isInspected}
-                aria-label={`Entry ${entryDisplayName(entry)}. Click to inspect, click again to clear, Ctrl-click to select.`}
+                aria-label={t('Entry {value1}. Click to inspect, click again to clear, Ctrl-click to select.', { value1: entryDisplayName(entry) })}
               >
                 <title>{entryDisplayName(entry)}</title>
                 <rect
@@ -620,7 +622,7 @@ export const RecursionWebView = React.memo(function RecursionWebView({
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-0.5 w-5 bg-border-strong" aria-hidden />
           <span aria-hidden>→</span>
-          content mentions keys → can activate
+          {t('content mentions keys → can activate')}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-full bg-accent" aria-hidden />
@@ -628,15 +630,15 @@ export const RecursionWebView = React.memo(function RecursionWebView({
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-full bg-success" aria-hidden />
-          Prevent further recursion
+          {t('Prevent further recursion')}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-full bg-fg-subtle" aria-hidden />
-          Delay until recursion
+          {t('Delay until recursion')}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-full bg-warning" aria-hidden />
-          Disabled
+          {t('Disabled')}
         </span>
       </div>
     </div>

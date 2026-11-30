@@ -1,5 +1,6 @@
 import { CHARACTER_SECTIONS, type CharacterBook, type CharacterSpec } from '../db/characterTypes';
 import { entryDisplayLabel } from './findReplace';
+import { translate, type Translate } from '../i18n/translate';
 
 export type ExportCheckTarget =
   | { type: 'field'; id: string }
@@ -81,17 +82,17 @@ interface ScannedText {
   target: ExportCheckTarget;
 }
 
-function scannedTexts(spec: CharacterSpec, book: CharacterBook | undefined): ScannedText[] {
+function scannedTexts(spec: CharacterSpec, book: CharacterBook | undefined, t: Translate): ScannedText[] {
   const texts: ScannedText[] = SCANNED_FIELDS.map((id) => ({
     key: `field:${id}`,
-    label: fieldLabel(id),
+    label: t(fieldLabel(id)),
     text: spec[id] ?? '',
     target: { type: 'field', id },
   }));
   (spec.alternate_greetings ?? []).forEach((text, index) => {
     texts.push({
       key: `greeting:${index}`,
-      label: `Greeting ${index + 1}`,
+      label: t('Greeting {index}', { index: index + 1 }),
       text: text ?? '',
       target: { type: 'greeting', index: index + 1 },
     });
@@ -99,7 +100,7 @@ function scannedTexts(spec: CharacterSpec, book: CharacterBook | undefined): Sca
   for (const entry of book?.entries ?? []) {
     texts.push({
       key: `entry:${entry.id}`,
-      label: `lorebook entry “${entryDisplayLabel(entry)}”`,
+      label: t('lorebook entry “{name}”', { name: entryDisplayLabel(entry) }),
       text: entry.content ?? '',
       target: { type: 'entry', id: entry.id },
     });
@@ -107,19 +108,22 @@ function scannedTexts(spec: CharacterSpec, book: CharacterBook | undefined): Sca
   return texts;
 }
 
+const english: Translate = (source, values) => translate('en', source, values);
+
 export function checkCardForExport(
   spec: CharacterSpec,
   book: CharacterBook | undefined,
+  t: Translate = english,
 ): ExportCheckFinding[] {
   const findings: ExportCheckFinding[] = [];
 
   if (!(spec.name ?? '').trim()) {
-    findings.push({ id: 'empty:name', message: 'Name is empty', target: { type: 'field', id: 'name' } });
+    findings.push({ id: 'empty:name', message: t('Name is empty'), target: { type: 'field', id: 'name' } });
   }
   if (!(spec.first_mes ?? '').trim()) {
     findings.push({
       id: 'empty:first_mes',
-      message: 'First message is empty',
+      message: t('First message is empty'),
       target: { type: 'field', id: 'first_mes' },
     });
   }
@@ -130,17 +134,17 @@ export function checkCardForExport(
     const count = greetings.filter((greeting) => !(greeting ?? '').trim()).length;
     findings.push({
       id: 'blank:greetings',
-      message: count === 1 ? '1 alternate greeting is blank' : `${count} alternate greetings are blank`,
+      message: count === 1 ? t('1 alternate greeting is blank') : t('{count} alternate greetings are blank', { count }),
       target: { type: 'greeting', index: blankGreeting + 1 },
     });
   }
 
-  for (const item of scannedTexts(spec, book)) {
+  for (const item of scannedTexts(spec, book, t)) {
     const macro = findBrokenMacro(item.text);
     if (macro) {
       findings.push({
         id: `macro:${item.key}`,
-        message: `Broken macro ${macro} in ${item.label}`,
+        message: t('Broken macro {macro} in {label}', { macro, label: item.label }),
         target: item.target,
       });
     }
@@ -148,7 +152,7 @@ export function checkCardForExport(
     if (junk) {
       findings.push({
         id: `junk:${item.key}`,
-        message: `Leftover AI text ${junk} in ${item.label}`,
+        message: t('Leftover AI text {junk} in {label}', { junk, label: item.label }),
         target: item.target,
       });
     }
@@ -158,7 +162,7 @@ export function checkCardForExport(
   if (examples && !/<START>/i.test(examples)) {
     findings.push({
       id: 'examples:start',
-      message: 'Examples have no <START> line',
+      message: t('Examples have no <START> line'),
       target: { type: 'field', id: 'mes_example' },
     });
   }
@@ -175,8 +179,8 @@ export function checkCardForExport(
       id: 'lorebook:keyless',
       message:
         keyless.length === 1
-          ? `Lorebook entry “${entryDisplayLabel(keyless[0])}” has no keys and never fires`
-          : `${keyless.length} lorebook entries have no keys and never fire`,
+          ? t('Lorebook entry “{name}” has no keys and never fires', { name: entryDisplayLabel(keyless[0]) })
+          : t('{count} lorebook entries have no keys and never fire', { count: keyless.length }),
       target: { type: 'entry', id: keyless[0].id },
     });
   }

@@ -12,6 +12,7 @@ import { normalizeMacroHighlight, normalizeRoleplayHighlight } from '../db/chara
 import { isDefaultAgentSkills } from './agentSkills';
 import { characterDb } from '../db/CharacterDatabase';
 import { notifyFavoritesChanged, setFavoriteTags } from '../pages/ai-creation-studio/tags/tagData';
+import { getStoredApiKey, normalizeBaseUrl } from '../utils/aiBaseUrl';
 
 export interface RestorePreview {
   mode: 'full' | 'legacy';
@@ -223,31 +224,25 @@ export class VaultRestoreService {
 
   async applySettingsBackup(backup: SettingsBackupFile): Promise<void> {
     const data = normalizeBackupData(backup.settings);
+    const current = await characterSettingsService.getAISettings();
+    const sameBase = normalizeBaseUrl(current.baseUrl) === normalizeBaseUrl(data.ai.baseUrl);
 
-    if (backup.includeKeys) {
-      await characterSettingsService.saveAllAISettings(
-        data.ai,
-        data.sampler,
-        data.prompts,
-        data.promptModels,
-        data.agentModel,
-        data.toolbar,
-      );
-    } else {
-      const current = await characterSettingsService.getAISettings();
-      await characterSettingsService.saveAllAISettings(
-        {
-          ...data.ai,
-          apiKey: current.apiKey,
+    await characterSettingsService.saveAllAISettings(
+      {
+        ...data.ai,
+        ...(current.openCodeGoProxyUrl && { openCodeGoProxyUrl: current.openCodeGoProxyUrl }),
+        ...(current.zaiCodingPlanProxyUrl && { zaiCodingPlanProxyUrl: current.zaiCodingPlanProxyUrl }),
+        ...(!backup.includeKeys && {
+          apiKey: sameBase ? current.apiKey : getStoredApiKey(current.apiKeysByBaseUrl, data.ai.baseUrl),
           apiKeysByBaseUrl: current.apiKeysByBaseUrl,
-        },
-        data.sampler,
-        data.prompts,
-        data.promptModels,
-        data.agentModel,
-        data.toolbar,
-      );
-    }
+        }),
+      },
+      data.sampler,
+      data.prompts,
+      data.promptModels,
+      data.agentModel,
+      data.toolbar,
+    );
 
     const currentSettings = await characterSettingsService.getSettings();
     const spellcheck = data.ui.spellcheck ?? { enabled: true, language: 'en', ignoredWords: [], customWords: [] };
@@ -255,6 +250,7 @@ export class VaultRestoreService {
       ...currentSettings,
       ui: {
         ...currentSettings.ui,
+        ...(data.ui.language !== undefined && { language: data.ui.language }),
         showLuckyVortex: data.ui.showLuckyVortex ?? true,
         markdownImageOpenLinks: data.ui.markdownImageOpenLinks ?? true,
         defaultChatPanel: data.ui.defaultChatPanel ?? 'orion',

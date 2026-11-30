@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Loader2, Server, X, Zap } from 'lucide-react';
 import type { ModelProvider } from '../../../services/providers';
 import { useModalSheet } from '../hooks/useModalSheet';
+import { useLocale } from '../../../i18n';
 
 interface ProviderSelectProps {
   providers: ModelProvider[];
@@ -30,6 +31,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
   disabled = false,
   platformName = 'NanoGPT',
 }) => {
+  const { t } = useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const titleId = useId();
 
@@ -84,7 +86,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
       <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center">
         <button
           type="button"
-          aria-label="Close provider picker"
+          aria-label={t('Close provider picker')}
           className="absolute inset-0 bg-overlay backdrop-blur-sm animate-in fade-in"
           onClick={closePicker}
         />
@@ -98,18 +100,17 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
             <div className="mx-auto sm:hidden w-10 h-1 rounded-full bg-border absolute left-1/2 -translate-x-1/2 top-2" />
             <div className="min-w-0 pt-2 sm:pt-0">
               <h3 id={titleId} className="text-base font-semibold text-fg">
-                Choose provider
+                {t('Choose provider')}
               </h3>
               <p className="text-xs text-fg-muted mt-0.5">
-                {providers.length} {platformName} host
-                {providers.length === 1 ? '' : 's'} for this model
+                {t('{count} {platform} host{plural} for this model', { count: providers.length, platform: platformName, plural: providers.length === 1 ? '' : 's' })}
               </p>
             </div>
             <button
               type="button"
               onClick={closePicker}
               className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 touch-manipulation"
-              aria-label="Close"
+              aria-label={t('Close')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -136,7 +137,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-base sm:text-sm">Platform default</span>
+                    <span className="font-medium text-base sm:text-sm">{t('Platform default')}</span>
                     {!selectedProvider && (
                       <Check className="w-4 h-4 shrink-0 text-accent" aria-hidden />
                     )}
@@ -146,7 +147,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
                       !selectedProvider ? 'text-accent/80' : 'text-fg-muted'
                     }`}
                   >
-                    Let {platformName} pick the best available host
+                    {t('Let {platform} pick the best available host', { platform: platformName })}
                   </p>
                 </div>
               </div>
@@ -166,7 +167,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
                   disabled={isUnavailable}
                   title={
                     isUnavailable && !provider.unavailableReason
-                      ? 'This provider is currently unavailable'
+                      ? t('This provider is currently unavailable')
                       : undefined
                   }
                   className={`w-full min-h-12 px-3.5 py-3 rounded-xl border text-left transition-all touch-manipulation ${optionClass(
@@ -194,7 +195,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
                         <span className="flex items-center gap-1.5 shrink-0">
                           {isUnavailable ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-warning-soft text-warning-soft-fg border border-amber-500/20">
-                              {provider.unavailableReason ?? 'Unavailable'}
+                              {provider.unavailableReason ?? t('Unavailable')}
                             </span>
                           ) : selected ? (
                             <Check className="w-4 h-4 text-accent" aria-hidden />
@@ -212,10 +213,10 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
                           </span>
                         )}
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-muted/80 border border-border">
-                          In {formatPrice(provider.pricing.inputPer1kTokens)}/1k
+                          {t('In')}{' '}{formatPrice(provider.pricing.inputPer1kTokens)}/1k
                         </span>
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-muted/80 border border-border">
-                          Out {formatPrice(provider.pricing.outputPer1kTokens)}/1k
+                          {t('Out')}{' '}{formatPrice(provider.pricing.outputPer1kTokens)}/1k
                         </span>
                       </div>
                     </div>
@@ -235,7 +236,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
         <span className="p-1.5 rounded-md bg-muted text-fg-muted">
           <Zap className="w-4 h-4" />
         </span>
-        Provider
+        {t('Provider')}
       </label>
       <button
         type="button"
@@ -251,7 +252,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
           {isLoading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin shrink-0 text-accent" />
-              <span className="text-fg-subtle">Loading providers…</span>
+              <span className="text-fg-subtle">{t('Loading providers…')}</span>
             </>
           ) : selectedProvider ? (
             <>
@@ -262,7 +263,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
               </span>
               {selectedProviderInfo && (
                 <span className="text-fg-muted text-xs">
-                  In {formatPrice(selectedProviderInfo.pricing.inputPer1kTokens)}/1k · Out{' '}
+                  {t('In')}{' '}{formatPrice(selectedProviderInfo.pricing.inputPer1kTokens)}/1k · Out{' '}
                   {formatPrice(selectedProviderInfo.pricing.outputPer1kTokens)}/1k
                 </span>
               )}
@@ -270,7 +271,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
           ) : (
             <>
               <Zap className="w-4 h-4 shrink-0 text-fg-subtle" />
-              <span className="text-fg-subtle">Platform default (auto-selected)</span>
+              <span className="text-fg-subtle">{t('Platform default (auto-selected)')}</span>
             </>
           )}
         </span>

@@ -6,12 +6,15 @@
  * @module @editor/extensions/aiToolbarPanel
  */
 
+import type { Translate } from '../../i18n/translate';
+import { editorTranslation } from './editorBasics';
 import { EditorView, showPanel, type Panel, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import { SelectionRange, StateEffect } from '@codemirror/state';
 import type { AIOperation, ToolbarConfig } from '../../db/characterTypes';
 import { DEFAULT_TOOLBAR_CONFIG, normalizeToolbarConfig } from '../../db/characterTypes';
 import {
   resolveToolbarButtons,
+  isBuiltinOperation,
   toolbarButtonLabel,
   type ToolbarButtonDef,
 } from '../../services/toolbarConfig';
@@ -218,6 +221,8 @@ function createToolbarPanel(
   onPreviewPayload?: AIPreviewPayloadCallback,
   initialToolbarConfig: ToolbarConfig = DEFAULT_TOOLBAR_CONFIG,
 ): Panel & { updateState: () => void; updateAIState: AIStreamingCallback; updateSampler: (s: SamplerSettings) => void; updateToolbarConfig: (c: ToolbarConfig) => void } {
+  const t: Translate = (source, values) =>
+    view.state.facet(editorTranslation)(source, values);
   const dom = document.createElement('div');
   dom.className = 'ai-toolbar-panel';
 
@@ -341,9 +346,10 @@ function createToolbarPanel(
     iconSpan.textContent = def.icon;
     const labelSpan = document.createElement('span');
     labelSpan.className = 'ai-toolbar-btn-label';
-    labelSpan.textContent = def.label;
+    const label = def.isCustom ? def.label : t(def.label);
+    labelSpan.textContent = label;
     btn.append(iconSpan, labelSpan);
-    if (def.label.length > 12) btn.title = def.label;
+    if (label.length > 12) btn.title = label;
     btn.style.cssText = `
       display: flex;
       align-items: center;
@@ -385,7 +391,6 @@ function createToolbarPanel(
 
   const instructInput = document.createElement('textarea');
   instructInput.className = 'ai-toolbar-instruct-input';
-  instructInput.placeholder = 'What would you like me to do?';
   instructInput.rows = 1;
   instructInput.style.cssText = `
     flex: 1;
@@ -406,7 +411,6 @@ function createToolbarPanel(
 
   const instructSendBtn = document.createElement('button');
   instructSendBtn.className = 'ai-toolbar-instruct-send';
-  instructSendBtn.innerHTML = 'Send';
   instructSendBtn.style.cssText = `
     padding: 6px 12px;
     font-size: 13px;
@@ -420,7 +424,6 @@ function createToolbarPanel(
 
   const instructCancelBtn = document.createElement('button');
   instructCancelBtn.className = 'ai-toolbar-instruct-cancel';
-  instructCancelBtn.innerHTML = 'Cancel';
   instructCancelBtn.style.cssText = `
     padding: 6px 10px;
     font-size: 12px;
@@ -434,8 +437,6 @@ function createToolbarPanel(
   const recentBtn = document.createElement('button');
   recentBtn.type = 'button';
   recentBtn.className = 'ai-toolbar-instruct-recent';
-  recentBtn.title = 'Recent instructions (↑ in an empty box)';
-  recentBtn.setAttribute('aria-label', 'Recent instructions');
   recentBtn.setAttribute('aria-haspopup', 'menu');
   recentBtn.setAttribute('aria-expanded', 'false');
   recentBtn.style.cssText = `
@@ -458,7 +459,6 @@ function createToolbarPanel(
   const recentMenu = document.createElement('div');
   recentMenu.className = 'ai-toolbar-recent-menu';
   recentMenu.setAttribute('role', 'menu');
-  recentMenu.setAttribute('aria-label', 'Recent instructions');
 
   // Append input elements to instruct container
   instructContainer.appendChild(instructInput);
@@ -488,7 +488,10 @@ function createToolbarPanel(
         const btn = document.createElement('button');
         btn.className = 'ai-toolbar-btn ai-toolbar-btn-instruct';
         btn.dataset.opId = def.id;
-        btn.innerHTML = `<span style="margin-right: 4px;">${def.icon}</span>${def.label}`;
+        const icon = document.createElement('span');
+        icon.style.marginRight = '4px';
+        icon.textContent = def.icon;
+        btn.append(icon, t(def.label));
         btn.style.cssText = `
           display: flex;
           align-items: center;
@@ -624,8 +627,8 @@ function createToolbarPanel(
     clearAllTimer = 0;
     if (!clearAllBtn) return;
     clearAllBtn.classList.remove('is-armed');
-    clearAllBtn.textContent = 'Clear all';
-    clearAllBtn.title = 'Clear all recent instructions';
+    clearAllBtn.textContent = t('Clear all');
+    clearAllBtn.title = t('Clear all recent instructions');
   }
 
   function closeRecentMenu() {
@@ -639,14 +642,14 @@ function createToolbarPanel(
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ai-toolbar-recent-clear';
-    btn.textContent = 'Clear all';
-    btn.title = 'Clear all recent instructions';
+    btn.textContent = t('Clear all');
+    btn.title = t('Clear all recent instructions');
     btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', () => {
       if (!btn.classList.contains('is-armed')) {
         btn.classList.add('is-armed');
-        btn.textContent = 'Confirm clear';
-        btn.title = 'Click again to clear all recent instructions';
+        btn.textContent = t('Confirm clear');
+        btn.title = t('Click again to clear all recent instructions');
         clearAllTimer = window.setTimeout(disarmClearAll, 4000);
         return;
       }
@@ -665,7 +668,7 @@ function createToolbarPanel(
     header.className = 'ai-toolbar-recent-header';
     const title = document.createElement('span');
     title.className = 'ai-toolbar-recent-title';
-    title.textContent = 'Recent instructions';
+    title.textContent = t('Recent instructions');
     disarmClearAll();
     clearAllBtn = createClearAllButton();
     header.append(title, clearAllBtn);
@@ -690,8 +693,8 @@ function createToolbarPanel(
       remove.type = 'button';
       remove.className = 'ai-toolbar-recent-remove';
       remove.textContent = '✕';
-      remove.title = 'Remove from recent';
-      remove.setAttribute('aria-label', `Remove "${prompt}" from recent instructions`);
+      remove.title = t('Remove from recent');
+      remove.setAttribute('aria-label', t('Remove "{prompt}" from recent instructions', { prompt }));
       remove.addEventListener('mousedown', (e) => e.preventDefault());
       remove.addEventListener('click', () => {
         forgetInstruction(prompt);
@@ -741,7 +744,6 @@ function createToolbarPanel(
   // Add "More" dropdown
   const moreBtn = document.createElement('button');
   moreBtn.className = 'ai-toolbar-btn-more';
-  moreBtn.innerHTML = '▼ More';
   moreBtn.style.cssText = `
     display: flex;
     align-items: center;
@@ -822,8 +824,6 @@ function createToolbarPanel(
   const searchBtn = document.createElement('button');
   searchBtn.className = 'ai-toolbar-btn-search';
   searchBtn.innerHTML = '🔍';
-  searchBtn.title = 'Search & Replace (Ctrl+F)';
-  searchBtn.setAttribute('aria-label', 'Search and replace');
   searchBtn.style.cssText = `
     display: flex;
     align-items: center;
@@ -888,7 +888,6 @@ function createToolbarPanel(
   const payloadBtn = document.createElement('button');
   payloadBtn.className = 'ai-toolbar-btn-payload';
   payloadBtn.innerHTML = '{ }';
-  payloadBtn.title = 'Preview AI request payload';
   payloadBtn.style.cssText = `
     display: flex;
     align-items: center;
@@ -923,11 +922,14 @@ function createToolbarPanel(
     utilitiesContainer.appendChild(payloadBtn);
   }
 
+  const utilityLabels: Array<() => void> = [];
   for (const action of toolbarActions) {
     const button = document.createElement('button');
     button.className = `ai-toolbar-btn-custom ai-toolbar-btn-custom-${action.id}`;
-    button.textContent = action.label;
-    button.title = action.title ?? action.label;
+    utilityLabels.push(() => {
+      button.textContent = t(action.label);
+      button.title = t(action.title ?? action.label);
+    });
     button.style.cssText = `
       display: flex;
       align-items: center;
@@ -955,19 +957,15 @@ function createToolbarPanel(
   }
 
   // Font size control (aA button with slider popup)
-  let fontSizeCleanup: (() => void) | undefined;
-  if (onFontSizeChange) {
-    const { button: fontSizeBtnContainer, cleanup } = createFontSizeControl(view, onFontSizeChange);
-    utilitiesContainer.appendChild(fontSizeBtnContainer);
-    nonPayloadUtilities.push({ el: fontSizeBtnContainer, showDisplay: '' });
-    fontSizeCleanup = cleanup;
+  const fontSizeControl = onFontSizeChange && createFontSizeControl(view, onFontSizeChange);
+  if (fontSizeControl) {
+    utilitiesContainer.appendChild(fontSizeControl.button);
+    nonPayloadUtilities.push({ el: fontSizeControl.button, showDisplay: '' });
   }
 
   // Abort button (shown during processing)
   const abortBtn = document.createElement('button');
   abortBtn.className = 'ai-toolbar-btn-abort';
-  abortBtn.innerHTML = '⏹ Stop';
-  abortBtn.title = 'Stop AI operation (Escape)';
   abortBtn.style.cssText = `
     display: none;
     align-items: center;
@@ -1020,7 +1018,6 @@ function createToolbarPanel(
   // Selection info
   const infoText = document.createElement('span');
   infoText.className = 'ai-toolbar-info';
-  infoText.textContent = 'Select text to use AI';
   infoText.style.cssText = `
     font-size: 12px;
     color: var(--ai-toolbar-text-muted);
@@ -1050,8 +1047,6 @@ function createToolbarPanel(
   resultHeader.appendChild(resultTitle);
 
   const cutOffNote = document.createElement('span');
-  cutOffNote.textContent = '⚠ Cut off at Max Tokens';
-  cutOffNote.title = 'The model hit the Max Tokens limit, so the text may end mid-sentence. Raise Max Tokens in the sampler settings and retry.';
   cutOffNote.style.cssText = `
     display: none;
     white-space: nowrap;
@@ -1076,16 +1071,12 @@ function createToolbarPanel(
   modelPill.pill.style.maxWidth = '200px';
   modelPill.pill.style.minWidth = '72px';
   const ttftPill = createStatPill(TIMER_ICON_PATHS, 'var(--ai-toolbar-text-muted)');
-  ttftPill.pill.title = 'Time to first token';
   ttftPill.pill.style.flexShrink = '0';
   const speedPill = createStatPill(GAUGE_ICON_PATHS, 'var(--ai-toolbar-text-muted)');
-  speedPill.pill.title = 'Speed, in estimated tokens per second';
   speedPill.pill.style.flexShrink = '0';
   resultMeta.append(modelPill.pill, ttftPill.pill, speedPill.pill);
 
   const errorRetryBtn = document.createElement('button');
-  errorRetryBtn.textContent = '↻ Retry';
-  errorRetryBtn.title = 'Run the same request again';
   errorRetryBtn.style.cssText = `
     display: none;
     margin-left: auto;
@@ -1106,7 +1097,6 @@ function createToolbarPanel(
 
   const resultCloseBtn = document.createElement('button');
   resultCloseBtn.innerHTML = '✕';
-  resultCloseBtn.title = 'Dismiss error (Escape)';
   resultCloseBtn.style.cssText = `
     display: none;
     padding: 2px 6px;
@@ -1156,7 +1146,7 @@ function createToolbarPanel(
       animation: ai-spin 1s linear infinite;
       flex-shrink: 0;
     "></div>
-    <span style="font-size: 12px; color: var(--ai-toolbar-text-muted);">Writing in editor…</span>
+    <span style="font-size: 12px; color: var(--ai-toolbar-text-muted);"></span>
     <style>
       @keyframes ai-spin {
         to { transform: rotate(360deg); }
@@ -1207,7 +1197,6 @@ function createToolbarPanel(
   reasoningChevron.appendChild(reasoningChevronPath);
   reasoningSummary.appendChild(reasoningChevron);
   const reasoningLabel = document.createElement('span');
-  reasoningLabel.textContent = 'Thinking';
   reasoningSummary.appendChild(reasoningLabel);
   reasoningFold.appendChild(reasoningSummary);
 
@@ -1245,8 +1234,6 @@ function createToolbarPanel(
   const modShortcutLabel = isMacPlatform ? '⌘' : 'Ctrl';
 
   const acceptBtn = document.createElement('button');
-  acceptBtn.innerHTML = '✓ Accept';
-  acceptBtn.title = `Accept (${modShortcutLabel}+Enter)`;
   acceptBtn.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
   acceptBtn.style.cssText = `
     flex: 1;
@@ -1272,8 +1259,6 @@ function createToolbarPanel(
   actionButtons.appendChild(acceptBtn);
 
   const rejectBtn = document.createElement('button');
-  rejectBtn.innerHTML = '✕ Reject';
-  rejectBtn.title = 'Reject (Escape)';
   rejectBtn.setAttribute('aria-keyshortcuts', 'Escape');
   rejectBtn.style.cssText = `
     flex: 1;
@@ -1298,8 +1283,6 @@ function createToolbarPanel(
   actionButtons.appendChild(rejectBtn);
 
   const retryBtn = document.createElement('button');
-  retryBtn.textContent = '↻ Retry';
-  retryBtn.title = 'Discard this result and run the same request again';
   retryBtn.style.cssText = `
     flex: 0 0 auto;
     padding: 8px 12px;
@@ -1449,17 +1432,17 @@ function createToolbarPanel(
     resultContainer.style.display = 'flex';
 
     // Update title / one-line status
-    const opLabel = state.currentOperation
-      ? toolbarButtonLabel(state.currentOperation, toolbarConfig.customOps)
-      : 'AI Result';
+    const operation = state.currentOperation;
+    const label = operation ? toolbarButtonLabel(operation, toolbarConfig.customOps) : 'AI Result';
+    const opLabel = !operation || isBuiltinOperation(operation) ? t(label) : label;
     if (state.error) {
       resultTitle.textContent = opLabel;
     } else if (state.isStreaming) {
-      resultTitle.textContent = `${opLabel} · streaming…`;
+      resultTitle.textContent = t('{operation} · streaming…', { operation: opLabel });
     } else if (state.isProcessing) {
-      resultTitle.textContent = `${opLabel} · working…`;
+      resultTitle.textContent = t('{operation} · working…', { operation: opLabel });
     } else if (state.aiResult) {
-      resultTitle.textContent = `${opLabel} · ready`;
+      resultTitle.textContent = t('{operation} · ready', { operation: opLabel });
     } else {
       resultTitle.textContent = opLabel;
     }
@@ -1467,7 +1450,7 @@ function createToolbarPanel(
     // Error display
     if (state.error) {
       errorDisplay.style.display = 'block';
-      errorDisplay.textContent = state.error;
+      errorDisplay.textContent = t(state.error);
       processingIndicator.style.display = 'none';
       reasoningFold.style.display = 'none';
       reasoningText.textContent = '';
@@ -1508,7 +1491,9 @@ function createToolbarPanel(
     const modelId = s?.modelId?.trim();
     if (modelId) {
       modelPill.label.textContent = shortModelName(modelId);
-      modelPill.pill.title = s!.providerId ? `Model: ${modelId}\nProvider: ${s!.providerId}` : `Model: ${modelId}`;
+      modelPill.pill.title = s!.providerId
+        ? `${t('Model: {modelId}', { modelId })}\n${t('Provider: {providerId}', { providerId: s!.providerId })}`
+        : t('Model: {modelId}', { modelId });
     }
     modelPill.pill.style.display = modelId ? 'inline-flex' : 'none';
     const ttft = s?.ttft;
@@ -1535,16 +1520,16 @@ function createToolbarPanel(
 
   // The Send label names what Custom will do: rewrite the selection or insert at the cursor
   function syncInstructTarget(warning: string | null) {
-    const label = currentSelection ? 'Rewrite' : 'Insert';
+    const label = t(currentSelection ? 'Rewrite' : 'Insert');
     if (instructSendBtn.textContent !== label) instructSendBtn.textContent = label;
     instructSendBtn.title = warning
       ? warning.replace(/^⚠️\s*/, '')
       : currentSelection
-        ? `Rewrite the ${selectedText.length} selected characters with this instruction (Enter)`
-        : 'Nothing is selected, so the AI writes new text at the cursor (Enter)';
+        ? t('Rewrite the {count} selected characters with this instruction (Enter)', { count: selectedText.length })
+        : t('Nothing is selected, so the AI writes new text at the cursor (Enter)');
     instructInput.placeholder = currentSelection
-      ? 'How should the selected text change?'
-      : 'What should I write at the cursor?';
+      ? t('How should the selected text change?')
+      : t('What should I write at the cursor?');
     instructSendBtn.style.opacity = warning ? '0.5' : '';
     instructSendBtn.style.pointerEvents = warning ? 'none' : '';
   }
@@ -1568,13 +1553,13 @@ function createToolbarPanel(
     const limit = Math.max(0, currentSampler.contextLength - currentSampler.maxTokens - SAFETY_MARGIN);
     let warning: string | null = null;
     if (currentSampler.maxTokens >= currentSampler.contextLength) {
-      warning = '⚠️ Please adjust Max Tokens to be less than Context Length';
+      warning = `⚠️ ${t('Please adjust Max Tokens to be less than Context Length')}`;
     } else if (limit <= 0) {
-      warning = '⚠️ AI needs a larger context window';
+      warning = `⚠️ ${t('AI needs a larger context window')}`;
     } else if (hasSelection) {
       const estimatedTokens = AIService.estimateTokens(selectedText);
       if (estimatedTokens > limit) {
-        warning = `⚠️ Selection is too long (${estimatedTokens}/${limit} tokens)`;
+        warning = `⚠️ ${t('Selection is too long ({estimatedTokens}/{limit} tokens)', { estimatedTokens, limit })}`;
       }
     }
 
@@ -1585,7 +1570,7 @@ function createToolbarPanel(
       infoText.classList.add('warning');
       hasSelection = false;
     } else {
-      infoText.textContent = hasSelection ? `${selectedText.length} chars selected` : 'Select text to use AI';
+      infoText.textContent = hasSelection ? t('{count} chars selected', { count: selectedText.length }) : t('Select text to use AI');
       infoText.style.color = 'var(--ai-toolbar-text-muted)';
       infoText.classList.remove('warning');
     }
@@ -1731,7 +1716,39 @@ function createToolbarPanel(
     }
   };
 
+  function refreshLabels() {
+    instructCancelBtn.textContent = t('Cancel');
+    recentBtn.title = t('Recent instructions (↑ in an empty box)');
+    recentBtn.setAttribute('aria-label', t('Recent instructions'));
+    recentMenu.setAttribute('aria-label', t('Recent instructions'));
+    moreBtn.textContent = `▼ ${t('More')}`;
+    searchBtn.title = t('Search & Replace (Ctrl+F)');
+    searchBtn.setAttribute('aria-label', t('Search and replace'));
+    payloadBtn.title = t('Preview AI request payload');
+    abortBtn.textContent = `⏹ ${t('Stop')}`;
+    abortBtn.title = t('Stop AI operation (Escape)');
+    cutOffNote.textContent = t('⚠ Cut off at Max Tokens');
+    cutOffNote.title = t('The model hit the Max Tokens limit, so the text may end mid-sentence. Raise Max Tokens in the sampler settings and retry.');
+    ttftPill.pill.title = t('Time to first token');
+    speedPill.pill.title = t('Speed, in estimated tokens per second');
+    errorRetryBtn.textContent = t('↻ Retry');
+    errorRetryBtn.title = t('Run the same request again');
+    resultCloseBtn.title = t('Dismiss error (Escape)');
+    processingIndicator.querySelector('span')!.textContent = t('Writing in editor…');
+    reasoningLabel.textContent = t('Thinking');
+    acceptBtn.textContent = `✓ ${t('Accept')}`;
+    acceptBtn.title = t('Accept ({mod}+Enter)', { mod: modShortcutLabel });
+    rejectBtn.textContent = `✕ ${t('Reject')}`;
+    rejectBtn.title = t('Reject (Escape)');
+    retryBtn.textContent = t('↻ Retry');
+    retryBtn.title = t('Discard this result and run the same request again');
+    for (const refresh of utilityLabels) refresh();
+    fontSizeControl?.refreshLabels();
+    if (recentMenu.style.display === 'flex') openRecentMenu();
+  }
+
   // Initial state
+  refreshLabels();
   updateState();
   // Defer first overflow pass until the panel is attached and measurable
   requestAnimationFrame(() => relayoutToolbar());
@@ -1747,7 +1764,16 @@ function createToolbarPanel(
   const panelInstance = {
     dom,
     top: true,
-    update: updateState,
+    update(update: ViewUpdate) {
+      const localeChanged = update.startState.facet(editorTranslation) !== update.state.facet(editorTranslation);
+      if (localeChanged) {
+        refreshLabels();
+        buildToolbarButtons();
+        updateResultDisplay();
+      }
+      updateState();
+      if (localeChanged) relayoutToolbar();
+    },
     updateState,
     updateAIState,
     updateSampler: (s: SamplerSettings) => {
@@ -1783,9 +1809,7 @@ function createToolbarPanel(
       // Break the dom -> panel -> view retain cycle so a lingering dom
       // reference cannot keep the EditorView (and its listeners) alive.
       (dom as unknown as { __panel?: unknown }).__panel = undefined;
-      if (fontSizeCleanup) {
-        fontSizeCleanup();
-      }
+      fontSizeControl?.cleanup();
     },
   };
 

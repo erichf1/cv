@@ -23,6 +23,14 @@ const TOOL_NAMES = [
 ] as const;
 
 describe('buildLorebookAgentSystemPrompt', () => {
+  it('uses Korean authoring rules with functional trigger and tool identifiers', () => {
+    const prompt = buildLorebookAgentSystemPrompt(['Keys: oak'], [], 'ko');
+    expect(prompt).toContain('## Card Target Language');
+    expect(prompt).toContain('한국어 또는 영어');
+    expect(prompt).toContain('test_keys');
+    expect(prompt).toContain('Keys: oak');
+  });
+
   it('teaches native functions', () => {
     const prompt = buildLorebookAgentSystemPrompt([]);
     expect(prompt).toContain('provided functions');

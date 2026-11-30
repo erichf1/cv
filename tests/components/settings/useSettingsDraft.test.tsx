@@ -159,6 +159,26 @@ describe('useSettingsDraft', () => {
       expect(hook.result.current.isDirty).toBe(false);
     });
 
+    it('autosaves the UI setting independently of the card target', async () => {
+      const hook = await loaded();
+      expect(hook.result.current.draft.uiLanguage).toBe('auto');
+      expect(hook.result.current.draft.ai.cardTargetLanguage).toBe('en');
+
+      act(() => hook.result.current.setDraft((draft) => ({
+        ...draft,
+        uiLanguage: 'en',
+        ai: { ...draft.ai, cardTargetLanguage: 'ko' },
+      })));
+      await act(async () => {
+        await hook.result.current.flush();
+      });
+
+      expect(characterSettingsService.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ ui: expect.objectContaining({ language: 'en' }) }),
+      );
+      expect(vi.mocked(characterSettingsService.saveAllAISettings).mock.calls[0][0].cardTargetLanguage).toBe('ko');
+    });
+
     it('loads agent edits off by default and saves the toggle', async () => {
       const hook = await loaded();
       expect(hook.result.current.draft.agentKeepEdits).toBe(false);

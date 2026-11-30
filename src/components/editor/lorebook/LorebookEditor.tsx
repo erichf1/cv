@@ -55,6 +55,7 @@ import {
   normalizeCharacterBook,
   sanitizeLorebookFilename,
 } from './utils';
+import { useLocale } from '../../../i18n';
 
 export type { LorebookEditorProps } from './types';
 
@@ -83,6 +84,7 @@ function LorebookEditorInner({
   attachment,
   focusEntry,
 }: LorebookEditorProps): React.ReactElement {
+  const { t } = useLocale();
   const normalizedPropLorebook = useMemo(
     () => normalizeCharacterBook(lorebook),
     [lorebook],
@@ -437,10 +439,10 @@ function LorebookEditorInner({
                   <Settings className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 text-left">
-                  <p className="text-sm font-semibold text-fg">Lorebook</p>
+                  <p className="text-sm font-semibold text-fg">{t('Lorebook')}</p>
                   <p className="text-xs font-normal text-fg-muted">
                     {entries.length} entr{entries.length === 1 ? 'y' : 'ies'}
-                    {isBookSettingsOpen ? '' : ' · Settings'}
+                    {isBookSettingsOpen ? '' : t(' · Settings')}
                   </p>
                 </div>
               </div>
@@ -460,26 +462,26 @@ function LorebookEditorInner({
           {isBookSettingsOpen && (
             <div className="max-h-[min(40vh,16rem)] space-y-3 overflow-y-auto overscroll-contain px-3 pb-3 [-webkit-overflow-scrolling:touch]">
               <div>
-                <label className="mb-1 block text-xs font-medium text-fg-muted">Book Name</label>
+                <label className="mb-1 block text-xs font-medium text-fg-muted">{t('Book Name')}</label>
                 <input
                   type="text"
                   value={bookName}
                   onChange={(e) =>
                     persistLorebook(buildUpdatedLorebook(entries, e.target.value, bookDescription))
                   }
-                  placeholder="Character Lorebook"
+                  placeholder={t('Character Lorebook')}
                   className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-fg placeholder:text-fg-subtle outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-fg-muted">Description</label>
+                <label className="mb-1 block text-xs font-medium text-fg-muted">{t('Description')}</label>
                 <input
                   type="text"
                   value={bookDescription}
                   onChange={(e) =>
                     persistLorebook(buildUpdatedLorebook(entries, bookName, e.target.value))
                   }
-                  placeholder="Brief description"
+                  placeholder={t('Brief description')}
                   className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-fg placeholder:text-fg-subtle outline-none focus:ring-2 focus:ring-accent/20"
                 />
               </div>
@@ -489,7 +491,7 @@ function LorebookEditorInner({
                     help={FIELD_HELP.scanDepth}
                     className="mb-1 flex items-center gap-1 text-xs font-medium normal-case tracking-normal text-fg-muted"
                   >
-                    Scan Depth
+                    {t('Scan Depth')}
                   </FieldLabel>
                   <input
                     type="number"
@@ -512,7 +514,7 @@ function LorebookEditorInner({
                     help={FIELD_HELP.tokenBudget}
                     className="mb-1 flex items-center gap-1 text-xs font-medium normal-case tracking-normal text-fg-muted"
                   >
-                    Token Budget
+                    {t('Token Budget')}
                   </FieldLabel>
                   <input
                     type="number"
@@ -545,10 +547,10 @@ function LorebookEditorInner({
                     }
                     className="h-3.5 w-3.5 rounded border-border-strong text-accent focus:ring-accent"
                   />
-                  Recursive scanning
+                  {t('Recursive scanning')}
                   <FieldInfoTip
                     text={FIELD_HELP.recursiveScanning}
-                    label="About Recursive scanning"
+                    label={t('About Recursive scanning')}
                   />
                 </label>
                 {entries.length > 0 && (
@@ -556,10 +558,10 @@ function LorebookEditorInner({
                     type="button"
                     onClick={() => handleOpenRecursionMap()}
                     className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg touch-manipulation"
-                    title="Open whole-book recursion map"
+                    title={t('Open whole-book recursion map')}
                   >
                     <GitFork className="h-3.5 w-3.5" />
-                    Map
+                    {t('Map')}
                   </button>
                 )}
               </div>
@@ -585,7 +587,7 @@ function LorebookEditorInner({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={`Search ${entries.length} entries...`}
+                    placeholder={t('Search {length} entries...', { length: entries.length })}
                     className="w-full rounded-lg border border-border bg-surface py-2 pl-8 pr-7 text-xs text-fg placeholder:text-fg-subtle outline-none focus:ring-2 focus:ring-accent/20"
                   />
                   {searchQuery && (
@@ -600,7 +602,7 @@ function LorebookEditorInner({
                 </div>
                 {searchQuery && (
                   <p className="text-[11px] text-fg-muted">
-                    {filteredEntries.length} of {entries.length} entries
+                    {filteredEntries.length}{' '}{t('of')}{' '}{entries.length}{' '}{t('entries')}
                   </p>
                 )}
               </>
@@ -611,28 +613,28 @@ function LorebookEditorInner({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
-                        AI context
+                        {t('AI context')}
                       </p>
-                      <FieldInfoTip text={FIELD_HELP.aiContext} label="About AI context" />
+                      <FieldInfoTip text={FIELD_HELP.aiContext} label={t('About AI context')} />
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
                         onClick={handleEnableAllContext}
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-fg-muted transition-colors hover:bg-hover hover:text-fg touch-manipulation"
-                        title="Include all entries in AI context"
+                        title={t('Include all entries in AI context')}
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        All
+                        {t('All')}
                       </button>
                       <button
                         type="button"
                         onClick={handleDisableAllContext}
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-fg-muted transition-colors hover:bg-hover hover:text-fg touch-manipulation"
-                        title="Exclude all entries from AI context"
+                        title={t('Exclude all entries from AI context')}
                       >
                         <EyeOff className="h-3.5 w-3.5" />
-                        None
+                        {t('None')}
                       </button>
                     </div>
                   </div>
@@ -640,8 +642,8 @@ function LorebookEditorInner({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="text-fg-muted">
-                        {contextSummary.included} of {entries.length} entries
-                        {customContextTokens > 0 ? ' + custom' : ''}
+                        {contextSummary.included}{' '}{t('of')}{' '}{entries.length}{' '}{t('entries')}
+                        {customContextTokens > 0 ? t(' + custom') : ''}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className={`font-medium tabular-nums ${usageColorClass}`}>
@@ -650,11 +652,11 @@ function LorebookEditorInner({
                         </span>
                         <FieldInfoTip
                           side="left"
-                          label="About token usage"
+                          label={t('About token usage')}
                           text={`Token estimate uses bytes ÷ ${BYTES_PER_TOKEN} (rounded up) for included entries${customContext ? ' and custom context' : ''}. Limit uses the book token budget when set, otherwise sampler context length.`}
                         />
                         {contextSummary.status === 'danger' && (
-                          <span className="flex items-center text-danger" title="Near or over limit">
+                          <span className="flex items-center text-danger" title={t('Near or over limit')}>
                             <AlertCircle className="h-3.5 w-3.5" />
                           </span>
                         )}
@@ -692,14 +694,14 @@ function LorebookEditorInner({
           {entries.length === 0 ? (
             <div className="flex h-full min-h-40 flex-col items-center justify-center px-4 py-10 text-center text-fg-subtle">
               <Book className="mb-3 h-10 w-10 opacity-40" />
-              <p className="text-sm font-medium text-fg-muted">No entries yet</p>
-              <p className="mt-1 text-xs">Add lore entries to build this book.</p>
+              <p className="text-sm font-medium text-fg-muted">{t('No entries yet')}</p>
+              <p className="mt-1 text-xs">{t('Add lore entries to build this book.')}</p>
             </div>
           ) : filteredEntries.length === 0 ? (
             <div className="flex h-full min-h-32 flex-col items-center justify-center px-4 py-10 text-center text-fg-subtle">
               <Search className="mb-3 h-10 w-10 opacity-40" />
-              <p className="text-sm font-medium text-fg-muted">No entries match</p>
-              <p className="mt-1 text-xs">Try a different search term.</p>
+              <p className="text-sm font-medium text-fg-muted">{t('No entries match')}</p>
+              <p className="mt-1 text-xs">{t('Try a different search term.')}</p>
             </div>
           ) : (
             filteredEntries.map((entry) => {
@@ -729,10 +731,10 @@ function LorebookEditorInner({
               onClick={handleExport}
               disabled={entries.length === 0}
               className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 touch-manipulation"
-              title="Export lorebook to JSON file"
+              title={t('Export lorebook to JSON file')}
             >
               <Download className="h-4 w-4" />
-              <span className="hidden sm:inline">Export</span>
+              <span className="hidden sm:inline">{t('Export')}</span>
             </button>
             <button
               type="button"
@@ -740,8 +742,8 @@ function LorebookEditorInner({
               className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong bg-surface px-2.5 py-2 text-sm font-medium text-fg-muted transition-colors hover:border-accent/50 hover:bg-accent-soft hover:text-accent touch-manipulation"
             >
               <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">New Entry</span>
-              <span className="sm:hidden">New</span>
+              <span className="hidden sm:inline">{t('New Entry')}</span>
+              <span className="sm:hidden">{t('New')}</span>
             </button>
           </div>
         </div>
@@ -760,8 +762,8 @@ function LorebookEditorInner({
                 type="button"
                 onClick={() => setIsMobileViewOpen(false)}
                 className="inline-flex items-center justify-center rounded-lg p-2 text-fg-muted transition-colors hover:bg-hover hover:text-fg md:hidden touch-manipulation"
-                aria-label="Back to entry list"
-                title="Back to entry list"
+                aria-label={t('Back to entry list')}
+                title={t('Back to entry list')}
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -772,13 +774,13 @@ function LorebookEditorInner({
                   onChange={(e) =>
                     handleEntryPersistUpdate({ ...selectedEntry, comment: e.target.value })
                   }
-                  placeholder={selectedEntry.name || `Entry #${selectedEntry.id}`}
-                  aria-label="Entry title"
+                  placeholder={selectedEntry.name || t('Entry #{id}', { id: selectedEntry.id })}
+                  aria-label={t('Entry title')}
                   className="w-full min-w-0 truncate bg-transparent text-sm font-semibold text-fg outline-none placeholder:text-fg-subtle focus:ring-0"
                 />
                 {selectedEntryTokenCount !== null && (
                   <p className="text-xs text-fg-muted kb-open:hidden">
-                    {selectedEntryTokenCount.toLocaleString()} tokens
+                    {selectedEntryTokenCount.toLocaleString()}{' '}{t('tokens')}
                   </p>
                 )}
               </div>
@@ -794,15 +796,15 @@ function LorebookEditorInner({
                   }`}
                   aria-expanded={isOptionsOpen}
                   aria-controls="lorebook-entry-options"
-                  aria-label="Entry options"
-                  title="Entry options"
+                  aria-label={t('Entry options')}
+                  title={t('Entry options')}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">Options</span>
+                  <span className="hidden md:inline">{t('Options')}</span>
                   {!isOptionsOpen && hasNonDefaultOptions(selectedEntry) ? (
                     <span
                       className="h-1.5 w-1.5 rounded-full bg-accent"
-                      aria-label="Non-default options"
+                      aria-label={t('Non-default options')}
                     />
                   ) : null}
                 </button>
@@ -810,21 +812,21 @@ function LorebookEditorInner({
                   type="button"
                   onClick={() => handleDuplicateEntry(safeSelectedIndex)}
                   className="inline-flex shrink-0 items-center justify-center gap-0 rounded-lg border p-2 text-xs font-medium text-fg-muted transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent touch-manipulation md:gap-1.5 md:px-2.5 md:py-1.5"
-                  aria-label="Duplicate entry"
-                  title="Duplicate entry"
+                  aria-label={t('Duplicate entry')}
+                  title={t('Duplicate entry')}
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">Duplicate</span>
+                  <span className="hidden md:inline">{t('Duplicate')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDeleteEntry(safeSelectedIndex)}
                   className="inline-flex shrink-0 items-center justify-center gap-0 rounded-lg border p-2 text-xs font-medium text-fg-muted transition-colors hover:border-danger/40 hover:bg-danger-soft hover:text-danger touch-manipulation md:gap-1.5 md:px-2.5 md:py-1.5"
-                  aria-label="Delete entry"
-                  title="Delete entry"
+                  aria-label={t('Delete entry')}
+                  title={t('Delete entry')}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">Delete</span>
+                  <span className="hidden md:inline">{t('Delete')}</span>
                 </button>
               </div>
             </div>
@@ -862,8 +864,8 @@ function LorebookEditorInner({
             <div className="flex min-h-0 flex-1 items-center justify-center text-fg-subtle">
               <div className="px-6 text-center">
                 <Book className="mx-auto mb-3 h-12 w-12 opacity-40" />
-                <p className="text-sm font-medium text-fg-muted">Select an entry to edit</p>
-                <p className="mt-1 text-xs">Or create a new one to get started</p>
+                <p className="text-sm font-medium text-fg-muted">{t('Select an entry to edit')}</p>
+                <p className="mt-1 text-xs">{t('Or create a new one to get started')}</p>
               </div>
             </div>
           </div>
@@ -885,7 +887,7 @@ function LorebookEditorInner({
 
       <ConfirmDeleteDialog
         open={pendingDeleteId !== null}
-        title="Delete lorebook entry?"
+        title={t('Delete lorebook entry?')}
         message={
           (() => {
             const pending = pendingDeleteId !== null ? entries.find((entry) => entry.id === pendingDeleteId) : undefined;
@@ -899,7 +901,7 @@ function LorebookEditorInner({
       />
       <ConfirmDialog
         open={pendingDuplicateId !== null}
-        title="Duplicate lorebook entry?"
+        title={t('Duplicate lorebook entry?')}
         message={
           (() => {
             const pending = pendingDuplicateId !== null ? entries.find((entry) => entry.id === pendingDuplicateId) : undefined;
@@ -909,7 +911,7 @@ function LorebookEditorInner({
               : 'A copy will be created with the next available entry ID.';
           })()
         }
-        confirmLabel="Duplicate"
+        confirmLabel={t('Duplicate')}
         onConfirm={handleConfirmDuplicateEntry}
         onCancel={() => setPendingDuplicateId(null)}
       />

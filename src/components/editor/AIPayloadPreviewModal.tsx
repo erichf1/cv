@@ -9,6 +9,7 @@ import { Braces, Check, Copy, MessageSquareText, X } from 'lucide-react';
 import type { AIOperation, ToolbarConfig } from '../../db/characterTypes';
 import { resolveToolbarButtons } from '../../services/toolbarConfig';
 import type { AIRequestPreview } from '../../services/AIService';
+import { useLocale } from '../../i18n';
 
 function formatTokenCount(n: number): string {
   if (n < 1000) return `~${n}`;
@@ -77,6 +78,7 @@ function AIPayloadPreviewModalBody({
     instruction?: string
   ) => AIRequestPreview | null | Promise<AIRequestPreview | null>;
 }): React.ReactElement {
+  const { t } = useLocale();
   const [operation, setOperation] = useState<AIOperation>(initialOperation);
   const [instruction, setInstruction] = useState(initialInstruction);
   const [copied, setCopied] = useState(false);
@@ -167,10 +169,10 @@ function AIPayloadPreviewModalBody({
           </div>
           <div className="min-w-0">
             <h3 id="ai-payload-preview-title" className="text-base font-semibold tracking-tight text-fg sm:text-lg">
-              AI request preview
+              {t('AI request preview')}
             </h3>
             <p className="mt-0.5 text-xs leading-relaxed text-fg-muted sm:text-sm">
-              First attempt only. Nothing is sent. Optional params may still be dropped if the provider rejects them.
+              {t('First attempt only. Nothing is sent. Optional params may still be dropped if the provider rejects them.')}
             </p>
           </div>
         </div>
@@ -178,7 +180,7 @@ function AIPayloadPreviewModalBody({
           type="button"
           onClick={onClose}
           className="rounded-lg border border-border bg-surface p-2 text-fg-muted transition-colors hover:bg-hover hover:text-fg"
-          title="Close"
+          title={t('Close')}
         >
           <X className="h-4 w-4" />
         </button>
@@ -188,7 +190,7 @@ function AIPayloadPreviewModalBody({
       <div className="shrink-0 space-y-3 border-b border-border px-5 py-4 sm:px-6">
         <div>
           <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-            Operation
+            {t('Operation')}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {operationOptions.map((op) => {
@@ -214,13 +216,13 @@ function AIPayloadPreviewModalBody({
         {operation === 'instruct' && (
           <label className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-              Instruction
+              {t('Instruction')}
             </span>
             <textarea
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               rows={2}
-              placeholder="What should the model do with the selection?"
+              placeholder={t('What should the model do with the selection?')}
               className="resize-y rounded-xl border border-border bg-bg px-3 py-2.5 text-sm text-fg placeholder:text-fg-subtle outline-none focus:border-border-strong focus:ring-2 focus:ring-accent/20"
             />
           </label>
@@ -238,17 +240,17 @@ function AIPayloadPreviewModalBody({
             )}
             <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[11px] text-fg-muted">
               <MessageSquareText className="h-3 w-3 shrink-0 opacity-70" />
-              {messageCount} message{messageCount === 1 ? '' : 's'}
+              {messageCount}{' '}{t('message')}{messageCount === 1 ? '' : 's'}
             </span>
             <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[11px] text-fg-muted">
-              {formatTokenCount(preview.estimatedInputTokens)} input tokens
+              {formatTokenCount(preview.estimatedInputTokens)}{' '}{t('input tokens')}
             </span>
             <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[11px] text-fg-muted">
-              {selectedText.length.toLocaleString()} chars selected
+              {selectedText.length.toLocaleString()}{' '}{t('chars selected')}
             </span>
             {preview.body.stream ? (
               <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent">
-                streaming
+                {t('streaming')}
               </span>
             ) : (
               <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[11px] text-fg-muted">
@@ -273,7 +275,7 @@ function AIPayloadPreviewModalBody({
       <div className="flex min-h-0 flex-1 flex-col bg-muted/20 p-4 sm:p-5">
         <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-            Request body
+            {t('Request body')}
           </span>
           <button
             type="button"
@@ -288,12 +290,12 @@ function AIPayloadPreviewModalBody({
             {copied ? (
               <>
                 <Check className="h-3.5 w-3.5" />
-                Copied
+                {t('Copied')}
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                Copy JSON
+                {t('Copy JSON')}
               </>
             )}
           </button>
@@ -304,13 +306,13 @@ function AIPayloadPreviewModalBody({
             <div>
               <p className="text-sm font-medium text-fg">{previewError}</p>
               <p className="mt-1 text-xs text-fg-muted">
-                Custom ops need an instruction before a request body can be built.
+                {t('Custom ops need an instruction before a request body can be built.')}
               </p>
             </div>
           </div>
         ) : previewBusy ? (
           <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border bg-surface px-6 py-10 text-center text-sm text-fg-muted">
-            Building request preview…
+            {t('Building request preview…')}
           </div>
         ) : preview ? (
           <pre className="min-h-0 flex-1 overflow-auto rounded-xl border border-border bg-bg p-4 font-mono text-[12px] leading-relaxed text-fg shadow-inner whitespace-pre-wrap wrap-break-word sm:p-5 sm:text-[13px]">
@@ -318,7 +320,7 @@ function AIPayloadPreviewModalBody({
           </pre>
         ) : (
           <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border bg-surface px-6 py-10 text-center text-sm text-fg-muted">
-            Could not build request preview.
+            {t('Could not build request preview.')}
           </div>
         )}
       </div>

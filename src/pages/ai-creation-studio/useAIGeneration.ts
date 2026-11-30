@@ -5,29 +5,19 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { AIService, AIError } from '../../services/AIService';
+import { createProviderSessionId, isOpenCodeGoBaseUrl } from '../../services/providers';
 import { characterSettingsService } from '../../services/CharacterSettingsService';
-import type { AIConfig, SamplerSettings, StudioPrompts, StudioSettings } from '../../db/characterTypes';
+import type { StudioPrompts, StudioSettings } from '../../db/characterTypes';
 import { DEFAULT_STUDIO_SETTINGS, normalizeStudioSettings } from '../../db/characterTypes';
 import type { CharacterSpec } from '../../db/characterTypes';
+import { DEFAULT_CARD_TARGET_LANGUAGE, normalizeCardTargetLanguage, type Language } from '../../i18n/languages';
 import type { GenerationField, GenerationState } from './types';
 import type { GenerationStyleTags } from './tags/tagData';
-import {
-  buildDescriptionStyleInstructions,
-  buildRevisionBlock,
-  replaceNameWithCharMacro,
-  buildGenerationStyleInstructions,
-  buildNarrationFormatInstruction,
-  renderStudioTemplate,
-} from './generationPrompts';
+import { buildStudioMessages, replaceNameWithCharMacro } from './generationPrompts';
 
 interface Revision {
   previous?: string;
   note: string;
-}
-
-interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
 }
 
 const FIELD_ORDER: GenerationField[] = ['name', 'description', 'first_mes', 'mes_example'];
@@ -72,6 +62,8 @@ export interface UseAIGenerationResult {
   concept: string;
   generationTags: GenerationStyleTags;
   enabledFields: StudioSettings['enabledFields'];
+  cardTargetLanguage: Language;
+  setCardTargetLanguage: (language: Language) => void;
   start: (concept: string, tags: GenerationStyleTags) => Promise<void>;
   abort: () => void;
   retryField: (field: GenerationField) => Promise<void>;
@@ -91,14 +83,18 @@ export function useAIGeneration(): UseAIGenerationResult {
   const [enabledFields, setEnabledFields] = useState<StudioSettings['enabledFields']>(
     DEFAULT_STUDIO_SETTINGS.enabledFields
   );
+  const [savedCardLanguage, setSavedCardLanguage] = useState<Language>(DEFAULT_CARD_TARGET_LANGUAGE);
+  const [studioCardLanguage, setStudioCardLanguage] = useState<Language>();
   const generationTagsRef = useRef<GenerationStyleTags>({ perspective: null, tense: null });
   const enabledFieldsRef = useRef<StudioSettings['enabledFields']>(DEFAULT_STUDIO_SETTINGS.enabledFields);
   const studioPromptsRef = useRef<StudioPrompts>({ ...DEFAULT_STUDIO_SETTINGS.prompts });
+  const studioCardLanguageRef = useRef<Language | undefined>(undefined);
+  const generationLanguageRef = useRef<Language>(DEFAULT_CARD_TARGET_LANGUAGE);
 
   const aiServiceRef = useRef<AIService | null>(null);
+  const providerSessionIdRef = useRef<string | undefined>(undefined);
   const inFlightServiceRef = useRef<AIService | null>(null);
   const currentFieldRef = useRef<GenerationField | null>(null);
-  const configRef = useRef<{ config: AIConfig; sampler: SamplerSettings } | null>(null);
   const stateRef = useRef<GenerationState>(state);
   const isAbortedRef = useRef<boolean>(false);
   const mountedRef = useRef(true);
@@ -106,6 +102,11 @@ export function useAIGeneration(): UseAIGenerationResult {
   const runDataRef = useRef<Partial<CharacterSpec> | null>(null);
   const regenerateBackupRef = useRef<RegenerateBackup | null>(null);
   stateRef.current = state;
+
+  const setCardTargetLanguage = useCallback((language: Language) => {
+    studioCardLanguageRef.current = language;
+    setStudioCardLanguage(language);
+  }, []);
 
   /** Cancel any in-flight request on the AIService and mark the current run as aborted. */
   const abortCurrent = useCallback(() => {
@@ -124,7 +125,7 @@ export function useAIGeneration(): UseAIGenerationResult {
     }
   }, []);
 
-  const loadConfig = useCallback(async (): Promise<boolean> => {
+  const loadConfig = useCallback(async (forGeneration = false): Promise<boolean> => {
     const loadId = ++loadIdRef.current;
     try {
       const [config, sampler, studio] = await Promise.all([
@@ -139,6 +140,11 @@ export function useAIGeneration(): UseAIGenerationResult {
       enabledFieldsRef.current = normalizedStudio.enabledFields;
       setEnabledFields(normalizedStudio.enabledFields);
       studioPromptsRef.current = normalizedStudio.prompts;
+      const savedLanguage = normalizeCardTargetLanguage(config.cardTargetLanguage);
+      setSavedCardLanguage(savedLanguage);
+      if (forGeneration) {
+        generationLanguageRef.current = studioCardLanguageRef.current ?? savedLanguage;
+      }
 
       const currentField = currentFieldRef.current;
       if (currentField && !isEnabledField(enabledFieldsRef.current, currentField)) {
@@ -149,10 +155,16 @@ export function useAIGeneration(): UseAIGenerationResult {
       setIsConfigured(hasConfig);
 
       if (hasConfig) {
-        configRef.current = { config, sampler };
-        adoptAIService(new AIService(config, sampler));
+        adoptAIService(new AIService(
+          config,
+          sampler,
+          undefined,
+          undefined,
+          isOpenCodeGoBaseUrl(config.baseUrl)
+            ? (providerSessionIdRef.current ??= createProviderSessionId())
+            : undefined,
+        ));
       } else {
-        configRef.current = null;
         adoptAIService(null);
       }
 
@@ -182,59 +194,6 @@ export function useAIGeneration(): UseAIGenerationResult {
     };
   }, [loadConfig, abortCurrent]);
 
-  const buildMessages = useCallback(
-    (
-      field: GenerationField,
-      concept: string,
-      data: Partial<CharacterSpec>,
-      revision?: Revision
-    ): ChatMessage[] => {
-      const prompts = studioPromptsRef.current;
-      const systemPrompt: ChatMessage = { role: 'system', content: prompts.system };
-      const { perspective, tense } = generationTagsRef.current;
-      const styleBlock = buildGenerationStyleInstructions(perspective, tense);
-      const descriptionStyleBlock = buildDescriptionStyleInstructions(perspective, tense);
-      const narrationRule = buildNarrationFormatInstruction(perspective);
-      const name = data.name || '';
-      const description = data.description || '';
-      let userPrompt: string;
-
-      switch (field) {
-        case 'name':
-          userPrompt = renderStudioTemplate(prompts.name, { concept });
-          break;
-        case 'description':
-          userPrompt = renderStudioTemplate(prompts.description, {
-            concept,
-            name,
-            styleBlock: descriptionStyleBlock,
-          });
-          break;
-        case 'first_mes':
-        case 'mes_example':
-          userPrompt = renderStudioTemplate(prompts[field], {
-            concept,
-            name,
-            description,
-            styleBlock,
-            narrationRule,
-            firstMessageBlock:
-              field === 'mes_example' && data.first_mes
-                ? `\nOpening message:\n${data.first_mes}`
-                : '',
-          });
-          break;
-        default:
-          userPrompt = '';
-      }
-
-      if (revision) userPrompt += buildRevisionBlock(revision.previous, revision.note);
-
-      return [systemPrompt, { role: 'user', content: userPrompt }];
-    },
-    [] // ref reads are always current — no dependency needed
-  );
-
   const generateField = useCallback(
     async (
       field: GenerationField,
@@ -245,7 +204,10 @@ export function useAIGeneration(): UseAIGenerationResult {
       const service = aiServiceRef.current;
       if (!service) throw new Error('AI service not initialized');
 
-      const messages = buildMessages(field, concept, currentData, revision);
+      const messages = buildStudioMessages(
+        studioPromptsRef.current, field, concept, currentData,
+        generationTagsRef.current, generationLanguageRef.current, revision,
+      );
 
       let accumulatedContent = '';
       let accumulatedReasoning = '';
@@ -322,7 +284,7 @@ export function useAIGeneration(): UseAIGenerationResult {
         }
       }
     },
-    [buildMessages]
+    []
   );
 
   const discardFieldOutput = useCallback((
@@ -422,8 +384,9 @@ export function useAIGeneration(): UseAIGenerationResult {
 
       // Cancel any in-flight request before starting a new one
       abortCurrent();
+      providerSessionIdRef.current = undefined;
 
-      const hasConfig = await loadConfig();
+      const hasConfig = await loadConfig(true);
       if (!hasConfig) {
         setState({
           ...INITIAL_STATE,
@@ -493,7 +456,7 @@ export function useAIGeneration(): UseAIGenerationResult {
       // Cancel any in-flight request before starting a new one
       abortCurrent();
 
-      const hasConfig = await loadConfig();
+      const hasConfig = await loadConfig(true);
       if (!hasConfig) {
         setState((prev) => ({
           ...prev,
@@ -573,7 +536,7 @@ export function useAIGeneration(): UseAIGenerationResult {
       // Cancel any in-flight request before starting a new one
       abortCurrent();
 
-      const hasConfig = await loadConfig();
+      const hasConfig = await loadConfig(true);
       if (!hasConfig) {
         setState((prev) => ({
           ...prev,
@@ -666,7 +629,7 @@ export function useAIGeneration(): UseAIGenerationResult {
     // Cancel any in-flight request before starting a new one
     abortCurrent();
 
-    const hasConfig = await loadConfig();
+    const hasConfig = await loadConfig(true);
     if (!hasConfig) {
       setState((prev) => ({
         ...prev,
@@ -732,6 +695,7 @@ export function useAIGeneration(): UseAIGenerationResult {
 
   const reset = useCallback(() => {
     abortCurrent();
+    providerSessionIdRef.current = undefined;
     regenerateBackupRef.current = null;
     currentFieldRef.current = null;
     setState(INITIAL_STATE);
@@ -748,6 +712,8 @@ export function useAIGeneration(): UseAIGenerationResult {
     concept,
     generationTags,
     enabledFields,
+    cardTargetLanguage: studioCardLanguage ?? savedCardLanguage,
+    setCardTargetLanguage,
     start,
     abort,
     retryField,

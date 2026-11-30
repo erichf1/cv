@@ -12,6 +12,7 @@ import type {
 import { useLorebookContext } from '../../context';
 import { lorebookSnapshotService } from '../../services/LorebookSnapshotService';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { useLocale } from '../../i18n';
 
 const SOURCE_LABELS: Record<string, string> = {
   open: 'Opened',
@@ -40,6 +41,7 @@ export function LorebookHistoryModal({
   onFlushPending: () => Promise<VaultLorebook | null>;
   onToast: (type: 'success' | 'info' | 'error', title: string, message: string) => void;
 }): React.ReactElement {
+  const { t } = useLocale();
   const { refreshLorebooks, openLorebook } = useLorebookContext();
   const [items, setItems] = useState<LorebookSnapshotMetadata[]>([]);
   const [selected, setSelected] = useState<LorebookSnapshot | null>(null);
@@ -106,9 +108,9 @@ export function LorebookHistoryModal({
       await refreshLorebooks();
       await reload({ silent: true });
       setSelected(null);
-      onToast('success', 'Lorebook restored', 'The lorebook was restored from the selected revision.');
+      onToast('success', t('Lorebook restored'), t('The lorebook was restored from the selected revision.'));
     } catch {
-      onToast('error', 'Restore failed', 'The lorebook could not be restored from this revision.');
+      onToast('error', t('Restore failed'), t('The lorebook could not be restored from this revision.'));
     } finally {
       setBusy(false);
     }
@@ -129,9 +131,9 @@ export function LorebookHistoryModal({
       await lorebookSnapshotService.delete(id);
       if (selected?.id === id) setSelected(null);
       await reload({ silent: true });
-      onToast('success', 'Revision deleted', 'The selected revision was removed from local history.');
+      onToast('success', t('Revision deleted'), t('The selected revision was removed from local history.'));
     } catch {
-      onToast('error', 'Delete failed', 'The revision could not be deleted.');
+      onToast('error', t('Delete failed'), t('The revision could not be deleted.'));
     } finally {
       setBusy(false);
     }
@@ -152,24 +154,24 @@ export function LorebookHistoryModal({
     try {
       const book = await onFlushPending();
       if (!book) {
-        onToast('error', 'Update failed', 'The current lorebook could not be read.');
+        onToast('error', t('Update failed'), t('The current lorebook could not be read.'));
         return;
       }
       const result = await lorebookSnapshotService.overwriteBaseline(book, selected.id);
       if (result === 'updated') {
         onToast(
           'success',
-          'Baseline updated',
-          'The opened baseline was overwritten with the current lorebook.',
+          t('Baseline updated'),
+          t('The opened baseline was overwritten with the current lorebook.'),
         );
         await reload({ silent: true });
         const snap = await lorebookSnapshotService.getById(selected.id);
         setSelected(snap ?? null);
       } else {
-        onToast('info', 'No new revision', 'No changes were detected since the opened baseline.');
+        onToast('info', t('No new revision'), t('No changes were detected since the opened baseline.'));
       }
     } catch {
-      onToast('error', 'Update failed', 'The opened baseline could not be overwritten.');
+      onToast('error', t('Update failed'), t('The opened baseline could not be overwritten.'));
     } finally {
       setBusy(false);
     }
@@ -180,18 +182,18 @@ export function LorebookHistoryModal({
     try {
       const book = await onFlushPending();
       if (!book) {
-        onToast('error', 'Save failed', 'The current lorebook could not be read.');
+        onToast('error', t('Save failed'), t('The current lorebook could not be read.'));
         return;
       }
       const snapshot = await lorebookSnapshotService.createFromLorebook(book, 'manual');
       if (snapshot) {
-        onToast('success', 'Revision saved', 'A new manual revision was added to local history.');
+        onToast('success', t('Revision saved'), t('A new manual revision was added to local history.'));
         await reload({ silent: true });
       } else {
-        onToast('info', 'No new revision', 'No changes were detected since the latest revision.');
+        onToast('info', t('No new revision'), t('No changes were detected since the latest revision.'));
       }
     } catch {
-      onToast('error', 'Save failed', 'A manual revision could not be saved.');
+      onToast('error', t('Save failed'), t('A manual revision could not be saved.'));
     } finally {
       setBusy(false);
     }
@@ -209,7 +211,7 @@ export function LorebookHistoryModal({
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-accent" />
             <h2 id="lorebook-history-title" className="text-sm font-semibold text-fg">
-              Lorebook History
+              {t('Lorebook History')}
             </h2>
           </div>
           <div className="flex items-center gap-2">
@@ -220,14 +222,14 @@ export function LorebookHistoryModal({
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-fg transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-              Save snapshot
+              {t('Save snapshot')}
             </button>
             <button
               type="button"
               onClick={onClose}
               disabled={busy}
               className="rounded-lg p-1.5 text-fg-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-              aria-label="Close"
+              aria-label={t('Close')}
             >
               <X className="h-4 w-4" />
             </button>
@@ -237,9 +239,9 @@ export function LorebookHistoryModal({
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-2">
           <div className="min-h-0 overflow-y-auto border-b border-border md:border-b-0 md:border-r">
             {loading ? (
-              <p className="p-4 text-sm text-fg-muted">Loading…</p>
+              <p className="p-4 text-sm text-fg-muted">{t('Loading…')}</p>
             ) : items.length === 0 ? (
-              <p className="p-4 text-sm text-fg-muted">No snapshots yet.</p>
+              <p className="p-4 text-sm text-fg-muted">{t('No snapshots yet.')}</p>
             ) : (
               <ul className="divide-y divide-border">
                 {items.map((item) => (
@@ -265,7 +267,7 @@ export function LorebookHistoryModal({
                             void handleDelete(item.id);
                           }}
                           className="rounded p-1 text-fg-subtle hover:bg-danger-soft hover:text-danger"
-                          title="Delete snapshot"
+                          title={t('Delete snapshot')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -279,13 +281,13 @@ export function LorebookHistoryModal({
 
           <div className="min-h-0 overflow-y-auto p-4">
             {!selected ? (
-              <p className="text-sm text-fg-muted">Select a snapshot to preview and restore.</p>
+              <p className="text-sm text-fg-muted">{t('Select a snapshot to preview and restore.')}</p>
             ) : (
               <div className="space-y-3">
                 <div>
                   <p className="text-sm font-semibold text-fg">{selected.payload.name}</p>
                   <p className="text-xs text-fg-muted">
-                    {selected.payload.book.entries?.length ?? 0} entries ·{' '}
+                    {selected.payload.book.entries?.length ?? 0}{' '}{t('entries ·')}{' '}
                     {SOURCE_LABELS[selected.source] ?? selected.source}
                   </p>
                 </div>
@@ -295,12 +297,12 @@ export function LorebookHistoryModal({
                 <ul className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-border bg-bg p-2 text-xs">
                   {(selected.payload.book.entries ?? []).slice(0, 40).map((entry) => (
                     <li key={entry.id} className="truncate text-fg-muted">
-                      {entry.comment || entry.name || `Entry ${entry.id}`}
+                      {entry.comment || entry.name || t('Entry {id}', { id: entry.id })}
                       {entry.keys?.length ? ` · ${entry.keys.slice(0, 3).join(', ')}` : ''}
                     </li>
                   ))}
                   {(selected.payload.book.entries?.length ?? 0) > 40 && (
-                    <li className="text-fg-subtle">…and more</li>
+                    <li className="text-fg-subtle">{t('…and more')}</li>
                   )}
                 </ul>
                 <div className="flex flex-col gap-2">
@@ -312,7 +314,7 @@ export function LorebookHistoryModal({
                       className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm font-medium text-warning-soft-fg transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
                       <Check className="h-4 w-4" />
-                      Update baseline
+                      {t('Update baseline')}
                     </button>
                   )}
                   <button
@@ -322,7 +324,7 @@ export function LorebookHistoryModal({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-3 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     <RotateCcw className="h-4 w-4" />
-                    Restore snapshot
+                    {t('Restore snapshot')}
                   </button>
                 </div>
               </div>
@@ -332,26 +334,26 @@ export function LorebookHistoryModal({
       </div>
       <ConfirmDialog
         open={pendingConfirm?.kind === 'restore'}
-        title="Restore this snapshot?"
-        message="Current lorebook content will be replaced."
-        confirmLabel="Restore"
+        title={t('Restore this snapshot?')}
+        message={t('Current lorebook content will be replaced.')}
+        confirmLabel={t('Restore')}
         onConfirm={() => void handleConfirmRestore()}
         onCancel={() => setPendingConfirm(null)}
       />
       <ConfirmDialog
         open={pendingConfirm?.kind === 'delete'}
-        title="Delete this snapshot?"
-        message="This revision will be removed from local history."
-        confirmLabel="Delete"
+        title={t('Delete this snapshot?')}
+        message={t('This revision will be removed from local history.')}
+        confirmLabel={t('Delete')}
         variant="danger"
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setPendingConfirm(null)}
       />
       <ConfirmDialog
         open={pendingConfirm?.kind === 'baseline'}
-        title="Replace the opened baseline?"
-        message="Replace the opened baseline with the current lorebook? The original baseline cannot be recovered."
-        confirmLabel="Replace"
+        title={t('Replace the opened baseline?')}
+        message={t('Replace the opened baseline with the current lorebook? The original baseline cannot be recovered.')}
+        confirmLabel={t('Replace')}
         variant="danger"
         onConfirm={() => void handleConfirmUpdateBaseline()}
         onCancel={() => setPendingConfirm(null)}

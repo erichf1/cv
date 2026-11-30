@@ -1,6 +1,7 @@
 import React from 'react';
 import { Copy, Eye, EyeOff, Trash2 } from 'lucide-react';
 import type { LorebookEntryListItemProps } from './types';
+import { useLocale } from '../../../i18n';
 
 function LorebookEntryListItem({
   entry,
@@ -12,6 +13,7 @@ function LorebookEntryListItem({
   onDuplicate,
   onToggleContext,
 }: LorebookEntryListItemProps): React.ReactElement {
+  const { t } = useLocale();
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
     onDelete(entry.id);
@@ -55,10 +57,10 @@ function LorebookEntryListItem({
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-muted">
             <span>
-              {entry.keys.length} key{entry.keys.length !== 1 ? 's' : ''}
+              {entry.keys.length}{' '}{t('key')}{entry.keys.length !== 1 ? 's' : ''}
             </span>
-            <span>{tokenCount.toLocaleString()} tokens</span>
-            {!isContextEnabled ? <span className="text-fg-subtle">Hidden from context</span> : null}
+            <span>{tokenCount.toLocaleString()}{' '}{t('tokens')}</span>
+            {!isContextEnabled ? <span className="text-fg-subtle">{t('Hidden from context')}</span> : null}
           </div>
         </div>
 
@@ -75,12 +77,12 @@ function LorebookEntryListItem({
             `}
             title={
               !entry.enabled
-                ? 'Disabled entries are not sent to AI context'
+                ? t('Disabled entries are not sent to AI context')
                 : isContextEnabled
-                  ? 'In context (click to exclude)'
-                  : 'Not in context (click to include)'
+                  ? t('In context (click to exclude)')
+                  : t('Not in context (click to include)')
             }
-            aria-label={isContextEnabled ? 'Exclude from context' : 'Include in context'}
+            aria-label={isContextEnabled ? t('Exclude from context') : t('Include in context')}
           >
             {isContextEnabled ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
           </button>
@@ -89,8 +91,8 @@ function LorebookEntryListItem({
             type="button"
             onClick={handleDuplicate}
             className="rounded-lg p-2 text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent touch-manipulation"
-            title="Duplicate entry"
-            aria-label="Duplicate entry"
+            title={t('Duplicate entry')}
+            aria-label={t('Duplicate entry')}
           >
             <Copy className="h-4 w-4" />
           </button>
@@ -99,8 +101,8 @@ function LorebookEntryListItem({
             type="button"
             onClick={handleDelete}
             className="rounded-lg p-2 text-fg-muted transition-colors hover:bg-danger-soft hover:text-danger touch-manipulation"
-            title="Delete entry"
-            aria-label="Delete entry"
+            title={t('Delete entry')}
+            aria-label={t('Delete entry')}
           >
             <Trash2 className="h-4 w-4" />
           </button>

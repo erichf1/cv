@@ -38,12 +38,14 @@ import {
   getStoredApiKey,
   normalizeBaseUrl,
   normalizeCustomBaseUrlPresets,
+  normalizeEndpointModes,
 } from '../utils/aiBaseUrl';
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../editor/extensions/fontSizeControl';
 import { normalizeAgentSkills, resolveAgentSkills } from './agentSkills';
 import { persistableAIConfig } from './CharacterSettingsService';
 import { normalizeModelBinding, normalizePromptModelMap } from './resolveOperationConfig';
 import { prunePromptModelsForToolbar } from './toolbarConfig';
+import { normalizeCardTargetLanguage, normalizeUILanguage, type UILanguage } from '../i18n/languages';
 
 export const SETTINGS_BACKUP_KIND = 'charactervault-settings';
 export const SETTINGS_BACKUP_VERSION = 1;
@@ -157,6 +159,10 @@ function normalizeBackupAI(value: unknown): AIConfig {
   const base: AIConfig = {
     ...DEFAULT_SETTINGS.ai,
     baseUrl: asString(raw.baseUrl, DEFAULT_SETTINGS.ai.baseUrl),
+    cardTargetLanguage: normalizeCardTargetLanguage(raw.cardTargetLanguage),
+    ...(raw.endpointModesByBaseUrl !== undefined && {
+      endpointModesByBaseUrl: normalizeEndpointModes(raw.endpointModesByBaseUrl),
+    }),
     apiKey: asString(raw.apiKey, ''),
     apiKeysByBaseUrl: asStringMap(raw.apiKeysByBaseUrl),
     modelId: asString(raw.modelId, ''),
@@ -235,6 +241,7 @@ function normalizeBackupUi(value: unknown): CharacterVaultSettings['ui'] {
   const theme = raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system' ? raw.theme : defaults.theme;
   return {
     theme,
+    ...(raw.language !== undefined && { language: normalizeUILanguage(raw.language) }),
     editorFontSize: Math.min(
       MAX_FONT_SIZE,
       Math.max(MIN_FONT_SIZE, asNumber(raw.editorFontSize, defaults.editorFontSize))
@@ -373,6 +380,7 @@ export interface BackupDraftTarget {
   toolbar: ToolbarConfig;
   agentModel: PromptModelBinding | undefined;
   showLuckyVortex: boolean;
+  uiLanguage: UILanguage;
   editorFontSize: number;
   markdownImageOpenLinks: boolean;
   defaultChatPanel: DefaultChatPanel;
@@ -407,6 +415,9 @@ export function applyBackupToDraft<T extends BackupDraftTarget>(
     ...prev,
     ai: {
       ...settings.ai,
+      // A backup cannot choose where the browser sends the Go key.
+      openCodeGoProxyUrl: prev.ai.openCodeGoProxyUrl,
+      zaiCodingPlanProxyUrl: prev.ai.zaiCodingPlanProxyUrl,
       availableModels: sameBaseUrl ? prev.ai.availableModels : [],
       ...(!includeKeys
         ? {
@@ -422,6 +433,7 @@ export function applyBackupToDraft<T extends BackupDraftTarget>(
     toolbar: normalizeToolbarConfig(settings.toolbar),
     agentModel: settings.agentModel ?? undefined,
     showLuckyVortex: settings.ui.showLuckyVortex ?? true,
+    uiLanguage: settings.ui.language ?? prev.uiLanguage,
     editorFontSize: settings.ui.editorFontSize,
     markdownImageOpenLinks: settings.ui.markdownImageOpenLinks ?? true,
     defaultChatPanel: normalizeDefaultChatPanel(settings.ui.defaultChatPanel),

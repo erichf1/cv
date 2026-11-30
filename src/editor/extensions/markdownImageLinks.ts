@@ -5,6 +5,7 @@
  * @module editor/extensions/markdownImageLinks
  */
 
+import { translateDocument as t } from '../../i18n/translateDocument';
 import {
   Decoration,
   EditorView,
@@ -35,7 +36,6 @@ const isMacPlatform =
   typeof navigator !== 'undefined' &&
   (/Mac|iPhone|iPad|iPod/i.test(navigator.platform) ||
     (typeof navigator.userAgent === 'string' && /Mac OS X|Macintosh/i.test(navigator.userAgent)));
-const OPEN_HINT = `${isMacPlatform ? '⌘' : 'Ctrl'}+click to open link`;
 
 const CLICK_DRAG_PX = 5;
 
@@ -84,18 +84,17 @@ function showLeaveConfirmModal(view: EditorView, url: string): void {
 
   const eyebrow = document.createElement('p');
   eyebrow.className = 'cv-external-link-eyebrow';
-  eyebrow.textContent = 'External link';
+  eyebrow.textContent = t('External link');
 
   const title = document.createElement('h2');
   title.id = 'cv-external-link-title';
   title.className = 'cv-external-link-title';
-  title.textContent = 'Leaving CharacterVault';
+  title.textContent = t('Leaving CharacterVault');
 
   const desc = document.createElement('p');
   desc.id = 'cv-external-link-desc';
   desc.className = 'cv-external-link-desc';
-  desc.textContent =
-    'You are about to open an external website. This can be dangerous. Only continue if you trust the source.';
+  desc.textContent = t('You are about to open an external website. This can be dangerous. Only continue if you trust the source.');
 
   const urlBox = document.createElement('div');
   urlBox.className = 'cv-external-link-url';
@@ -116,12 +115,12 @@ function showLeaveConfirmModal(view: EditorView, url: string): void {
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'cv-external-link-cancel';
-  cancelBtn.textContent = 'Cancel';
+  cancelBtn.textContent = t('Cancel');
 
   const openBtn = document.createElement('button');
   openBtn.type = 'button';
   openBtn.className = 'cv-external-link-confirm';
-  openBtn.textContent = 'Open link';
+  openBtn.textContent = t('Open link');
 
   const focusable = [cancelBtn, openBtn];
   const onKeyDown = (event: KeyboardEvent) => {
@@ -216,7 +215,7 @@ function buildImageDecorations(view: EditorView, openLinksEnabled: boolean): Dec
         ranges.push(
           Decoration.mark({
             class: markClass,
-            attributes: openable ? { title: OPEN_HINT } : undefined,
+            attributes: openable ? { title: t('{key}+click to open link', { key: isMacPlatform ? '⌘' : 'Ctrl' }) } : undefined,
           }).range(from, to),
         );
         if (urlFrom < urlTo && urlFrom >= from && urlTo <= to) {

@@ -5,6 +5,7 @@
 
 import React, { memo } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { useLocale } from '../../../i18n';
 
 /**
  * Props for the RegenerateButton component
@@ -30,6 +31,7 @@ export const RegenerateButton: React.FC<RegenerateButtonProps> = memo(({
   onRegenerate,
   isProcessing
 }) => {
+  const { t } = useLocale();
   // Only show on the most recent assistant message when it's the last message
   const isLastMessage = messageIndex === chatHistoryLength - 1;
   if (!isLastMessage) return null;
@@ -39,7 +41,7 @@ export const RegenerateButton: React.FC<RegenerateButtonProps> = memo(({
       onClick={() => void onRegenerate()}
       disabled={isProcessing}
       className="p-1.5 rounded-md text-fg-subtle hover:text-fg hover:bg-hover/50 transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50"
-      title="Regenerate response"
+      title={t('Regenerate response')}
     >
       <RotateCcw className="w-3.5 h-3.5" />
     </button>

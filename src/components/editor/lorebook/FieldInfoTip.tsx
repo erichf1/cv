@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CircleHelp } from 'lucide-react';
+import { useLocale } from '../../../i18n';
 
 const TIP_WIDTH = 256;
 const VIEWPORT_PAD = 8;
@@ -23,6 +24,8 @@ export function FieldInfoTip({
   label?: string;
   side?: 'left' | 'right';
 }): React.ReactElement {
+  const { t } = useLocale();
+  const localizedText = t(text);
   const tipId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const tipRef = useRef<HTMLSpanElement>(null);
@@ -79,7 +82,7 @@ export function FieldInfoTip({
 
   useLayoutEffect(() => {
     if (open) placeNearButton();
-  }, [open, placeNearButton, text]);
+  }, [open, placeNearButton, localizedText]);
 
   useEffect(() => {
     if (!open) return;
@@ -113,7 +116,7 @@ export function FieldInfoTip({
         className="pointer-events-auto fixed z-9999 w-56 rounded-lg border border-border bg-surface p-2 text-left text-[11px] leading-snug text-fg shadow-xl sm:w-64"
         style={{ top: coords.top, left: coords.left, bottom: coords.bottom }}
       >
-        {text}
+        {localizedText}
       </span>,
       document.body,
     );
@@ -124,7 +127,7 @@ export function FieldInfoTip({
         ref={buttonRef}
         type="button"
         className="rounded p-0.5 text-fg-subtle transition-colors hover:bg-hover hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-        aria-label={label}
+        aria-label={t(label)}
         aria-describedby={open ? tipId : undefined}
         aria-expanded={open}
         onMouseEnter={openTip}
@@ -159,10 +162,11 @@ export function FieldLabel({
   helpLabel?: string;
   className?: string;
 }): React.ReactElement {
+  const { t } = useLocale();
   return (
     <div className={className}>
       <span>{children}</span>
-      {help ? <FieldInfoTip text={help} label={helpLabel ?? `About ${String(children)}`} /> : null}
+      {help ? <FieldInfoTip text={help} label={helpLabel ?? t('About {value1}', { value1: String(children) })} /> : null}
     </div>
   );
 }

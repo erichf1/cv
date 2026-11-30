@@ -13,6 +13,7 @@ import { FoldedText } from './FoldedText';
 import { LazyMarkdown } from './LazyMarkdown';
 import { RegenerateButton } from './RegenerateButton';
 import { StatsInfoButton } from './StatsInfoButton';
+import { useLocale } from '../../../i18n';
 
 export interface ChatMessageProps {
   message: ChatMessageType;
@@ -38,13 +39,14 @@ const AssistantMessageBody = memo(function AssistantMessageBody({
   reasoning?: string;
   showReasoning: boolean;
 }) {
+  const { t } = useLocale();
   const trimmedReasoning = showReasoning ? reasoning?.trim() : '';
 
   return (
     <>
       {trimmedReasoning ? (
         <div className="mb-2">
-          <FoldedText label="Thinking">{trimmedReasoning}</FoldedText>
+          <FoldedText label={t('Thinking')}>{trimmedReasoning}</FoldedText>
         </div>
       ) : null}
       <LazyMarkdown content={content} />
@@ -65,6 +67,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = memo(
     onEdit,
     onCancelEdit,
   }) => {
+    const { t } = useLocale();
     const isUser = message.role === 'user';
     const animationClass = message.suppressInitialAnimation ? '' : 'message-animate';
 
@@ -123,8 +126,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = memo(
           >
             {formatTime(message.timestamp)}
             {onCancelEdit ? (
-              <span className="ml-1.5" title="Send to replace this message and the replies after it">
-                · Editing
+              <span className="ml-1.5" title={t('Send to replace this message and the replies after it')}>
+                {t('· Editing')}
               </span>
             ) : null}
             {!isUser && message.stats ? <StatsInfoButton stats={message.stats} /> : null}

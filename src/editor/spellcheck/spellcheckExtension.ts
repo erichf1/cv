@@ -21,6 +21,7 @@
  * @module editor/spellcheck/spellcheckExtension
  */
 
+import { translateDocument as t } from '../../i18n/translateDocument';
 import {
   Decoration,
   type DecorationSet,
@@ -643,7 +644,7 @@ async function spellcheckHover(
       if (suggestions.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'cm-spellcheck-empty';
-        empty.textContent = 'No suggestions';
+        empty.textContent = t('No suggestions');
         dom.appendChild(empty);
       } else {
         for (const suggestion of suggestions) {
@@ -669,7 +670,7 @@ async function spellcheckHover(
       const ignoreBtn = document.createElement('button');
       ignoreBtn.type = 'button';
       ignoreBtn.className = 'cm-spellcheck-action';
-      ignoreBtn.textContent = 'Ignore word';
+      ignoreBtn.textContent = t('Ignore word');
       ignoreBtn.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -680,7 +681,7 @@ async function spellcheckHover(
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'cm-spellcheck-action';
-      addBtn.textContent = 'Add to dictionary';
+      addBtn.textContent = t('Add to dictionary');
       addBtn.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();

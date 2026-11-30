@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useLocale } from '../../../i18n';
 
 export interface CodeBlockCopyButtonProps {
   /** The code block content to copy */
@@ -17,6 +18,7 @@ export function CodeBlockCopyButton({
   content,
   className = '',
 }: CodeBlockCopyButtonProps): React.ReactElement {
+  const { t } = useLocale();
   const [copied, setCopied] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -53,8 +55,8 @@ export function CodeBlockCopyButton({
           ? 'bg-green-600/90 text-white'
           : 'bg-vault-800/90 text-fg-subtle hover:text-vault-100 hover:bg-vault-700'
       }`}
-      title={copied ? 'Copied!' : 'Copy code block'}
-      aria-label={copied ? 'Copied code block' : 'Copy code block'}
+      title={copied ? t('Copied!') : t('Copy code block')}
+      aria-label={copied ? t('Copied code block') : t('Copy code block')}
     >
       {copied ? (
         <Check className="w-3.5 h-3.5" />

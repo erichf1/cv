@@ -4,7 +4,15 @@
  */
 
 export { NanoGPTProvider } from './NanoGPTProvider';
+export {
+  OpenCodeGoProvider,
+  OPENCODE_GO_BASE_URL,
+  createProviderSessionId,
+  isOpenCodeGoBaseUrl,
+  normalizeOpenCodeGoProxyUrl,
+} from './OpenCodeGoProvider';
 export { OpenAICompatProvider } from './OpenAICompatProvider';
+export { ZAI_CODING_PLAN_BASE_URL, getKnownZaiModels, isZaiCodingPlanBaseUrl } from './ZaiCodingPlanProvider';
 export {
   OpenRouterProvider,
   buildOpenRouterProviderPrefs,
@@ -36,6 +44,7 @@ export {
 } from './SyntheticProvider';
 export type {
   IProviderAdapter,
+  MessagesEndpoint,
   ModelProvider,
   ModelProviderInfo,
   ExtendedAIModelInfo,
@@ -53,9 +62,11 @@ export type {
 } from './types';
 
 import { NanoGPTProvider } from './NanoGPTProvider';
+import { OpenCodeGoProvider } from './OpenCodeGoProvider';
 import { OpenAICompatProvider } from './OpenAICompatProvider';
 import { OpenRouterProvider } from './OpenRouterProvider';
 import { SyntheticProvider } from './SyntheticProvider';
+import { ZaiCodingPlanProvider } from './ZaiCodingPlanProvider';
 import type { IProviderAdapter } from './types';
 import type { AIConfig } from '../../db/characterTypes';
 
@@ -64,6 +75,8 @@ const providers: IProviderAdapter[] = [
   new NanoGPTProvider(),
   new SyntheticProvider(),
   new OpenRouterProvider(),
+  new ZaiCodingPlanProvider(),
+  new OpenCodeGoProvider(),
   new OpenAICompatProvider(), // fallback — must be last
 ];
 

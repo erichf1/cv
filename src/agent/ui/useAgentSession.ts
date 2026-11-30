@@ -30,7 +30,7 @@ import {
   storedToAgentThread,
 } from '../../services/chatHistoryMap';
 import { AIError, AIService } from '../../services/AIService';
-import { getProviderSelectionId } from '../../services/providers';
+import { createProviderSessionId, getProviderSelectionId, isOpenCodeGoBaseUrl } from '../../services/providers';
 import type { ChatMessage as ServiceChatMessage } from '../../services/AIService';
 import { AGENT_MAX_OUTPUT_TOKENS, runLoop } from '../core/runLoop';
 import { withTransientRetry } from '../core/retry';
@@ -78,6 +78,7 @@ function toServiceMessages(messages: AgentMessage[]): ServiceChatMessage[] {
     content: message.content,
     tool_call_id: message.tool_call_id,
     reasoning_content: message.reasoning_content,
+    ...(message.anthropicContent && { anthropicContent: message.anthropicContent }),
     tool_calls: message.tool_calls?.map((call) => ({
       id: call.id,
       type: 'function' as const,
@@ -182,6 +183,7 @@ export function useAgentSession(options: UseAgentSessionOptions): UseAgentSessio
   const [livePromptTokens, setLivePromptTokens] = useState<number | null>(null);
 
   const aiServiceRef = useRef<AIService | null>(null);
+  const unsavedProviderSessionRef = useRef<string | undefined>(undefined);
   const abortedRef = useRef(false);
   const isMountedRef = useRef(true);
   const isProcessingRef = useRef(false);
@@ -469,6 +471,7 @@ export function useAgentSession(options: UseAgentSessionOptions): UseAgentSessio
   const releaseSession = useCallback(
     (updateUi: boolean) => {
       abortInFlight();
+      unsavedProviderSessionRef.current = undefined;
       dropTranscriptRefs();
       if (updateUi && isMountedRef.current) {
         setChatHistory([]);
@@ -531,6 +534,7 @@ export function useAgentSession(options: UseAgentSessionOptions): UseAgentSessio
 
   useEffect(() => {
     abortInFlight();
+    unsavedProviderSessionRef.current = undefined;
     const generation = ++hydrateGenerationRef.current;
     hydratingRef.current = true;
     historyReadyRef.current = false;
@@ -788,7 +792,19 @@ export function useAgentSession(options: UseAgentSessionOptions): UseAgentSessio
 
           const config = aiConfigRef.current;
           const streaming = config.enableStreaming ?? true;
-          const aiService = new AIService(config, samplerSettingsRef.current, promptSettingsRef.current);
+          const providerSessionId = isOpenCodeGoBaseUrl(config.baseUrl)
+            ? runThread.ownerId
+              ? await chatHistoryService.getOrCreateProviderSessionId(runThread)
+              : (unsavedProviderSessionRef.current ??= createProviderSessionId())
+            : undefined;
+          if (!isCurrent() || abortedRef.current) return;
+          const aiService = new AIService(
+            config,
+            samplerSettingsRef.current,
+            promptSettingsRef.current,
+            undefined,
+            providerSessionId,
+          );
           runService = aiService;
           aiServiceRef.current = aiService;
 

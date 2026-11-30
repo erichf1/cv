@@ -7,7 +7,7 @@ Character Vault's AI features (Orion, the Agent, the AI toolbar, and AI Creation
 1. Click the gear (**Settings**) in the library header or the character workspace header.
 2. On **AI Config**, pick a preset or **Custom URL**. Nano-GPT is selected by default.
 3. Paste your API key (leave it blank for a local server or any endpoint that doesn't need one).
-4. Click **Fetch models** and pick a model. The model can't be typed in on this tab; if Fetch models fails, fix the URL, key, or [CORS](#local-backends) first.
+4. Click **Fetch models** and pick a model. If fetching fails, check the URL, key, and [CORS](#local-backends). With the Z.ai Coding Plan in Anthropic mode, you can also enter a model ID manually.
 5. Close the panel. Settings save automatically as you change them.
 
 Orion and the Agent won't run until a model is set.
@@ -52,12 +52,37 @@ Choose a provider preset from the dropdown, or select **Custom URL** to type in 
 | **Minimax** | `https://api.minimax.io/v1` | OpenAI-compatible endpoint. API keys start with `sk-cp`. |
 | **Moonshot (Kimi)** | `https://api.moonshot.ai/v1` | Kimi models direct from Moonshot, pay as you go. Use a key from the Moonshot platform. Kimi's coding-plan endpoint blocks browser requests, so it can't be used here. |
 | **Z.ai (GLM)** | `https://api.z.ai/api/paas/v4` | GLM models direct from Z.ai, pay as you go. |
-| **Z.ai Coding Plan** | `https://api.z.ai/api/coding/paas/v4` | GLM models on a GLM Coding Plan subscription. Uses a normal Z.ai API key. |
+| **Z.ai Coding Plan** | `https://api.z.ai/api/coding/paas/v4` | GLM models on a GLM Coding Plan subscription. Supports OpenAI-compatible and Anthropic protocols. |
+| **OpenCode Go** | `https://opencode.ai/zen/go/v1` | Models available with an OpenCode Go subscription. Use the API key associated with the subscription. |
 | **DeepSeek** | `https://api.deepseek.com/v1` | DeepSeek models direct from DeepSeek. |
 | **LM Studio / localhost** | `http://127.0.0.1:1234/v1` | Local inference with LM Studio. |
 | **Custom URL** | Any URL | Any OpenAI-compatible endpoint (e.g., a self-hosted API). |
 
 Nano-GPT is selected by default. When you switch presets, the text field below updates. Each base URL keeps its own saved key and model, so you can switch between providers without re-entering them.
+
+#### Z.ai Coding Plan
+
+**Protocol** defaults to **OpenAI-compatible**, which fetches models and sends chat requests under the Coding Plan's `/api/coding/paas/v4` base. Select **Anthropic** to use `https://api.z.ai/api/anthropic/v1/messages` with the same Z.ai key. In Anthropic mode, pick from the suggested GLM models or enter a model ID. The protocol is saved for the Coding Plan base URL.
+
+The browser may block cross-origin inference or drop the attempted `SillyTavern` User-Agent. Enter your proxy base under **Trusted Z.ai Coding Plan proxy URL** (for example, `https://proxy.example/v1`). The proxy receives your Z.ai API key and request content. Allow the vault origin and the request headers for the selected protocol, set the upstream User-Agent, and pass response streams through.
+
+| Request to your proxy | Forward to | Headers to forward |
+| --- | --- | --- |
+| `GET /v1/models` | `https://api.z.ai/api/coding/paas/v4/models` | `Authorization`, `Content-Type` |
+| `POST /v1/chat/completions` | `https://api.z.ai/api/coding/paas/v4/chat/completions` | `Authorization`, `Content-Type` |
+| `POST /v1/messages` | `https://api.z.ai/api/anthropic/v1/messages` | `x-api-key`, `anthropic-version`, `Content-Type` |
+
+The app appends `/models`, `/chat/completions`, or `/messages` to the proxy base you enter. The trusted proxy URL stays on the current browser and is excluded from portable backups. [Z.ai API reference](https://docs.z.ai/api-reference/llm/chat-completion), [Anthropic-compatible setup](https://docs.z.ai/devpack/tool/claude).
+
+#### OpenCode Go
+
+Sign in to copy your [OpenCode API key](https://opencode.ai/auth) and manage your [Go subscription](https://opencode.ai/console/go). **Endpoint routing** defaults to **OpenAI-compatible** for all chat models. **Per-model (auto)** uses Messages for models mapped to that API and chat completions for other chat models. The gateway translates text models across formats. Both modes fetch the list from `/models`, and the routing choice is saved for the Go base URL.
+
+Go is intended for coding-agent traffic. CharacterVault sends character-card and lorebook assistance requests. The provider may decline this workload. [OpenCode Go client guidance](https://opencode.ai/docs/console/go/#where-can-i-use-it).
+
+The Go gateway allows direct browser model listing. Its inference paths currently require a proxy because the gateway rejects browser CORS preflight. Enter the base URL of your own **Trusted Go proxy URL** to use inference. The proxy receives your API key and request content. It should forward `/models`, `/chat/completions`, and `/messages` to the matching upstream paths and pass the response stream through. A cross-origin proxy must allow the vault origin and the request headers used by the selected protocol. The trusted proxy URL is stored locally on this browser.
+
+Forward `x-opencode-session` as received so each chat or Studio generation can reuse its [Go session](https://opencode.ai/docs/console/harnesses/#sessions). Forward `x-opencode-client` and set the upstream `User-Agent` to the same `charcode/<version>` value if the browser drops the override. Go requires the User-Agent, and the client header supplies the identity to the proxy. The proxy also forwards `Authorization` for model listing and chat completions, or `x-api-key` and `anthropic-version` for Messages. The direct public catalog uses only CORS-allowed headers.
 
 #### Saved presets {#saved-presets}
 
@@ -367,7 +392,7 @@ Choosing a backup file asks **Restore settings from backup?** first. **Restore**
 
 ## Missing /v1 Detection
 
-If a request fails with a network or server error and the base URL doesn't end in `/v1`, the error message suggests adding `/v1` to the URL. This catches a common configuration mistake with OpenAI-compatible endpoints.
+On some network or server errors, a base URL without a versioned path segment can trigger a hint to check for a missing `/v1`. Keep the full base URL documented by your provider, including paths such as Z.ai’s `/api/coding/paas/v4`.
 
 ## Context Length & Max Tokens
 

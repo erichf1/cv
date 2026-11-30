@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { addKey, parseKeyList, removeKey, replaceKey } from './recursionGraph';
 import { isImeComposing } from '../../../utils/imeComposing';
+import { useLocale } from '../../../i18n';
 
 export type RecursionKeyChipsProps = {
   keys: string[];
@@ -19,6 +20,7 @@ export function RecursionKeyChips({
   placeholder = 'Add a key',
   'aria-label': ariaLabel = 'Primary keys',
 }: RecursionKeyChipsProps): React.ReactElement {
+  const { t } = useLocale();
   const shown = displayKeys ?? keys;
   const allowAdd = displayKeys == null;
   const [editing, setEditing] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export function RecursionKeyChips({
                 cancelEdit();
               }
             }}
-            aria-label={`Rename key ${key}`}
+            aria-label={t('Rename key {key}', { key })}
             className="min-w-16 max-w-40 rounded-md border border-accent bg-surface px-1.5 py-0.5 text-[11px] text-fg outline-none focus:ring-2 focus:ring-accent/20"
           />
         ) : (
@@ -119,15 +121,15 @@ export function RecursionKeyChips({
             <button
               type="button"
               onClick={() => startEdit(key)}
-              title="Click to rename"
+              title={t('Click to rename')}
               className="max-w-36 truncate px-1.5 py-0.5 text-[11px] font-medium hover:text-fg touch-manipulation"
             >
               {key}
             </button>
             <button
               type="button"
-              aria-label={`Remove key ${key}`}
-              title={`Remove ${key}`}
+              aria-label={t('Remove key {key}', { key })}
+              title={t('Remove {key}', { key })}
               onClick={() => {
                 const next = removeKey(keys, key);
                 if (next !== keys) onChange(next);

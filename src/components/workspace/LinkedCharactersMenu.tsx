@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { ChevronRight, Loader2, User, Users } from 'lucide-react';
 import type { CharacterListItem } from '../../db/characterTypes';
 import { lorebookAttachmentService } from '../../services/LorebookAttachmentService';
+import { useLocale } from '../../i18n';
 
 interface LinkedCharactersMenuProps {
   lorebookId: string;
@@ -18,6 +19,7 @@ export function LinkedCharactersMenu({
   lorebookId,
   onOpenCharacter,
 }: LinkedCharactersMenuProps): React.ReactElement {
+  const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -165,12 +167,12 @@ export function LinkedCharactersMenu({
         type="button"
         onClick={handleToggle}
         className="flex items-center gap-2 px-2 md:px-3 py-2 text-sm font-medium text-fg-muted hover:bg-accent-soft hover:text-accent rounded-xl transition-colors duration-200"
-        title="Characters that attach this lorebook"
+        title={t('Characters that attach this lorebook')}
         aria-expanded={open}
         aria-haspopup="menu"
       >
         <Users className="w-4 h-4" />
-        <span className="hidden md:inline">Linked</span>
+        <span className="hidden md:inline">{t('Linked')}</span>
         <span
           className={`min-w-4 rounded-full px-1 text-[10px] font-semibold tabular-nums ${
             linkedCount > 0
@@ -188,14 +190,14 @@ export function LinkedCharactersMenu({
           <div
             ref={menuRef}
             role="menu"
-            aria-label="Linked characters"
+            aria-label={t('Linked characters')}
             className="fixed z-9999 w-72 max-w-[min(18rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-border bg-surface shadow-xl"
             style={{ top: menuPosition.top, right: menuPosition.right }}
           >
             <div className="border-b border-border px-3 py-2">
-              <p className="text-xs font-semibold text-fg">Linked characters</p>
+              <p className="text-xs font-semibold text-fg">{t('Linked characters')}</p>
               <p className="mt-0.5 text-[11px] text-fg-muted">
-                Attach from a character editor. Open a character to edit the card.
+                {t('Attach from a character editor. Open a character to edit the card.')}
               </p>
             </div>
 
@@ -203,11 +205,11 @@ export function LinkedCharactersMenu({
               {loading && linked.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-muted">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Loading…
+                  {t('Loading…')}
                 </div>
               ) : linked.length === 0 ? (
                 <p className="px-3 py-6 text-center text-xs text-fg-muted">
-                  No characters attach this book yet.
+                  {t('No characters attach this book yet.')}
                 </p>
               ) : (
                 linked.map((character) => {
@@ -235,7 +237,7 @@ export function LinkedCharactersMenu({
                         )}
                       </div>
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
-                        {character.name || 'Untitled'}
+                        {character.name || t('Untitled')}
                       </span>
                       {isOpening ? (
                         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-muted" />

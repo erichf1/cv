@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { Columns2 } from 'lucide-react';
 import { CreatorNotesPreviewPane } from './CreatorNotesPreviewPane';
 import type { CreatorNotesPreviewPrefs } from './useCreatorNotesPreviewPrefs';
+import { useLocale } from '../../i18n';
 
 interface CreatorNotesPreviewModalProps {
   content: string;
@@ -30,6 +31,7 @@ export function CreatorNotesPreviewModal({
   onClose,
   onDock,
 }: CreatorNotesPreviewModalProps): React.ReactElement | null {
+  const { t } = useLocale();
   React.useEffect(() => {
     if (!isOpen) return;
 
@@ -61,13 +63,13 @@ export function CreatorNotesPreviewModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Creator Notes Preview"
+        aria-label={t('Creator Notes Preview')}
         className="relative z-10 flex h-[90vh] w-[90vw] flex-col overflow-hidden rounded-2xl border shadow-2xl border-border bg-surface"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 border-b px-5 py-4 border-border">
           <h3 className="text-lg font-semibold text-fg">
-            Creator Notes Preview
+            {t('Creator Notes Preview')}
           </h3>
           <div className="flex items-center gap-2">
             <button
@@ -76,14 +78,14 @@ export function CreatorNotesPreviewModal({
               className="hidden items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-accent-soft hover:text-accent sm:inline-flex"
             >
               <Columns2 className="h-4 w-4" aria-hidden="true" />
-              Dock
+              {t('Dock')}
             </button>
             <button
               type="button"
               onClick={onClose}
               className="rounded-lg border px-3 py-2 text-sm font-medium transition-colors border-border text-fg hover:bg-hover"
             >
-              Close
+              {t('Close')}
             </button>
           </div>
         </div>
