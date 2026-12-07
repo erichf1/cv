@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Dexie from 'dexie';
 import { characterImportService } from '../../services/CharacterImportService';
 import { characterExportService } from '../../services/CharacterExportService';
 import { characterSettingsService } from '../../services/CharacterSettingsService';
+import {
+  EmbeddedBookDecisionExpired, lorebookAttachmentService, runLinkedLorebookTransaction, type EmbeddedBookReplacementDecision,
+} from '../../services/LorebookAttachmentService';
 import { buildSettingsBackup } from '../../services/SettingsBackupService';
 import {
   vaultRestoreService,
@@ -13,7 +17,10 @@ import { characterDb } from '../../db/CharacterDatabase';
 import { checkCardForExport, type ExportCheckFinding } from '../../services/exportChecklist';
 import { translateDocument } from '../../i18n/translateDocument';
 import type { CardExportFormat, VaultTab } from './types';
-import { downloadBlob } from './utils';
+import { downloadBlob } from '../../utils/downloadBlob';
+import { releaseChatEditors } from '../../utils/chatSessionFlush';
+import { stableSerialize } from '../../utils/snapshotCompare';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 
 interface UseVaultIOOptions {
   characterCount: number;
@@ -45,6 +52,18 @@ function isCharacterImportFile(file: File): boolean {
   );
 }
 
+async function readVaultBackupRevision(): Promise<string> {
+  const [characters, lorebooks, links] = await Promise.all([
+    characterDb.getAllCharacterListItems(), characterDb.getAllLorebookListItems(),
+    characterDb.characterLorebookAttachments.toArray(),
+  ]);
+  return stableSerialize({
+    characters: characters.map(({ id, createdAt, updatedAt, favorite }) => ({ id, createdAt, updatedAt, favorite })),
+    lorebooks: lorebooks.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt })),
+    links,
+  });
+}
+
 export function useVaultIO({
   characterCount,
   lorebookCount,
@@ -62,10 +81,14 @@ export function useVaultIO({
     name: string;
     format: CardExportFormat;
     findings: ExportCheckFinding[];
+    decision: EmbeddedBookReplacementDecision;
+    updatedAt: string;
   } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [backupConfirmOpen, setBackupConfirmOpen] = useState(false);
+  const [backupRevision, setBackupRevision] = useState<string | null>(null);
+  const backupConfirmOpen = backupRevision !== null;
+  const preparingBackup = useRef(false);
   const [includeBackupKeys, setIncludeBackupKeys] = useState(false);
   const [restoreLoaded, setRestoreLoaded] = useState<LoadedRestore | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -185,9 +208,12 @@ export function useVaultIO({
       setIsImporting(true);
       try {
         const loaded = await vaultRestoreService.loadPreview(file);
+        const settingsRevision = loaded.preview.settings
+          ? (await characterSettingsService.getSettings()).aiResetRevision ?? 0
+          : undefined;
         setRestoreResult(null);
         setRestoreProgress(null);
-        setRestoreLoaded(loaded);
+        setRestoreLoaded({ ...loaded, settingsRevision });
       } catch (err) {
         showStatus(err instanceof Error ? err.message : 'Could not read that backup file.', 7000);
       } finally {
@@ -204,10 +230,11 @@ export function useVaultIO({
   }, [isRestoring]);
 
   const dismissRestoreResult = useCallback(() => {
+    if (isRestoring) return;
     setRestoreResult(null);
     setRestoreLoaded(null);
     setRestoreProgress(null);
-  }, []);
+  }, [isRestoring]);
 
   const confirmRestore = useCallback(async () => {
     if (!restoreLoaded || isRestoring) return;
@@ -217,11 +244,10 @@ export function useVaultIO({
       const result = await vaultRestoreService.restore(restoreLoaded, (done, total) =>
         setRestoreProgress({ done, total })
       );
-      await refreshCharacters();
-      await refreshLorebooks();
       setRestoreLoaded(null);
       setRestoreProgress(null);
       setRestoreResult(result);
+      await Promise.allSettled([refreshCharacters(), refreshLorebooks()]);
     } catch {
       showStatus('Restore failed.', 7000);
       setRestoreLoaded(null);
@@ -231,8 +257,20 @@ export function useVaultIO({
     }
   }, [restoreLoaded, isRestoring, refreshCharacters, refreshLorebooks, showStatus]);
 
+  const retryRestoreMetadata = useCallback(async () => {
+    if (isRestoring || !restoreResult?.pendingMetadata?.length) return;
+    setIsRestoring(true);
+    try {
+      setRestoreResult(await vaultRestoreService.retryMetadata(restoreResult));
+      await Promise.allSettled([refreshCharacters(), refreshLorebooks()]);
+    } finally {
+      setIsRestoring(false);
+    }
+  }, [isRestoring, refreshCharacters, refreshLorebooks, restoreResult]);
+
   const importFiles = useCallback(
     async (files: FileList | File[]) => {
+      if (isRestoring) return;
       const list = Array.from(files);
       const zip = list.find(isZipFile);
       if (zip) {
@@ -251,7 +289,7 @@ export function useVaultIO({
       }
       await importCharacterFiles(list);
     },
-    [importCharacterFiles, importLorebookFiles, openRestore, showStatus]
+    [importCharacterFiles, importLorebookFiles, isRestoring, openRestore, showStatus]
   );
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -263,27 +301,41 @@ export function useVaultIO({
 
   const canBackup = true;
 
-  const handleBackupClick = () => {
-    if (isExportingVault) return;
-    setBackupConfirmOpen(true);
+  const handleBackupClick = async () => {
+    if (isExportingVault || preparingBackup.current) return;
+    preparingBackup.current = true;
+    try {
+      await releaseChatEditors();
+      setBackupRevision(await runLinkedLorebookTransaction(async () => {
+        await lorebookAttachmentService.resumePendingCopies();
+        return readVaultBackupRevision();
+      }));
+    } catch {
+      showStatus('Failed to recover linked lorebooks. Try backing up the vault again.');
+    } finally {
+      preparingBackup.current = false;
+    }
   };
 
   const handleBackupCancel = () => {
     if (isExportingVault) return;
-    setBackupConfirmOpen(false);
+    setBackupRevision(null);
   };
 
   const handleExportVault = async () => {
-    if (isExportingVault) return;
+    if (isExportingVault || backupRevision === null) return;
     setIsExportingVault(true);
     try {
-      const saved = await characterSettingsService.getSettings();
-      const settings = buildSettingsBackup(saved, includeBackupKeys, getFavoriteTags());
-      const result = await characterExportService.exportFullVaultAsZip(
-        characterDb.iterateAllCharacters(),
-        characterDb.iterateAllLorebooks(),
-        settings,
-      );
+      const result = await runLinkedLorebookTransaction(async () => {
+        if (await readVaultBackupRevision() !== backupRevision) {
+          throw new EmbeddedBookDecisionExpired('The vault changed. Open Backup vault again to confirm.');
+        }
+        const saved = await characterSettingsService.getSettings();
+        const settings = buildSettingsBackup(saved, includeBackupKeys, getFavoriteTags());
+        return Dexie.waitFor(characterExportService.exportFullVaultAsZip(
+          characterDb.iterateAllCharacters(), characterDb.iterateAllLorebooks(), settings,
+        ));
+      });
       if (result.success && result.blob && result.filename) {
         downloadBlob(result.blob, result.filename);
         const parts: string[] = [];
@@ -300,42 +352,45 @@ export function useVaultIO({
             : `Full backup downloaded (${parts.join(', ')})${includeBackupKeys ? '. It includes API keys, so store it somewhere private.' : '.'}`,
           7000
         );
-        setBackupConfirmOpen(false);
+        setBackupRevision(null);
       } else {
         showStatus(result.error || 'Failed to export vault backup.', 7000);
       }
-    } catch {
-      showStatus('Failed to export vault backup.');
+    } catch (error) {
+      if (error instanceof EmbeddedBookDecisionExpired) setBackupRevision(null);
+      showStatus(error instanceof EmbeddedBookDecisionExpired ? error.message : 'Failed to export vault backup.');
     } finally {
       setIsExportingVault(false);
     }
   };
 
   const handleCardExport = useCallback(
-    async (id: string, format: CardExportFormat, skipCheck = false) => {
+    async (id: string, format: CardExportFormat, createdAt: string, confirmed?: NonNullable<typeof cardExportCheck>) => {
       if (exportingCardId) return;
       setExportingCardId(id);
       try {
-        const character = await characterDb.getCharacter(id);
-        if (!character) {
-          showStatus('Character not found.');
-          return;
+        await releaseChatEditors();
+        const { card: character, decision, conflicts } = confirmed
+          ? { ...(await lorebookAttachmentService.readEmbeddedDecision(confirmed.decision)), decision: confirmed.decision, conflicts: [] }
+          : await lorebookAttachmentService.prepareCharacterDecision(id, { createdAt });
+        showLinkedLorebookConflicts(conflicts);
+        if (confirmed && character.updatedAt !== confirmed.updatedAt) {
+          throw new EmbeddedBookDecisionExpired('The character changed. Check it again before exporting.');
         }
 
-        if (checkBeforeExport && !skipCheck) {
+        if (checkBeforeExport && !confirmed) {
           const findings = checkCardForExport(character.data.spec, character.data.characterBook, translateDocument);
           if (findings.length > 0) {
-            setCardExportCheck({ id, name: character.name, format, findings });
+            setCardExportCheck({ id, name: character.name, format, findings,
+              decision, updatedAt: character.updatedAt });
             return;
           }
         }
 
-        const result =
-          format === 'png'
-            ? await characterExportService.exportAsPNG(character)
-            : await characterExportService.exportAsJSON(character);
+        const result = await characterExportService.exportPreparedCard(format, character, decision);
 
         if (result.success && result.blob && result.filename) {
+          if (confirmed) setCardExportCheck(null);
           downloadBlob(result.blob, result.filename);
           showStatus(
             format === 'png'
@@ -351,8 +406,9 @@ export function useVaultIO({
             7000
           );
         }
-      } catch {
-        showStatus('Export failed.');
+      } catch (error) {
+        if (error instanceof EmbeddedBookDecisionExpired) setCardExportCheck(null);
+        showStatus(error instanceof EmbeddedBookDecisionExpired ? error.message : 'Export failed.');
       } finally {
         setExportingCardId(null);
       }
@@ -363,8 +419,7 @@ export function useVaultIO({
   const confirmCardExport = () => {
     if (!cardExportCheck) return;
     const { id, format } = cardExportCheck;
-    setCardExportCheck(null);
-    void handleCardExport(id, format, true);
+    void handleCardExport(id, format, cardExportCheck.decision.createdAt, cardExportCheck);
   };
 
   const isImportableDrag = (e: React.DragEvent) => {
@@ -451,6 +506,7 @@ export function useVaultIO({
     handleBackupCancel,
     handleExportVault,
     confirmRestore,
+    retryRestoreMetadata,
     cancelRestore,
     dismissRestoreResult,
     handleCardExport,

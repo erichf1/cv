@@ -136,6 +136,13 @@ export function findEntryByName(
   });
 }
 
+export function lorebookEntryInvariant(
+  entry: Pick<LorebookEntry, 'content' | 'keys' | 'constant' | 'enabled'>,
+): 'content' | 'keys' | undefined {
+  if (!entry.content?.trim()) return 'content';
+  if (entry.enabled !== false && !entry.constant && !entry.keys?.some(key => key.trim())) return 'keys';
+}
+
 export function parseEntryId(raw: string | undefined): number | null {
   if (!raw) return null;
   const trimmed = raw.trim().replace(/^#/, '');
@@ -263,10 +270,11 @@ function applyUpdateEntry(book: CharacterBook, action: ParsedAction): UpdateEntr
   const keys = hasKeys ? parseCommaList(action.headers.keys) : existing.keys;
   const constant = constantFlag.value;
 
-  if (!content) {
+  const invalid = lorebookEntryInvariant({ ...existing, content, keys, constant, ...flags.patch });
+  if (invalid === 'content') {
     return updateEntryError(book, 'error: content is empty');
   }
-  if (!constant && keys.length === 0) {
+  if (invalid === 'keys') {
     return updateEntryError(book, 'error: non-constant entries need at least one key');
   }
 
@@ -442,10 +450,11 @@ function applyAddEntry(
   }
   const constant = constantFlag.value;
 
-  if (!content) {
+  const invalid = lorebookEntryInvariant({ enabled: true, content, keys, constant, ...flags.patch });
+  if (invalid === 'content') {
     return addEntryError(book, 'error: content is empty');
   }
-  if (!constant && keys.length === 0) {
+  if (invalid === 'keys') {
     return addEntryError(book, 'error: non-constant entries need at least one key');
   }
 

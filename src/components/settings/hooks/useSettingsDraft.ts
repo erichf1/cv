@@ -6,10 +6,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   AIConfig,
+  CharacterVaultSettings,
   PromptModelBinding,
   PromptModelMap,
   PromptSettings,
   SamplerSettings,
+  SpellcheckSettings,
   ToolbarConfig,
 } from '../../../db/characterTypes';
 import {
@@ -48,6 +50,7 @@ import {
 import { normalizeModelBinding, normalizePromptModelMap } from '../../../services/resolveOperationConfig';
 import { normalizeOpenCodeGoProxyUrl } from '../../../services/providers/OpenCodeGoProvider';
 import { normalizeZaiCodingPlanProxyUrl } from '../../../services/providers/ZaiCodingPlanProvider';
+import { getProxyProviderScope } from '../../../services/providers';
 import {
   prunePromptModelsForToolbar,
   toolbarButtonLabel,
@@ -62,6 +65,11 @@ import {
 import { normalizeBaseUrl, rememberModelForUrl } from '../config/aiBaseUrlPresets';
 import type { AddToast, SettingsDraft } from '../types';
 import { DEFAULT_UI_LANGUAGE, normalizeUILanguage } from '../../../i18n/languages';
+import {
+  applyBackupToDraft, backupSuppliesFavorites, buildSettingsBackup, commitSettingsBackup, type SettingsBackupFile,
+} from '../../../services/SettingsBackupService';
+import { applyFieldEdits, diffFields, fieldValuesEqual } from '../../../utils/objectFieldEdits';
+import { getStoredApiKey } from '../../../utils/aiBaseUrl';
 
 export function createDefaultDraft(): SettingsDraft {
   return {
@@ -83,6 +91,7 @@ export function createDefaultDraft(): SettingsDraft {
     agentKeepEdits: DEFAULT_AGENT_KEEP_EDITS,
     agentSkillsEnabled: DEFAULT_AGENT_SKILLS_ENABLED,
     agentSkills: cloneDefaultAgentSkills(),
+    agentSkillsExplicit: false,
     creatorNotesRemoteWarning: DEFAULT_CREATOR_NOTES_REMOTE_WARNING,
     exportChecklist: DEFAULT_EXPORT_CHECKLIST,
     roleplayHighlight: { ...DEFAULT_ROLEPLAY_HIGHLIGHT_SETTINGS },
@@ -242,24 +251,202 @@ interface UseSettingsDraftOptions {
   panelRef: React.RefObject<HTMLElement | null>;
 }
 
+interface SettingsRestore {
+  date: string;
+  fingerprint: string;
+  pending: boolean;
+  backup: SettingsBackupFile;
+  aiResetRevision: number;
+  committedRevision?: number;
+}
+
+function mergeChangedFields<T extends object>(current: T, before: Partial<T>, after: Partial<T>): T {
+  return applyFieldEdits(current, diffFields(before, after).map(edit => {
+    const saved = current[edit.field as keyof T];
+    return isSettingsObject(edit.after)
+      && (edit.before === undefined || isSettingsObject(edit.before))
+      && (saved === undefined || isSettingsObject(saved))
+      ? { ...edit, after: mergeChangedFields<Record<string, unknown>>(saved ?? {}, edit.before ?? {}, edit.after) }
+      : edit;
+  }));
+}
+
+function isSettingsObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function prepareDraftAI(ai: AIConfig): AIConfig {
+  const normalizedBaseUrl = normalizeBaseUrl(ai.baseUrl);
+  return persistableAIConfig({
+    ...ai,
+    openCodeGoProxyUrl: normalizeOpenCodeGoProxyUrl(ai.openCodeGoProxyUrl),
+    zaiCodingPlanProxyUrl: normalizeZaiCodingPlanProxyUrl(ai.zaiCodingPlanProxyUrl),
+    apiKeysByBaseUrl: {
+      ...(ai.apiKeysByBaseUrl ?? {}),
+      ...(normalizedBaseUrl && ai.apiKey ? { [normalizedBaseUrl]: ai.apiKey } : {}),
+    },
+    modelIdsByBaseUrl: rememberModelForUrl(ai.modelIdsByBaseUrl, ai.customBaseUrlPresets, normalizedBaseUrl, ai.modelId),
+  });
+}
+
+function mergeDraftMap<T>(current?: Record<string, T>, before?: Record<string, T>, after?: Record<string, T>): Record<string, T> {
+  const result = mergeChangedFields(current ?? {}, before ?? {}, after ?? {});
+  return Object.fromEntries(Object.entries(result).filter(([, value]) => value !== undefined));
+}
+
+function mergeProxyToken(
+  finalUrl: string | undefined, current: [string | undefined, string | undefined],
+  before: [string | undefined, string | undefined], after: [string | undefined, string | undefined],
+  onExpired?: () => void,
+): string | undefined {
+  if (!finalUrl) return undefined;
+  const [draftUrl, draftToken] = after;
+  const [previousUrl, previousToken] = before;
+  const explicitlyEdited = draftUrl === previousUrl ? draftToken !== previousToken : draftToken !== undefined;
+  if (finalUrl === draftUrl && explicitlyEdited) return draftToken;
+  if (explicitlyEdited) onExpired?.();
+  return finalUrl === current[0] ? current[1] : undefined;
+}
+
+function mergeDraftAI(current: AIConfig, before: AIConfig, after: AIConfig, onProxyExpired?: () => void): AIConfig {
+  const merged = mergeChangedFields(current, before, after);
+  merged.apiKeysByBaseUrl = mergeDraftMap(current.apiKeysByBaseUrl, before.apiKeysByBaseUrl, after.apiKeysByBaseUrl);
+  merged.modelIdsByBaseUrl = mergeDraftMap(current.modelIdsByBaseUrl, before.modelIdsByBaseUrl, after.modelIdsByBaseUrl);
+  merged.endpointModesByBaseUrl = mergeDraftMap(current.endpointModesByBaseUrl, before.endpointModesByBaseUrl, after.endpointModesByBaseUrl);
+  const url = normalizeBaseUrl(merged.baseUrl);
+  merged.apiKey = url ? getStoredApiKey(merged.apiKeysByBaseUrl, url) : after.apiKey;
+  if (url !== normalizeBaseUrl(current.baseUrl)) merged.modelId = after.modelId;
+  else if (url !== normalizeBaseUrl(after.baseUrl)) merged.modelId = current.modelId;
+  merged.openCodeGoProxyToken = mergeProxyToken(merged.openCodeGoProxyUrl,
+    [current.openCodeGoProxyUrl, current.openCodeGoProxyToken],
+    [before.openCodeGoProxyUrl, before.openCodeGoProxyToken],
+    [after.openCodeGoProxyUrl, after.openCodeGoProxyToken], onProxyExpired);
+  merged.zaiCodingPlanProxyToken = mergeProxyToken(merged.zaiCodingPlanProxyUrl,
+    [current.zaiCodingPlanProxyUrl, current.zaiCodingPlanProxyToken],
+    [before.zaiCodingPlanProxyUrl, before.zaiCodingPlanProxyToken],
+    [after.zaiCodingPlanProxyUrl, after.zaiCodingPlanProxyToken], onProxyExpired);
+  return merged;
+}
+
+function draftUISettings(draft: SettingsDraft): Partial<CharacterVaultSettings['ui']> {
+  return {
+    showLuckyVortex: draft.showLuckyVortex,
+    language: draft.uiLanguage,
+    editorFontSize: draft.editorFontSize,
+    markdownImageOpenLinks: draft.markdownImageOpenLinks,
+    defaultChatPanel: draft.defaultChatPanel,
+    requireAgentReview: draft.requireAgentReview,
+    agentKeepEdits: draft.agentKeepEdits,
+    agentSkillsEnabled: draft.agentSkillsEnabled,
+    creatorNotesRemoteWarning: draft.creatorNotesRemoteWarning,
+    exportChecklist: draft.exportChecklist,
+    roleplayHighlight: normalizeRoleplayHighlight(draft.roleplayHighlight),
+    macroHighlight: normalizeMacroHighlight(draft.macroHighlight),
+    macroAutoConvert: draft.macroAutoConvert,
+  };
+}
+
+function draftRowFields(draft: SettingsDraft): Partial<CharacterVaultSettings> {
+  return {
+    sectionOrder: draft.sectionOrder,
+    hiddenSections: draft.hiddenSections,
+    contextSectionIds: draft.contextSectionIds,
+    studio: normalizeStudioSettings(draft.studio),
+    agentSkills: draft.agentSkillsExplicit ? storableAgentSkills(draft.agentSkills) : undefined,
+  };
+}
+
+function rebaseSettingsDraft(current: SettingsDraft, before: SettingsDraft, after: SettingsDraft): SettingsDraft {
+  return {
+    ...mergeChangedFields(current, before, after),
+    ai: mergeDraftAI(prepareDraftAI(current.ai), prepareDraftAI(before.ai), prepareDraftAI(after.ai)),
+  };
+}
+
+function draftFromSettings(settings: CharacterVaultSettings, favorites: SettingsDraft['studioFavorites']): SettingsDraft {
+  const ui = settings.ui;
+  const spell = ui.spellcheck ?? DEFAULT_SPELLCHECK_SETTINGS;
+  const sectionOrder = settings.sectionOrder ?? DEFAULT_SECTION_ORDER;
+  return {
+    ai: mergeLoadedAIConfig(settings.ai ?? DEFAULT_SETTINGS.ai),
+    sampler: mergeLoadedSampler({ ...DEFAULT_SETTINGS.sampler, ...settings.sampler }),
+    prompts: { ...DEFAULT_SETTINGS.prompts, ...settings.prompts },
+    promptModels: normalizePromptModelMap(settings.promptModels),
+    toolbar: normalizeToolbarConfig(settings.toolbar),
+    agentModel: normalizeModelBinding(settings.agentModel),
+    showLuckyVortex: ui.showLuckyVortex ?? true,
+    uiLanguage: normalizeUILanguage(ui.language),
+    editorFontSize: ui.editorFontSize ?? DEFAULT_CHARACTER_VAULT_SETTINGS.ui.editorFontSize,
+    markdownImageOpenLinks: ui.markdownImageOpenLinks ?? DEFAULT_MARKDOWN_IMAGE_OPEN_LINKS,
+    defaultChatPanel: normalizeDefaultChatPanel(ui.defaultChatPanel),
+    requireAgentReview: ui.requireAgentReview ?? DEFAULT_REQUIRE_AGENT_REVIEW,
+    agentKeepEdits: ui.agentKeepEdits ?? DEFAULT_AGENT_KEEP_EDITS,
+    agentSkillsEnabled: ui.agentSkillsEnabled ?? DEFAULT_AGENT_SKILLS_ENABLED,
+    agentSkills: resolveAgentSkills(settings.agentSkills),
+    agentSkillsExplicit: settings.agentSkills !== undefined,
+    creatorNotesRemoteWarning: ui.creatorNotesRemoteWarning ?? DEFAULT_CREATOR_NOTES_REMOTE_WARNING,
+    exportChecklist: ui.exportChecklist ?? DEFAULT_EXPORT_CHECKLIST,
+    roleplayHighlight: normalizeRoleplayHighlight(ui.roleplayHighlight),
+    macroHighlight: normalizeMacroHighlight(ui.macroHighlight),
+    macroAutoConvert: ui.macroAutoConvert ?? DEFAULT_MACRO_AUTO_CONVERT,
+    spellcheckEnabled: spell.enabled,
+    spellcheckLanguage: spell.language,
+    spellcheckIgnoredWords: spell.ignoredWords ?? [],
+    spellcheckCustomWords: spell.customWords ?? [],
+    sectionOrder: [...sectionOrder, ...DEFAULT_SECTION_ORDER.filter(id => !sectionOrder.includes(id))],
+    hiddenSections: settings.hiddenSections ?? [],
+    contextSectionIds: settings.contextSectionIds ?? [],
+    studioFavorites: favorites,
+    studio: normalizeStudioSettings(settings.studio),
+  };
+}
+
 export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }: UseSettingsDraftOptions) {
-  const [draft, setDraft] = useState<SettingsDraft>(createDefaultDraft);
+  const [draft, setLoadedDraft] = useState<SettingsDraft>(createDefaultDraft);
+  const setDraft = useCallback<React.Dispatch<React.SetStateAction<SettingsDraft>>>((update) => {
+    setLoadedDraft((prev) => {
+      const next = typeof update === 'function' ? update(prev) : update;
+      if (next.ai === prev.ai) return next;
+
+      const goUrl = normalizeOpenCodeGoProxyUrl(next.ai.openCodeGoProxyUrl);
+      const zaiUrl = normalizeZaiCodingPlanProxyUrl(next.ai.zaiCodingPlanProxyUrl);
+      const ai = {
+        ...next.ai,
+        openCodeGoProxyToken: goUrl && goUrl === normalizeOpenCodeGoProxyUrl(prev.ai.openCodeGoProxyUrl)
+          ? next.ai.openCodeGoProxyToken : undefined,
+        zaiCodingPlanProxyToken: zaiUrl && zaiUrl === normalizeZaiCodingPlanProxyUrl(prev.ai.zaiCodingPlanProxyUrl)
+          ? next.ai.zaiCodingPlanProxyToken : undefined,
+      };
+      const prevScope = getProxyProviderScope(prev.ai);
+      const nextScope = getProxyProviderScope(ai);
+      if (prevScope && nextScope && prevScope !== nextScope &&
+          normalizeBaseUrl(ai.baseUrl) === normalizeBaseUrl(prev.ai.baseUrl)) {
+        ai.availableModels = [];
+      }
+      return { ...next, ai };
+    });
+  }, []);
   const [isLoading, setIsLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [savedDraft, setSavedDraft] = useState<SettingsDraft | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [hasUnreconciledSave, setHasUnreconciledSave] = useState(false);
   /** Tied to the draft it was raised for, so an edit hides it until the next save attempt. */
-  const [saveError, setSaveError] = useState<{ fingerprint: string; message: string } | null>(null);
+  const [saveError, setSaveError] = useState<{ fingerprint: string; message: string; retryable?: boolean } | null>(null);
   const [isEditingText, setIsEditingText] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<SettingsRestore | null>(null);
   const mountedRef = useRef(true);
-  const loadedContextRef = useRef<SettingsDraft['contextSectionIds']>([]);
   const loadedFavoritesRef = useRef<SettingsDraft['studioFavorites']>([]);
+  const appliedDraftRef = useRef<SettingsDraft | null>(null);
+  const aiResetRevisionRef = useRef(0);
+  const pendingRestoreRef = useRef<SettingsRestore | null>(null);
   const draftRef = useRef(draft);
   const savedDraftRef = useRef(savedDraft);
   const readyRef = useRef(false);
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const failedSaveRef = useRef<{ fingerprint: string; restore: SettingsRestore | null } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -277,6 +464,10 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
   }, [savedDraft]);
 
   useLayoutEffect(() => {
+    pendingRestoreRef.current = restoreTarget?.pending ? restoreTarget : null;
+  }, [restoreTarget]);
+
+  useLayoutEffect(() => {
     readyRef.current = !isLoading && !loadFailed;
   }, [isLoading, loadFailed]);
 
@@ -289,68 +480,19 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
       setIsLoading(true);
       setLoadFailed(false);
       try {
-        const [config, sampler, prompts, promptModels, toolbar, agentModel, fullSettings, secOrder, secHidden, spell, studio, contextIds, roleplayHighlight, macroHighlight] =
-          await Promise.all([
-            characterSettingsService.getAISettings(),
-            characterSettingsService.getSamplerSettings(),
-            characterSettingsService.getPromptSettings(),
-            characterSettingsService.getPromptModels(),
-            characterSettingsService.getToolbarConfig(),
-            characterSettingsService.getAgentModel(),
-            characterSettingsService.getSettings(),
-            characterSettingsService.getSectionOrder(),
-            characterSettingsService.getHiddenSections(),
-            characterSettingsService.getSpellcheckSettings(),
-            characterSettingsService.getStudioSettings(),
-            characterSettingsService.getContextSectionIds(),
-            characterSettingsService.getRoleplayHighlight(),
-            characterSettingsService.getMacroHighlight(),
-          ]);
-
+        const fullSettings = await characterSettingsService.getSettings();
         if (cancelled || !mountedRef.current) return;
-
-        loadedContextRef.current = [...contextIds];
+        aiResetRevisionRef.current = fullSettings.aiResetRevision ?? 0;
         loadedFavoritesRef.current = getFavoriteTags();
-
-        const loaded: SettingsDraft = {
-          ai: mergeLoadedAIConfig(config),
-          sampler: mergeLoadedSampler(sampler),
-          prompts,
-          promptModels,
-          toolbar,
-          agentModel,
-          showLuckyVortex: fullSettings.ui?.showLuckyVortex ?? true,
-          uiLanguage: normalizeUILanguage(fullSettings.ui?.language),
-          editorFontSize:
-            fullSettings.ui?.editorFontSize ?? DEFAULT_CHARACTER_VAULT_SETTINGS.ui.editorFontSize,
-          markdownImageOpenLinks:
-            fullSettings.ui?.markdownImageOpenLinks ?? DEFAULT_MARKDOWN_IMAGE_OPEN_LINKS,
-          defaultChatPanel: normalizeDefaultChatPanel(fullSettings.ui?.defaultChatPanel),
-          requireAgentReview:
-            fullSettings.ui?.requireAgentReview ?? DEFAULT_REQUIRE_AGENT_REVIEW,
-          agentKeepEdits: fullSettings.ui?.agentKeepEdits ?? DEFAULT_AGENT_KEEP_EDITS,
-          agentSkillsEnabled: fullSettings.ui?.agentSkillsEnabled ?? DEFAULT_AGENT_SKILLS_ENABLED,
-          agentSkills: resolveAgentSkills(fullSettings.agentSkills),
-          creatorNotesRemoteWarning:
-            fullSettings.ui?.creatorNotesRemoteWarning ?? DEFAULT_CREATOR_NOTES_REMOTE_WARNING,
-          exportChecklist: fullSettings.ui?.exportChecklist ?? DEFAULT_EXPORT_CHECKLIST,
-          roleplayHighlight: normalizeRoleplayHighlight(roleplayHighlight),
-          macroHighlight: normalizeMacroHighlight(macroHighlight),
-          macroAutoConvert: fullSettings.ui?.macroAutoConvert ?? DEFAULT_MACRO_AUTO_CONVERT,
-          spellcheckEnabled: spell.enabled,
-          spellcheckLanguage: spell.language,
-          spellcheckIgnoredWords: [...(spell.ignoredWords ?? [])],
-          spellcheckCustomWords: [...(spell.customWords ?? [])],
-          sectionOrder: secOrder,
-          hiddenSections: secHidden,
-          contextSectionIds: [...contextIds],
-          studioFavorites: loadedFavoritesRef.current,
-          studio: normalizeStudioSettings(studio),
-        };
-        setDraft(loaded);
+        const loaded = draftFromSettings(fullSettings, loadedFavoritesRef.current);
+        appliedDraftRef.current = loaded;
+        setLoadedDraft(loaded);
         setSavedDraft(loaded);
+        failedSaveRef.current = null;
+        setHasUnreconciledSave(false);
         setSaveError(null);
         setLastSavedAt(null);
+        setRestoreTarget(null);
         setIsEditingText(false);
       } catch (err) {
         if (cancelled || !mountedRef.current) return;
@@ -372,136 +514,278 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
 
   const retryLoad = useCallback(() => setLoadAttempt((n) => n + 1), []);
 
-  const persist = useCallback(async (target: SettingsDraft, previous: SettingsDraft) => {
-    const clampedSampler: SamplerSettings = {
-      ...target.sampler,
-      contextLength: clampContextLength(target.sampler.contextLength),
-      maxTokens: Math.min(target.sampler.maxTokens, 8192),
-    };
+  const readAIResetRevision = useCallback(() => aiResetRevisionRef.current, []);
+  const applyAIReset = useCallback(({ ai: config, revision, restored }: {
+    ai: AIConfig; revision: number; restored?: CharacterVaultSettings;
+  }) => {
+    if (revision <= aiResetRevisionRef.current) return;
+    aiResetRevisionRef.current = revision;
+    const ai = mergeLoadedAIConfig(config);
+    if (restored) {
+      loadedFavoritesRef.current = getFavoriteTags();
+      const current = draftFromSettings(restored, loadedFavoritesRef.current);
+      draftRef.current = appliedDraftRef.current = savedDraftRef.current = current;
+      pendingRestoreRef.current = null;
+      failedSaveRef.current = null;
+      if (mountedRef.current) {
+        setLoadedDraft(current);
+        setSavedDraft(current);
+        setRestoreTarget(null);
+        setHasUnreconciledSave(false);
+        setSaveError(null);
+      }
+      return;
+    }
+    const replaceAI = (previous: SettingsDraft): SettingsDraft => ({ ...previous, ai });
+    draftRef.current = replaceAI(draftRef.current);
+    if (appliedDraftRef.current) appliedDraftRef.current = replaceAI(appliedDraftRef.current);
+    if (savedDraftRef.current) savedDraftRef.current = replaceAI(savedDraftRef.current);
+    if (!mountedRef.current) return;
+    setLoadedDraft(replaceAI);
+    setSavedDraft(savedDraftRef.current);
+  }, []);
 
-    const normalizedBaseUrl = normalizeBaseUrl(target.ai.baseUrl);
-    const toolbar = normalizeToolbarConfig(target.toolbar);
-    const promptModels = prunePromptModelsForToolbar(
-      normalizePromptModelMap(target.promptModels),
-      toolbar,
-    );
-    const agentModel = normalizeModelBinding(target.agentModel) ?? null;
-
-    await characterSettingsService.saveAllAISettings(
-      {
-        ...target.ai,
-        openCodeGoProxyUrl: normalizeOpenCodeGoProxyUrl(target.ai.openCodeGoProxyUrl),
-        zaiCodingPlanProxyUrl: normalizeZaiCodingPlanProxyUrl(target.ai.zaiCodingPlanProxyUrl),
-        apiKeysByBaseUrl: {
-          ...(target.ai.apiKeysByBaseUrl ?? {}),
-          ...(normalizedBaseUrl && target.ai.apiKey
-            ? { [normalizedBaseUrl]: target.ai.apiKey }
-            : {}),
-        },
-        modelIdsByBaseUrl: rememberModelForUrl(
-          target.ai.modelIdsByBaseUrl,
-          target.ai.customBaseUrlPresets,
-          normalizedBaseUrl,
-          target.ai.modelId,
-        ),
-      },
-      clampedSampler,
-      target.prompts,
-      promptModels,
-      agentModel,
-      toolbar,
-    );
-
-    const currentSettings = await characterSettingsService.getSettings();
-    const contextChanged =
-      JSON.stringify(target.contextSectionIds) !== JSON.stringify(loadedContextRef.current);
-    await characterSettingsService.saveRoleplayHighlight(target.roleplayHighlight);
-    await characterSettingsService.saveMacroHighlight(target.macroHighlight);
-    await characterSettingsService.saveSettings({
-      ...currentSettings,
-      ui: {
-        ...currentSettings.ui,
-        showLuckyVortex: target.showLuckyVortex,
-        language: target.uiLanguage,
-        // The editor changes font size directly; only overwrite it when this draft changed it (backup import).
-        ...(target.editorFontSize !== previous.editorFontSize
-          ? { editorFontSize: target.editorFontSize }
-          : {}),
-        markdownImageOpenLinks: target.markdownImageOpenLinks,
-        defaultChatPanel: target.defaultChatPanel,
-        requireAgentReview: target.requireAgentReview,
-        agentKeepEdits: target.agentKeepEdits,
-        agentSkillsEnabled: target.agentSkillsEnabled,
-        creatorNotesRemoteWarning: target.creatorNotesRemoteWarning,
-        exportChecklist: target.exportChecklist,
-        roleplayHighlight: normalizeRoleplayHighlight(target.roleplayHighlight),
-        macroHighlight: normalizeMacroHighlight(target.macroHighlight),
-        macroAutoConvert: target.macroAutoConvert,
-      },
-      sectionOrder: target.sectionOrder,
-      hiddenSections: target.hiddenSections,
-      ...(contextChanged ? { contextSectionIds: target.contextSectionIds } : {}),
-      studio: normalizeStudioSettings(target.studio),
-      agentSkills: storableAgentSkills(target.agentSkills),
-    });
-    if (contextChanged) loadedContextRef.current = [...target.contextSectionIds];
-
-    const favoritesChanged =
-      JSON.stringify(target.studioFavorites) !== JSON.stringify(loadedFavoritesRef.current);
-    if (favoritesChanged) {
-      loadedFavoritesRef.current = setFavoriteTags(target.studioFavorites);
-      notifyFavoritesChanged();
+  const persist = useCallback(async (target: SettingsDraft, saved: SettingsDraft, restore: SettingsRestore | null) => {
+    const before = appliedDraftRef.current ?? saved;
+    const expectedRevision = restore?.aiResetRevision ?? aiResetRevisionRef.current;
+    let current: CharacterVaultSettings;
+    if (restore) {
+      const result = restore.committedRevision === undefined
+        ? await commitSettingsBackup(restore.backup, expectedRevision)
+        : await characterSettingsService.runSettingsTransaction(async () => {
+          const settings = await characterSettingsService.getSettings();
+          return { settings, applied: (settings.aiResetRevision ?? 0) === restore.committedRevision };
+        });
+      current = result.settings;
+      const revision = current.aiResetRevision ?? 0;
+      if (!result.applied) {
+        const persisted = draftFromSettings(current, getFavoriteTags());
+        applyAIReset({ ai: persisted.ai, revision, restored: current });
+        if (mountedRef.current) addToast('error', 'Settings changed. Choose the backup again to confirm.');
+        return { persisted, restoreApplied: false };
+      }
+      restore.committedRevision = revision;
+      aiResetRevisionRef.current = revision;
+      if (backupSuppliesFavorites(restore.backup)) {
+        const favorites = restore.backup.settings.studioFavorites;
+        if (!fieldValuesEqual(favorites, getFavoriteTags())) {
+          const newer = await characterSettingsService.runSettingsTransaction(async () => {
+            const latest = await characterSettingsService.getSettings();
+            if ((latest.aiResetRevision ?? 0) !== revision) return latest;
+            loadedFavoritesRef.current = setFavoriteTags(favorites, true);
+            notifyFavoritesChanged();
+          });
+          if (newer) {
+            const persisted = draftFromSettings(newer, getFavoriteTags());
+            applyAIReset({ ai: persisted.ai, revision: newer.aiResetRevision ?? 0, restored: newer });
+            if (mountedRef.current) addToast('error', 'Settings changed. Choose the backup again to confirm.');
+            return { persisted, restoreApplied: false };
+          }
+        }
+      }
+      const persisted = draftFromSettings(current, getFavoriteTags());
+      appliedDraftRef.current = persisted;
+      await reloadSettings();
+      if (pendingRestoreRef.current === restore) {
+        const acknowledge = (latest: SettingsDraft) => latest === target ? persisted : rebaseSettingsDraft(persisted, target, latest);
+        draftRef.current = acknowledge(draftRef.current);
+        if (mountedRef.current) setLoadedDraft(acknowledge);
+      }
+      return { persisted, restoreApplied: true };
     }
 
-    const storedSpell = await characterSettingsService.getSpellcheckSettings();
-    await characterSettingsService.saveSpellcheckSettings({
-      enabled: target.spellcheckEnabled,
-      language: target.spellcheckLanguage,
-      ignoredWords: [...new Set([...storedSpell.ignoredWords, ...target.spellcheckIgnoredWords])],
-      customWords: [...new Set([...storedSpell.customWords, ...target.spellcheckCustomWords])],
+    let proxyExpired = false;
+    const result = await characterSettingsService.runSettingsTransaction(async () => {
+      const current = await characterSettingsService.getSettings();
+      const revision = current.aiResetRevision ?? 0;
+      if (revision !== expectedRevision) return { current, stale: true };
+      const ai = mergeDraftAI(prepareDraftAI(current.ai ?? DEFAULT_SETTINGS.ai), prepareDraftAI(before.ai), prepareDraftAI(target.ai),
+        () => { proxyExpired = true; });
+      const sampler: SamplerSettings = {
+        ...target.sampler,
+        contextLength: clampContextLength(target.sampler.contextLength),
+        maxTokens: Math.min(target.sampler.maxTokens, 8192),
+      };
+      const toolbar = mergeChangedFields(normalizeToolbarConfig(current.toolbar ?? before.toolbar),
+        before.toolbar, normalizeToolbarConfig(target.toolbar));
+      const bindings = mergeDraftMap(current.promptModels, before.promptModels, target.promptModels);
+      const promptModels = prunePromptModelsForToolbar(normalizePromptModelMap(bindings), toolbar);
+      const agentModel = fieldValuesEqual(before.agentModel, target.agentModel) ? current.agentModel : target.agentModel;
+      await characterSettingsService.saveAllAISettings(
+        ai,
+        mergeChangedFields(mergeLoadedSampler(current.sampler ?? before.sampler), before.sampler, sampler),
+        mergeChangedFields(current.prompts ?? before.prompts, before.prompts, target.prompts),
+        promptModels,
+        normalizeModelBinding(agentModel) ?? null,
+        toolbar,
+      );
+
+      const currentSettings = await characterSettingsService.getSettings();
+      await characterSettingsService.saveSettings({
+        ...mergeChangedFields(currentSettings, draftRowFields(before), draftRowFields(target)),
+        ui: mergeChangedFields(currentSettings.ui, draftUISettings(before), draftUISettings(target)),
+      });
+      await characterSettingsService.saveSpellcheckSettings(mergeChangedFields<Partial<SpellcheckSettings>>({}, {
+        enabled: before.spellcheckEnabled, language: before.spellcheckLanguage,
+      }, { enabled: target.spellcheckEnabled, language: target.spellcheckLanguage }));
+      return { current: await characterSettingsService.getSettings(), stale: false };
     });
 
+    current = result.current;
+    if (result.stale) {
+      const persisted = draftFromSettings(current, getFavoriteTags());
+      applyAIReset({ ai: persisted.ai, revision: current.aiResetRevision ?? 0, restored: current });
+      return { persisted, restoreApplied: false };
+    }
+    if (!fieldValuesEqual(target.studioFavorites, before.studioFavorites)) {
+      loadedFavoritesRef.current = setFavoriteTags(target.studioFavorites, true);
+      notifyFavoritesChanged();
+    }
+    const persisted = draftFromSettings(current, getFavoriteTags());
+    if (normalizeBaseUrl(persisted.ai.baseUrl) === normalizeBaseUrl(target.ai.baseUrl)
+      && getProxyProviderScope(persisted.ai) === getProxyProviderScope(target.ai)) {
+      persisted.ai.availableModels = target.ai.availableModels;
+    }
+    appliedDraftRef.current = persisted;
     await reloadSettings();
-  }, [reloadSettings]);
+    if (proxyExpired && mountedRef.current) addToast('error', 'The proxy URL changed. Review the current URL before editing its token.');
+    const acknowledge = (latest: SettingsDraft) => latest === target ? persisted : rebaseSettingsDraft(persisted, target, latest);
+    draftRef.current = acknowledge(draftRef.current);
+    if (mountedRef.current) setLoadedDraft(acknowledge);
+    return { persisted, restoreApplied: true };
+  }, [addToast, applyAIReset, reloadSettings]);
 
   const runSave = useCallback(async () => {
     const target = draftRef.current;
     const previous = savedDraftRef.current;
     // The draft is defaults or stale until a load succeeds; saving it would overwrite real settings.
-    if (!readyRef.current || !previous) return;
+    if (!readyRef.current || !previous) return true;
+    const restore = pendingRestoreRef.current;
     const fingerprint = draftFingerprint(target);
-    if (fingerprint === draftFingerprint(previous)) return;
+    if (!failedSaveRef.current && !restore && fingerprint === draftFingerprint(previous)) return true;
 
     const validationError = validateDraft(target);
     if (validationError) {
       if (mountedRef.current) setSaveError({ fingerprint, message: validationError });
-      return;
+      return !failedSaveRef.current && !restore;
     }
 
     if (mountedRef.current) setIsSaving(true);
     try {
-      await persist(target, previous);
-      savedDraftRef.current = target;
-      if (!mountedRef.current) return;
-      setSavedDraft(target);
+      const { persisted, restoreApplied } = await persist(target, previous, restore);
+      savedDraftRef.current = persisted;
+      failedSaveRef.current = null;
+      if (restore && pendingRestoreRef.current === restore) {
+        pendingRestoreRef.current = null;
+        if (mountedRef.current) {
+          setRestoreTarget(current => current === restore
+            ? restoreApplied ? { ...restore, fingerprint: draftFingerprint(persisted), pending: false } : null
+            : current);
+        }
+      }
+      if (!mountedRef.current) return true;
+      setSavedDraft(persisted);
+      setHasUnreconciledSave(false);
       setSaveError(null);
       setLastSavedAt(Date.now());
+      return true;
     } catch (err) {
+      failedSaveRef.current = { fingerprint, restore };
       console.error('Failed to save settings:', err);
       if (mountedRef.current) {
-        setSaveError({ fingerprint, message: 'Could not save settings. Your next change will try again.' });
+        setHasUnreconciledSave(true);
+        setSaveError({ fingerprint, message: 'Could not save settings.', retryable: true });
       }
+      return false;
     } finally {
       if (mountedRef.current) setIsSaving(false);
     }
   }, [persist]);
 
-  /** Queued so saves never overlap; each one reads the latest draft when it starts. */
-  const saveNow = useCallback((): Promise<void> => {
-    const next = saveQueueRef.current.then(runSave);
-    saveQueueRef.current = next;
-    return next;
+  const drainSaves = useCallback(async (exporting = false): Promise<boolean> => {
+    for (;;) {
+      const target = draftRef.current;
+      const failed = failedSaveRef.current;
+      if (exporting && failed && failed.restore === pendingRestoreRef.current
+        && failed.fingerprint === draftFingerprint(target)) return false;
+      const saved = await runSave();
+      if (!saved || target === draftRef.current || draftFingerprint(target) === draftFingerprint(draftRef.current)) return saved;
+    }
   }, [runSave]);
+
+  const queueSettingsOperation = useCallback(<T,>(operation: () => Promise<T>): Promise<T> => {
+    const next = saveQueueRef.current.then(operation);
+    saveQueueRef.current = next.catch(() => undefined);
+    return next;
+  }, []);
+
+  const saveNow = useCallback(() => {
+    const generation = aiResetRevisionRef.current;
+    return queueSettingsOperation(() => generation === aiResetRevisionRef.current ? drainSaves() : Promise.resolve(true));
+  }, [drainSaves, queueSettingsOperation]);
+  const commitNanoGPTKey = useCallback((url: string, key: string, expectedRevision: number, signal?: AbortSignal) =>
+    queueSettingsOperation(async () => {
+      const before = draftRef.current;
+      const updateKey = (ai: AIConfig): AIConfig => ({
+        ...ai,
+        apiKeysByBaseUrl: { ...ai.apiKeysByBaseUrl, [url]: key },
+        ...(normalizeBaseUrl(ai.baseUrl) === url && { apiKey: key }),
+      });
+      const committed = await characterSettingsService.runSettingsTransaction(async () => {
+        const current = await characterSettingsService.getSettings();
+        if (signal?.aborted || (current.aiResetRevision ?? 0) !== expectedRevision) return false;
+        await characterSettingsService.saveAISettings(updateKey(prepareDraftAI(current.ai ?? DEFAULT_SETTINGS.ai)));
+        return true;
+      });
+      if (!committed) return false;
+
+      const acknowledge = (draft: SettingsDraft): SettingsDraft => ({ ...draft, ai: updateKey(draft.ai) });
+      const keyForUrl = (ai: AIConfig) => normalizeBaseUrl(ai.baseUrl) === url
+        ? ai.apiKey : getStoredApiKey(ai.apiKeysByBaseUrl, url);
+      const acknowledgeDraft = (draft: SettingsDraft) => keyForUrl(draft.ai) === keyForUrl(before.ai)
+        ? acknowledge(draft) : draft;
+      if (appliedDraftRef.current) appliedDraftRef.current = acknowledge(appliedDraftRef.current);
+      if (savedDraftRef.current) savedDraftRef.current = acknowledge(savedDraftRef.current);
+      draftRef.current = acknowledgeDraft(draftRef.current);
+      if (mountedRef.current) {
+        setSavedDraft(savedDraftRef.current);
+        setLoadedDraft(acknowledgeDraft);
+      }
+      await reloadSettings().catch(error => console.error('Could not refresh settings after NanoGPT sign-in:', error));
+      return true;
+    }), [queueSettingsOperation, reloadSettings]);
+  const watchReset = !!savedDraft && !isLoading && !loadFailed && isOpen;
+  useEffect(() => {
+    if (!watchReset) return;
+    return characterSettingsService.watchAISettings(state => {
+      if (state.revision <= aiResetRevisionRef.current) return;
+      void queueSettingsOperation(async () => { if (mountedRef.current) applyAIReset(state); });
+    });
+  }, [watchReset, applyAIReset, queueSettingsOperation]);
+  const restoreSettingsBackup = useCallback((backup: SettingsBackupFile, expectedRevision = aiResetRevisionRef.current) => {
+    if (expectedRevision !== aiResetRevisionRef.current) {
+      addToast('error', 'Settings changed. Choose the backup again to confirm.');
+      return;
+    }
+    const restored = applyBackupToDraft(draftRef.current, backup);
+    const target: SettingsRestore = {
+      date: backup.exportedAt,
+      fingerprint: draftFingerprint(restored),
+      pending: true,
+      backup,
+      aiResetRevision: expectedRevision,
+    };
+    pendingRestoreRef.current = target;
+    setDraft(restored);
+    setRestoreTarget(target);
+  }, [addToast, setDraft]);
+  const exportSettingsBackup = useCallback((includeKeys: boolean) => queueSettingsOperation(async () => {
+    if (!await drainSaves(true)) return null;
+    const savedDraft = savedDraftRef.current;
+    if (!savedDraft || draftFingerprint(draftRef.current) !== draftFingerprint(savedDraft)) return null;
+    const settings = await characterSettingsService.getSettings();
+    return buildSettingsBackup(settings, includeKeys, getFavoriteTags());
+  }), [drainSaves, queueSettingsOperation]);
 
   const isTextareaInPanel = useCallback(
     (el: EventTarget | null): el is HTMLTextAreaElement =>
@@ -509,17 +793,9 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
     [panelRef]
   );
 
-  const clearAISettings = useCallback(async () => {
-    await characterSettingsService.clearAISettings();
-    const clearedAi = (ai: AIConfig): AIConfig => ({
-      ...DEFAULT_SETTINGS.ai,
-      cardTargetLanguage: ai.cardTargetLanguage,
-      lastCustomBaseUrl: '',
-      customBaseUrlPresets: ai.customBaseUrlPresets ?? [],
-    });
-    setDraft((prev) => ({ ...prev, ai: clearedAi(prev.ai) }));
-    setSavedDraft((prev) => (prev ? { ...prev, ai: clearedAi(prev.ai) } : prev));
-  }, []);
+  const clearAISettings = useCallback(() => queueSettingsOperation(async () => {
+    applyAIReset(await characterSettingsService.clearAISettings());
+  }), [applyAIReset, queueSettingsOperation]);
 
   const currentFingerprint = useMemo(() => draftFingerprint(draft), [draft]);
   const isDirty = useMemo(
@@ -527,8 +803,8 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
       !isLoading &&
       !loadFailed &&
       savedDraft !== null &&
-      currentFingerprint !== draftFingerprint(savedDraft),
-    [currentFingerprint, savedDraft, isLoading, loadFailed]
+      (hasUnreconciledSave || !!restoreTarget?.pending || currentFingerprint !== draftFingerprint(savedDraft)),
+    [currentFingerprint, savedDraft, isLoading, loadFailed, hasUnreconciledSave, restoreTarget]
   );
 
   useEffect(() => {
@@ -567,8 +843,15 @@ export function useSettingsDraft({ isOpen, reloadSettings, addToast, panelRef }:
     isSaving,
     isEditingText,
     saveError: isDirty && saveError?.fingerprint === currentFingerprint ? saveError.message : null,
+    canRetrySave: isDirty && saveError?.fingerprint === currentFingerprint && !!saveError.retryable,
     lastSavedAt,
     flush: saveNow,
+    exportSettingsBackup,
+    restoreSettingsBackup,
+    restoredBackupDate: restoreTarget && !restoreTarget.pending && savedDraft && restoreTarget.fingerprint === draftFingerprint(savedDraft)
+      ? restoreTarget.date : null,
     clearAISettings,
+    readAIResetRevision,
+    commitNanoGPTKey,
   };
 }

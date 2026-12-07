@@ -11,6 +11,7 @@ import type {
   PromptSettings,
   RoleplayHighlightSettings,
   SamplerSettings,
+  SpellcheckSettings,
   StudioSettings,
   ToolbarConfig,
 } from '../db/characterTypes';
@@ -40,12 +41,15 @@ import {
   normalizeCustomBaseUrlPresets,
   normalizeEndpointModes,
 } from '../utils/aiBaseUrl';
+import { downloadBlob } from '../utils/downloadBlob';
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../editor/extensions/fontSizeControl';
 import { normalizeAgentSkills, resolveAgentSkills } from './agentSkills';
-import { persistableAIConfig } from './CharacterSettingsService';
+import { INITIAL_DEFAULT_AGENT_SKILLS } from '../db/defaultAgentSkills';
+import { characterSettingsService, persistableAIConfig } from './CharacterSettingsService';
 import { normalizeModelBinding, normalizePromptModelMap } from './resolveOperationConfig';
 import { prunePromptModelsForToolbar } from './toolbarConfig';
 import { normalizeCardTargetLanguage, normalizeUILanguage, type UILanguage } from '../i18n/languages';
+import { getProxyProviderScope } from './providers';
 
 export const SETTINGS_BACKUP_KIND = 'charactervault-settings';
 export const SETTINGS_BACKUP_VERSION = 1;
@@ -54,6 +58,9 @@ export interface StudioFavoriteRef {
   category: string;
   tag: string;
 }
+
+type BackupSpellcheck = Pick<SpellcheckSettings, 'enabled' | 'language'>
+  & Partial<Pick<SpellcheckSettings, 'ignoredWords' | 'customWords'>>;
 
 export interface SettingsBackupData {
   ai: AIConfig;
@@ -64,12 +71,13 @@ export interface SettingsBackupData {
   agentModel: PromptModelBinding | null;
   studio: StudioSettings;
   studioFavorites: StudioFavoriteRef[];
-  ui: CharacterVaultSettings['ui'];
+  ui: Omit<CharacterVaultSettings['ui'], 'spellcheck'> & { spellcheck: BackupSpellcheck };
   sectionOrder: CharacterSection[];
   hiddenSections: CharacterSection[];
   contextSectionIds: CharacterSection[];
   /** Missing in backups made before skills existed; restoring one keeps the current skills. */
   agentSkills?: AgentSkill[];
+  agentSkillsImplicit?: boolean;
 }
 
 export interface SettingsBackupFile {
@@ -77,7 +85,94 @@ export interface SettingsBackupFile {
   version: typeof SETTINGS_BACKUP_VERSION;
   exportedAt: string;
   includeKeys: boolean;
+  clearedRouting?: RoutingField[];
   settings: SettingsBackupData;
+}
+
+const ROUTING_FIELDS = ['selectedProvider', 'openRouter.sort', 'openRouter.minQuantization'] as const;
+type RoutingField = (typeof ROUTING_FIELDS)[number];
+const suppliedSettings = new WeakMap<SettingsBackupFile, Record<string, unknown>>();
+const nestedSettings = new Set(['ai', 'ai.openRouter', 'sampler', 'prompts', 'studio', 'studio.enabledFields',
+  'studio.prompts', 'studio.tags', 'ui', 'ui.spellcheck', 'ui.roleplayHighlight', 'ui.macroHighlight']);
+
+function supplyRoutingClears(settings: Record<string, unknown>, clears: readonly RoutingField[] = []) {
+  if (clears.length === 0) return settings;
+  const ai = isRecord(settings.ai) ? { ...settings.ai } : {};
+  const openRouter = isRecord(ai.openRouter) ? { ...ai.openRouter } : {};
+  for (const field of clears) {
+    if (field === 'selectedProvider') ai.selectedProvider ??= null;
+    else {
+      const key = field === 'openRouter.sort' ? 'sort' : 'minQuantization';
+      openRouter[key] ??= null;
+      ai.openRouter = openRouter;
+    }
+  }
+  return { ...settings, ai };
+}
+
+function replaceSuppliedSettings(
+  current: Record<string, unknown>, normalized: Record<string, unknown>, supplied: Record<string, unknown>, path = '',
+): Record<string, unknown> {
+  const next = { ...current };
+  for (const [key, raw] of Object.entries(supplied)) {
+    if (!Object.hasOwn(normalized, key) || raw === undefined) continue;
+    const field = path ? `${path}.${key}` : key;
+    const value = normalized[key];
+    const saved = current[key];
+    next[key] = nestedSettings.has(field) && isRecord(raw) && isRecord(value)
+      ? replaceSuppliedSettings(isRecord(saved) ? saved : {}, value, raw, field)
+      : value;
+  }
+  return next;
+}
+
+export function backupSuppliesFavorites(backup: SettingsBackupFile): boolean {
+  return (suppliedSettings.get(backup) ?? backup.settings).studioFavorites !== undefined;
+}
+
+export async function commitSettingsBackup(
+  backup: SettingsBackupFile, expectedRevision?: number,
+): Promise<{ settings: CharacterVaultSettings; applied: boolean }> {
+  return characterSettingsService.runSettingsTransaction(async () => {
+    const current = await characterSettingsService.getSettings();
+    const revision = current.aiResetRevision ?? 0;
+    if (expectedRevision !== undefined && revision !== expectedRevision) return { settings: current, applied: false };
+    const supplied = suppliedSettings.get(backup) ?? supplyRoutingClears({ ...backup.settings }, backup.clearedRouting);
+    const { studioFavorites: omittedFavorites, agentSkillsImplicit, ...values } = normalizeBackupData(backup.settings);
+    void omittedFavorites;
+    const currentAI: AIConfig = current.ai ?? DEFAULT_SETTINGS.ai;
+    const settings = replaceSuppliedSettings(current as unknown as Record<string, unknown>, values, supplied) as unknown as CharacterVaultSettings;
+    if (supplied.ai !== undefined) {
+      const imported = { ...currentAI, ...settings.ai };
+      const activeUrl = normalizeBaseUrl(imported.baseUrl);
+      const currentUrl = normalizeBaseUrl(currentAI.baseUrl);
+      const rawAI = isRecord(supplied.ai) ? supplied.ai : {};
+      const keys: Record<string, string> = {
+        ...(backup.includeKeys && rawAI.apiKeysByBaseUrl !== undefined ? imported.apiKeysByBaseUrl : currentAI.apiKeysByBaseUrl),
+      };
+      if (activeUrl && currentAI.apiKey && currentUrl && !Object.hasOwn(keys, currentUrl)
+        && !(backup.includeKeys && rawAI.apiKeysByBaseUrl !== undefined)) keys[currentUrl] = currentAI.apiKey;
+      if (backup.includeKeys && rawAI.apiKey !== undefined && activeUrl) {
+        if (imported.apiKey) keys[activeUrl] = imported.apiKey;
+        else delete keys[activeUrl];
+      }
+      settings.ai = persistableAIConfig({
+        ...imported,
+        apiKey: activeUrl ? getStoredApiKey(keys, activeUrl) : backup.includeKeys && rawAI.apiKey !== undefined ? imported.apiKey : '',
+        apiKeysByBaseUrl: keys,
+        openCodeGoProxyUrl: currentAI.openCodeGoProxyUrl,
+        openCodeGoProxyToken: currentAI.openCodeGoProxyToken,
+        zaiCodingPlanProxyUrl: currentAI.zaiCodingPlanProxyUrl,
+        zaiCodingPlanProxyToken: currentAI.zaiCodingPlanProxyToken,
+      });
+    }
+    if (agentSkillsImplicit) settings.agentSkills = undefined;
+    if (settings.agentModel === null) delete settings.agentModel;
+    settings.aiResetRevision = revision + 1;
+    settings.settingsRestoreRevision = revision + 1;
+    await characterSettingsService.saveSettings(settings);
+    return { settings, applied: true };
+  });
 }
 
 const VALID_SECTIONS = new Set<string>(CHARACTER_SECTIONS.map((s) => s.id));
@@ -108,15 +203,14 @@ function asStringMap(value: unknown): Record<string, string> {
   return out;
 }
 
-function asWordList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    if (typeof entry !== 'string') continue;
-    const word = entry.trim().toLowerCase();
-    if (word) seen.add(word);
+function asWordList(value: unknown, label: 'ignoredWords' | 'customWords'): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every(entry => typeof entry === 'string' && entry.trim())) {
+    throw new Error(label === 'ignoredWords'
+      ? 'Invalid spellcheck ignored words list.'
+      : 'Invalid spellcheck custom words list.');
   }
-  return [...seen];
+  return [...new Set(value.map(entry => entry.trim().toLowerCase()))];
 }
 
 function normalizeSectionList(value: unknown): CharacterSection[] {
@@ -132,9 +226,7 @@ function normalizeSectionList(value: unknown): CharacterSection[] {
 }
 
 function normalizeSectionOrder(value: unknown): CharacterSection[] {
-  const kept = normalizeSectionList(value);
-  const missing = DEFAULT_SECTION_ORDER.filter((id) => !kept.includes(id));
-  return [...kept, ...missing];
+  return Array.isArray(value) ? normalizeSectionList(value) : [...DEFAULT_SECTION_ORDER];
 }
 
 function normalizeFavoriteRefs(value: unknown): StudioFavoriteRef[] {
@@ -234,7 +326,7 @@ function normalizeBackupPrompts(value: unknown): PromptSettings {
   };
 }
 
-function normalizeBackupUi(value: unknown): CharacterVaultSettings['ui'] {
+function normalizeBackupUi(value: unknown): SettingsBackupData['ui'] {
   const raw = isRecord(value) ? value : {};
   const defaults = DEFAULT_CHARACTER_VAULT_SETTINGS.ui;
   const spellRaw = isRecord(raw.spellcheck) ? raw.spellcheck : {};
@@ -268,8 +360,8 @@ function normalizeBackupUi(value: unknown): CharacterVaultSettings['ui'] {
     spellcheck: {
       enabled: asBoolean(spellRaw.enabled, DEFAULT_SPELLCHECK_SETTINGS.enabled),
       language: asString(spellRaw.language, DEFAULT_SPELLCHECK_SETTINGS.language) || 'en',
-      ignoredWords: asWordList(spellRaw.ignoredWords),
-      customWords: asWordList(spellRaw.customWords),
+      ignoredWords: asWordList(spellRaw.ignoredWords, 'ignoredWords'),
+      customWords: asWordList(spellRaw.customWords, 'customWords'),
     },
   };
 }
@@ -277,6 +369,16 @@ function normalizeBackupUi(value: unknown): CharacterVaultSettings['ui'] {
 export function normalizeBackupData(value: unknown): SettingsBackupData {
   const raw = isRecord(value) ? value : {};
   const toolbar = normalizeToolbarConfig(raw.toolbar);
+  const agentSkills = normalizeAgentSkills(raw.agentSkills);
+  const hadInitialDefaults = Array.isArray(raw.agentSkills) && raw.agentSkills.length === INITIAL_DEFAULT_AGENT_SKILLS.length
+    && agentSkills?.length === INITIAL_DEFAULT_AGENT_SKILLS.length
+    && INITIAL_DEFAULT_AGENT_SKILLS.every((skill, index) => {
+      const candidate = agentSkills[index];
+      return candidate.id === skill.id && candidate.name === skill.name && candidate.description === skill.description
+        && candidate.content === skill.content && candidate.enabled !== false;
+    });
+  const agentSkillsImplicit = typeof raw.agentSkillsImplicit === 'boolean' ? raw.agentSkillsImplicit
+    : hadInitialDefaults ? true : undefined;
   return {
     ai: normalizeBackupAI(raw.ai),
     sampler: normalizeBackupSampler(raw.sampler),
@@ -297,7 +399,8 @@ export function normalizeBackupData(value: unknown): SettingsBackupData {
     sectionOrder: normalizeSectionOrder(raw.sectionOrder),
     hiddenSections: normalizeSectionList(raw.hiddenSections),
     contextSectionIds: normalizeSectionList(raw.contextSectionIds),
-    agentSkills: normalizeAgentSkills(raw.agentSkills),
+    agentSkills,
+    ...(agentSkillsImplicit !== undefined && { agentSkillsImplicit }),
   };
 }
 
@@ -307,6 +410,7 @@ export function buildSettingsBackup(
   favorites: readonly StudioFavoriteRef[] = []
 ): SettingsBackupFile {
   const ai = persistableAIConfig(saved.ai ?? DEFAULT_SETTINGS.ai);
+  ai.endpointModesByBaseUrl ??= {};
   const data = normalizeBackupData({
     ai: includeKeys
       ? ai
@@ -318,18 +422,33 @@ export function buildSettingsBackup(
     toolbar: saved.toolbar,
     studio: saved.studio,
     studioFavorites: [...favorites],
-    ui: saved.ui,
+    ui: {
+      ...saved.ui,
+      language: normalizeUILanguage(saved.ui.language),
+      spellcheck: {
+        ...saved.ui.spellcheck,
+        ignoredWords: saved.ui.spellcheck?.ignoredWords ?? [],
+        customWords: saved.ui.spellcheck?.customWords ?? [],
+      },
+    },
     sectionOrder: saved.sectionOrder,
     hiddenSections: saved.hiddenSections,
     contextSectionIds: saved.contextSectionIds,
     agentSkills: resolveAgentSkills(saved.agentSkills),
+    agentSkillsImplicit: saved.agentSkills === undefined,
   });
   data.ai.availableModels = [];
+  const clearedRouting = ROUTING_FIELDS.filter(field => {
+    if (field === 'selectedProvider') return data.ai.selectedProvider === undefined;
+    const key = field === 'openRouter.sort' ? 'sort' : 'minQuantization';
+    return data.ai.openRouter?.[key] === undefined;
+  });
   return {
     kind: SETTINGS_BACKUP_KIND,
     version: SETTINGS_BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     includeKeys,
+    ...(clearedRouting.length && { clearedRouting }),
     settings: data,
   };
 }
@@ -343,13 +462,19 @@ export function parseSettingsBackup(input: unknown): SettingsBackupFile {
     throw new Error(`Unsupported backup version (${String(input.version)}). Expected version 1.`);
   }
   if (!isRecord(input.settings)) throw new Error('Backup is missing its settings payload.');
-  return {
+  const clears = Array.isArray(input.clearedRouting) ? input.clearedRouting : [];
+  const clearedRouting = ROUTING_FIELDS.filter(field => clears.includes(field));
+  const supplied = supplyRoutingClears(input.settings, clearedRouting);
+  const backup: SettingsBackupFile = {
     kind: SETTINGS_BACKUP_KIND,
     version: SETTINGS_BACKUP_VERSION,
     exportedAt: asString(input.exportedAt, new Date().toISOString()),
     includeKeys: asBoolean(input.includeKeys, false),
-    settings: normalizeBackupData(input.settings),
+    ...(clearedRouting.length && { clearedRouting }),
+    settings: normalizeBackupData(supplied),
   };
+  suppliedSettings.set(backup, supplied);
+  return backup;
 }
 
 export function buildBackupFilename(now: Date = new Date()): string {
@@ -358,18 +483,8 @@ export function buildBackupFilename(now: Date = new Date()): string {
 }
 
 export function downloadSettingsBackup(file: SettingsBackupFile, filename: string): void {
-  if (typeof document === 'undefined') return;
   const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // Revoke on a delay: immediate revocation can abort the download in Firefox
-  // before the browser has fetched the blob URL.
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename);
 }
 
 export interface BackupDraftTarget {
@@ -388,6 +503,7 @@ export interface BackupDraftTarget {
   agentKeepEdits: boolean;
   agentSkillsEnabled: boolean;
   agentSkills: AgentSkill[];
+  agentSkillsExplicit: boolean;
   creatorNotesRemoteWarning: boolean;
   exportChecklist: boolean;
   roleplayHighlight: RoleplayHighlightSettings;
@@ -409,24 +525,26 @@ export function applyBackupToDraft<T extends BackupDraftTarget>(
   backup: SettingsBackupFile
 ): T {
   const { settings, includeKeys } = backup;
-  const spellcheck = settings.ui.spellcheck ?? { ...DEFAULT_SPELLCHECK_SETTINGS };
+  const spellcheck = settings.ui.spellcheck;
   const sameBaseUrl = normalizeBaseUrl(prev.ai.baseUrl) === normalizeBaseUrl(settings.ai.baseUrl);
+  const ai: AIConfig = {
+    ...settings.ai,
+    openCodeGoProxyUrl: prev.ai.openCodeGoProxyUrl,
+    openCodeGoProxyToken: prev.ai.openCodeGoProxyToken,
+    zaiCodingPlanProxyUrl: prev.ai.zaiCodingPlanProxyUrl,
+    zaiCodingPlanProxyToken: prev.ai.zaiCodingPlanProxyToken,
+    ...(!includeKeys
+      ? {
+          apiKey: getStoredApiKey(prev.ai.apiKeysByBaseUrl, settings.ai.baseUrl),
+          apiKeysByBaseUrl: prev.ai.apiKeysByBaseUrl,
+        }
+      : {}),
+  };
+  ai.availableModels = sameBaseUrl && getProxyProviderScope(ai) === getProxyProviderScope(prev.ai)
+    ? prev.ai.availableModels : [];
   return {
     ...prev,
-    ai: {
-      ...settings.ai,
-      // A backup cannot choose where the browser sends the Go key.
-      openCodeGoProxyUrl: prev.ai.openCodeGoProxyUrl,
-      zaiCodingPlanProxyUrl: prev.ai.zaiCodingPlanProxyUrl,
-      availableModels: sameBaseUrl ? prev.ai.availableModels : [],
-      ...(!includeKeys
-        ? {
-            // The current key belongs to the current URL; use the one stored for the backup's URL.
-            apiKey: getStoredApiKey(prev.ai.apiKeysByBaseUrl, settings.ai.baseUrl),
-            apiKeysByBaseUrl: prev.ai.apiKeysByBaseUrl,
-          }
-        : {}),
-    },
+    ai,
     sampler: { ...settings.sampler },
     prompts: { ...settings.prompts },
     promptModels: { ...settings.promptModels },
@@ -440,9 +558,10 @@ export function applyBackupToDraft<T extends BackupDraftTarget>(
     requireAgentReview: settings.ui.requireAgentReview ?? false,
     agentKeepEdits: settings.ui.agentKeepEdits ?? DEFAULT_AGENT_KEEP_EDITS,
     agentSkillsEnabled: settings.ui.agentSkillsEnabled ?? DEFAULT_AGENT_SKILLS_ENABLED,
-    agentSkills: settings.agentSkills
-      ? settings.agentSkills.map((skill) => ({ ...skill }))
-      : prev.agentSkills,
+    agentSkills: settings.agentSkillsImplicit
+      ? resolveAgentSkills(undefined)
+      : settings.agentSkills ? resolveAgentSkills(settings.agentSkills) : prev.agentSkills,
+    agentSkillsExplicit: !settings.agentSkillsImplicit && (settings.agentSkills !== undefined || prev.agentSkillsExplicit),
     creatorNotesRemoteWarning:
       settings.ui.creatorNotesRemoteWarning ?? DEFAULT_CREATOR_NOTES_REMOTE_WARNING,
     exportChecklist: settings.ui.exportChecklist ?? DEFAULT_EXPORT_CHECKLIST,
@@ -451,8 +570,8 @@ export function applyBackupToDraft<T extends BackupDraftTarget>(
     macroAutoConvert: settings.ui.macroAutoConvert ?? DEFAULT_MACRO_AUTO_CONVERT,
     spellcheckEnabled: spellcheck.enabled,
     spellcheckLanguage: spellcheck.language,
-    spellcheckIgnoredWords: [...spellcheck.ignoredWords],
-    spellcheckCustomWords: [...spellcheck.customWords],
+    spellcheckIgnoredWords: [...(spellcheck.ignoredWords ?? prev.spellcheckIgnoredWords)],
+    spellcheckCustomWords: [...(spellcheck.customWords ?? prev.spellcheckCustomWords)],
     sectionOrder: [...settings.sectionOrder],
     hiddenSections: [...settings.hiddenSections],
     contextSectionIds: [...settings.contextSectionIds],

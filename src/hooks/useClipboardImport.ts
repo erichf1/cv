@@ -310,7 +310,8 @@ export function useClipboardImport({ refreshCharacters }: UseClipboardImportOpti
     if (importedCharacter) {
       // Navigate to home with query param for opening the character
       // Use BASE_URL for GitHub Pages compatibility
-      window.location.href = `${import.meta.env.BASE_URL}#/?char=${importedCharacter.id}`;
+      const selection = new URLSearchParams({ char: importedCharacter.id, charCreatedAt: importedCharacter.createdAt });
+      window.location.href = `${import.meta.env.BASE_URL}#/?${selection}`;
     }
   }, [importedCharacter]);
 

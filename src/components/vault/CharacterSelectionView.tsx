@@ -3,6 +3,7 @@ import { Book, Coffee, Upload, User, X } from 'lucide-react';
 import { useCharacterContext, useLorebookContext } from '../../context';
 import { PromoBanner } from '../PromoBanner';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { CreatedCharacterOpenError } from '../../hooks/useCharacter';
 import { DEFAULT_EXPORT_CHECKLIST } from '../../db/characterTypes';
 import type { ConfirmTarget, VaultTab } from './types';
 import { useVaultLibrary } from './useVaultLibrary';
@@ -15,6 +16,11 @@ import { LorebookVaultView } from './LorebookVaultView';
 import { CharacterSettingsPanel } from '../settings/CharacterSettingsPanel';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
 import { useLocale } from '../../i18n';
+import { ChatEditorHandoffSuperseded, releaseChatEditors } from '../../utils/chatSessionFlush';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
+import {
+  EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision,
+} from '../../services/LorebookAttachmentService';
 
 const VAULT_TAB_KEY = 'characterVaultActiveTab';
 
@@ -38,9 +44,23 @@ export function CharacterSelectionView({
   const { lorebookListItems, createLorebook, importLorebookFile, refreshLorebooks } =
     useLorebookContext();
 
-  const handleOpenCharacter = async (id: string) => {
-    // openCharacter drops any open lorebook payload (exclusive workspace)
-    await openCharacter(id);
+  const handleOpenCharacter = async (id: string, capturedCreatedAt?: string) => {
+    const createdAt = capturedCreatedAt ?? characterListItems.find(item => item.id === id)?.createdAt;
+    if (createdAt === undefined) return;
+    const open = async () => {
+      try {
+        if (await openCharacter(id, { createdAt })) return;
+        showEphemeralToast({ type: 'error', title: t('Could not open character'),
+          action: { label: t('Retry'), onClick: () => void open() } });
+      } catch (error) {
+        if (error instanceof ChatEditorHandoffSuperseded) return;
+        showEphemeralToast({
+          type: 'error', title: t('Could not open character'),
+          message: error instanceof Error ? t(error.message) : undefined,
+        });
+      }
+    };
+    await open();
   };
 
   const [vaultTab, setVaultTab] = useState<VaultTab>(() => {
@@ -56,7 +76,9 @@ export function CharacterSelectionView({
   const [newItemName, setNewItemName] = useState('');
   const [lorebookSearch, setLorebookSearch] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState<ConfirmTarget | null>(null);
-  const [copyConfirm, setCopyConfirm] = useState<ConfirmTarget | null>(null);
+  const [copyConfirm, setCopyConfirm] = useState<(ConfirmTarget & {
+    decision: EmbeddedBookReplacementDecision; updatedAt: string;
+  }) | null>(null);
   const confirmBusyRef = useRef(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
@@ -119,6 +141,41 @@ export function CharacterSelectionView({
     }
   };
 
+  const prepareCopy = async (id: string) => {
+    const selected = characterListItems.find(item => item.id === id);
+    if (!selected || confirmBusyRef.current) return;
+    confirmBusyRef.current = true;
+    try {
+      await releaseChatEditors();
+      const { decision, card, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(id, {
+        createdAt: selected.createdAt,
+      });
+      showLinkedLorebookConflicts(conflicts, t);
+      setCopyConfirm({ id, name: card.name, updatedAt: card.updatedAt, decision });
+    } catch (error) {
+      showEphemeralToast({ type: 'error', title: t('Failed to copy character'),
+        message: error instanceof Error ? t(error.message) : t('Please try again.') });
+    } finally {
+      confirmBusyRef.current = false;
+    }
+  };
+
+  const confirmCopy = async () => {
+    if (!copyConfirm || confirmBusyRef.current) return;
+    confirmBusyRef.current = true;
+    try {
+      await releaseChatEditors();
+      await duplicateCharacter(copyConfirm.id, `${copyConfirm.name} (Copy)`, copyConfirm.decision, copyConfirm.updatedAt);
+      setCopyConfirm(null);
+    } catch (error) {
+      if (error instanceof EmbeddedBookDecisionExpired) setCopyConfirm(null);
+      showEphemeralToast({ type: 'error', title: t('Failed to copy character'),
+        message: error instanceof Error ? t(error.message) : t('Please try again.') });
+    } finally {
+      confirmBusyRef.current = false;
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newItemName.trim();
@@ -133,7 +190,18 @@ export function CharacterSelectionView({
       await createCharacter({ name });
       setNewItemName('');
       setIsCreating(false);
-    } catch {
+    } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
+      if (error instanceof CreatedCharacterOpenError) {
+        const { id, createdAt } = error.selection;
+        setNewItemName('');
+        setIsCreating(false);
+        showEphemeralToast({
+          type: 'error', title: t(error.message), durationMs: 10000,
+          action: { label: t('Retry'), onClick: () => void handleOpenCharacter(id, createdAt) },
+        });
+        return;
+      }
       showEphemeralToast({
         type: 'error',
         title: vaultTab === 'lorebooks' ? t('Failed to create lorebook') : t('Failed to create character'),
@@ -257,12 +325,7 @@ export function CharacterSelectionView({
           }
           onDeleteCancel={() => setDeleteConfirm(null)}
           copyConfirm={copyConfirm}
-          onCopyConfirm={() =>
-            runConfirm(copyConfirm, 'Failed to copy character', async (target) => {
-              await duplicateCharacter(target.id, `${target.name} (Copy)`);
-              setCopyConfirm(null);
-            })
-          }
+          onCopyConfirm={confirmCopy}
           onCopyCancel={() => setCopyConfirm(null)}
           backupConfirmOpen={io.backupConfirmOpen}
           isExportingVault={io.isExportingVault}
@@ -275,6 +338,7 @@ export function CharacterSelectionView({
           restoreProgress={io.restoreProgress}
           restoreResult={io.restoreResult}
           onRestoreConfirm={() => void io.confirmRestore()}
+          onRestoreRetry={() => void io.retryRestoreMetadata()}
           onRestoreCancel={io.cancelRestore}
           onRestoreDismiss={io.dismissRestoreResult}
         />
@@ -286,9 +350,9 @@ export function CharacterSelectionView({
             onCancel={io.cancelCardExport}
             onExport={io.confirmCardExport}
             onOpenCard={() => {
-              const { id } = io.cardExportCheck!;
+              const { id, decision } = io.cardExportCheck!;
               io.cancelCardExport();
-              void handleOpenCharacter(id);
+              void handleOpenCharacter(id, decision.createdAt);
             }}
           />
         )}
@@ -347,9 +411,12 @@ export function CharacterSelectionView({
               totalPages={library.totalPages}
               onPageChange={library.setCurrentPage}
               onOpen={(id) => void handleOpenCharacter(id)}
-              onDuplicate={(id, name) => setCopyConfirm({ id, name })}
+              onDuplicate={(id) => void prepareCopy(id)}
               onDelete={(id, name) => setDeleteConfirm({ id, name })}
-              onExport={(id, format) => io.handleCardExport(id, format)}
+              onExport={async (id, format) => {
+                const selected = characterListItems.find(item => item.id === id);
+                if (selected) await io.handleCardExport(id, format, selected.createdAt);
+              }}
               onTagClick={library.setSearchQuery}
               onToggleFavorite={(id, favorite) => void setCharacterFavorite(id, favorite).catch(() => undefined)}
               exportingCardId={io.exportingCardId}

@@ -47,11 +47,34 @@ function setup(ai: Partial<AIConfig> = {}) {
       setDraft,
       addToast: vi.fn(),
     });
-    return { draft, catalog };
+    return { draft, setDraft, catalog };
   });
 }
 
 describe('useModelCatalog', () => {
+  it('discards late proxy catalog results after credential edits', async () => {
+    const baseUrl = 'https://opencode.ai/zen/go/v1';
+    const hook = setup({ baseUrl, openCodeGoProxyUrl: 'https://proxy.example/opencode-go/v1', openCodeGoProxyToken: 'first-token' });
+    let older!: Promise<void>;
+    let newer!: Promise<void>;
+    act(() => { older = hook.result.current.catalog.fetchModels(); });
+    act(() => hook.result.current.setDraft((prev) => ({
+      ...prev, ai: { ...prev.ai, openCodeGoProxyToken: 'new-token' },
+    })));
+    act(() => { newer = hook.result.current.catalog.fetchModels(); });
+    const models = [{ id: 'new-model', name: 'New' }];
+    await act(async () => {
+      pending[1].resolve(models);
+      await newer;
+    });
+    await act(async () => {
+      pending[0].resolve([{ id: 'stale-model', name: 'Stale' }]);
+      await older;
+    });
+    expect(hook.result.current.catalog.modelsByBaseUrl[baseUrl]).toEqual(models);
+    expect(hook.result.current.draft.ai.availableModels).toEqual(models);
+  });
+
   it('does not show a late model list under a different base URL', async () => {
     const hook = setup();
     let fetching!: Promise<void>;
@@ -155,7 +178,7 @@ describe('useModelCatalog', () => {
     const OLD = 'https://my.host/v1';
     const NEW = 'https://my.host/v2';
 
-    it('moves the key and model to the edited URL without fetching', () => {
+    it('keeps the key on its original endpoint when the custom URL changes', () => {
       const hook = setup({
         baseUrl: OLD,
         apiKey: 'sk-custom',
@@ -166,9 +189,9 @@ describe('useModelCatalog', () => {
       act(() => hook.result.current.catalog.handleCustomUrlChange(`${NEW}/`));
 
       const { ai } = hook.result.current.draft;
-      expect(ai.apiKey).toBe('sk-custom');
+      expect(ai.apiKey).toBe('');
       expect(ai.modelId).toBe('my-model');
-      expect(ai.apiKeysByBaseUrl).toEqual({ [NEW]: 'sk-custom' });
+      expect(ai.apiKeysByBaseUrl).toEqual({ [OLD]: 'sk-custom' });
       expect(ai.modelIdsByBaseUrl).toEqual({ [NEW]: 'my-model' });
       expect(pending).toHaveLength(0);
     });

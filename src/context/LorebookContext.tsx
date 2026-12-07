@@ -3,9 +3,10 @@
  */
 
 import React, { createContext, type ReactNode } from 'react';
-import { useLorebook } from '../hooks/useLorebook';
+import { useLorebook, type LorebookOperations, type LorebookOpenOptions } from '../hooks/useLorebook';
+import type { DeferredLorebookCopy, VaultBookEdit } from '../services/LorebookAttachmentService';
+import type { VaultBookReplacementDecision } from '../services/LorebookSnapshotService';
 import type {
-  CharacterBook,
   CreateVaultLorebookInput,
   LorebookListItem,
   UpdateVaultLorebookInput,
@@ -14,20 +15,22 @@ import type {
 
 interface LorebookContextValue {
   currentLorebook: VaultLorebook | null;
+  pendingReplacement: VaultBookReplacementDecision | null;
   isLorebookOpen: boolean;
   lorebookListItems: LorebookListItem[];
   isLoading: boolean;
   error: Error | null;
   createLorebook: (input: CreateVaultLorebookInput) => Promise<VaultLorebook>;
-  openLorebook: (id: string) => Promise<void>;
+  createAndOpenLinkedLorebook: LorebookOperations['createAndOpenLinkedLorebook'];
+  openLorebook: (id: string, options?: LorebookOpenOptions) => Promise<void>;
+  dismissReplacement: LorebookOperations['dismissReplacement'];
   closeLorebook: () => void;
-  deleteLorebook: (id: string) => Promise<void>;
-  updateLorebook: (id: string, input: UpdateVaultLorebookInput) => Promise<VaultLorebook>;
-  updateLorebookBook: (id: string, book: CharacterBook) => Promise<VaultLorebook>;
-  duplicateLorebook: (id: string, newName: string) => Promise<VaultLorebook>;
+  deleteLorebook: LorebookOperations['deleteLorebook'];
+  updateLorebook: (id: string, input: UpdateVaultLorebookInput, edit?: VaultBookEdit) => Promise<DeferredLorebookCopy>;
+  duplicateLorebook: LorebookOperations['duplicateLorebook'];
   refreshLorebooks: () => Promise<void>;
   importLorebookFile: (file: File) => Promise<VaultLorebook>;
-  exportLorebook: (id: string) => Promise<void>;
+  exportLorebook: LorebookOperations['exportLorebook'];
 }
 
 const LorebookContext = createContext<LorebookContextValue | null>(null);
@@ -37,16 +40,18 @@ export function LorebookProvider({ children }: { children: ReactNode }): React.R
 
   const value: LorebookContextValue = {
     currentLorebook: result.currentLorebook,
+    pendingReplacement: result.pendingReplacement,
     isLorebookOpen: result.currentLorebook !== null,
     lorebookListItems: result.lorebookListItems,
     isLoading: result.isLoading,
     error: result.error,
     createLorebook: operations.createLorebook,
+    createAndOpenLinkedLorebook: operations.createAndOpenLinkedLorebook,
     openLorebook: operations.openLorebook,
+    dismissReplacement: operations.dismissReplacement,
     closeLorebook: operations.closeLorebook,
     deleteLorebook: operations.deleteLorebook,
     updateLorebook: operations.updateLorebook,
-    updateLorebookBook: operations.updateLorebookBook,
     duplicateLorebook: operations.duplicateLorebook,
     refreshLorebooks: operations.refreshLorebooks,
     importLorebookFile: operations.importLorebookFile,

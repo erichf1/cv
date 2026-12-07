@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Character, CharacterSnapshot } from '../../src/db/characterTypes';
+import type { Character, CharacterSnapshot, SnapshotMetadata } from '../../src/db/characterTypes';
+import { CharacterDatabase } from '../../src/db/CharacterDatabase';
 
 const { resolveSnapshotImage } = vi.hoisted(() => ({
   resolveSnapshotImage: vi.fn(),
@@ -81,6 +82,82 @@ function makeSnapshot(overrides: Partial<CharacterSnapshot> = {}): CharacterSnap
     ...overrides,
   };
 }
+
+function withEmptyBook(scanDepth: number): Character {
+  const character = makeCharacter({ imageData: '', thumbnailData: '' });
+  return {
+    ...character,
+    data: { ...character.data, characterBook: { name: 'Empty book', entries: [], extensions: {}, scan_depth: scanDepth } },
+  };
+}
+
+describe('history for empty lorebooks', () => {
+  it('deduplicates a legacy snapshot with the same settings and saves a manual revision after changing scan depth', async () => {
+    const service = new CharacterSnapshotService();
+    const original = withEmptyBook(2);
+    const current = withEmptyBook(7);
+    const absent = { ...original, data: { ...original.data, characterBook: undefined } };
+    const legacy = makeSnapshot({
+      characterId: original.id,
+      payload: service.buildPayload(original),
+      payloadHash: (await service.computeCharacterHashes(absent)).payloadHash,
+      imageHash: null,
+    });
+    const snapshots = new Map([[legacy.id, legacy]]);
+    let latest: SnapshotMetadata = legacy;
+    const database = Object.assign(Object.create(CharacterDatabase.prototype) as CharacterDatabase, {
+      snapshotIndex: {
+        where: () => ({ between: () => ({ last: async () => latest }) }),
+        put: async (snapshot: SnapshotMetadata) => { latest = snapshot; },
+      },
+      snapshots: {
+        get: async (id: string) => snapshots.get(id),
+        add: async (snapshot: CharacterSnapshot) => { snapshots.set(snapshot.id, snapshot); },
+      },
+      transaction: async (...args: unknown[]) => (args.at(-1) as () => Promise<unknown>)(),
+      pruneSnapshotsForCharacter: vi.fn(),
+    });
+    const { characterDb } = await import('../../src/db');
+    vi.spyOn(characterDb, 'createSnapshot').mockImplementation(database.createSnapshot.bind(database));
+    try {
+      expect(await service.createSnapshot(original, 'manual')).toBeNull();
+      expect(await service.createSnapshot(current, 'manual')).toMatchObject({
+        source: 'manual', payload: { data: { characterBook: current.data.characterBook } },
+      });
+      expect(await service.createSnapshot(current, 'manual')).toBeNull();
+      latest = legacy;
+      expect(await service.createSnapshot(absent, 'manual')).toMatchObject({ source: 'manual' });
+    } finally {
+      vi.mocked(characterDb.createSnapshot).mockReset();
+    }
+  });
+
+  it('shows an empty book settings change in a legacy revision and restores its Lorebook section', async () => {
+    const service = new CharacterSnapshotService();
+    const original = withEmptyBook(2);
+    const current = withEmptyBook(7);
+    const absent = { ...original, data: { ...original.data, characterBook: undefined } };
+    const absentHashes = await service.computeCharacterHashes(absent);
+    const snapshot = makeSnapshot({
+      payload: service.buildPayload(original), payloadHash: absentHashes.payloadHash, imageHash: null,
+    });
+    const { characterDb } = await import('../../src/db');
+    vi.mocked(characterDb.getSnapshotById).mockResolvedValue(snapshot);
+    resolveSnapshotImage.mockResolvedValue(null);
+
+    const entries = await service.diffSnapshotAgainstCharacter(snapshot, current);
+    const lorebook = entries.find(entry => entry.section === 'lorebook');
+    expect(lorebook).toMatchObject({
+      changed: true, snapshotValue: { scan_depth: 2, entries: [] }, currentValue: { scan_depth: 7, entries: [] },
+    });
+    expect(await service.snapshotHasChanges(snapshot, current, await service.computeCharacterHashes(current))).toBe(true);
+    expect(await service.snapshotHasChanges(snapshot, absent, absentHashes)).toBe(true);
+    expect(await service.snapshotHasChanges(snapshot, original, await service.computeCharacterHashes(original))).toBe(false);
+    expect(await service.restoreSection(current, snapshot, 'lorebook')).toEqual({
+      kind: 'character', input: { data: { characterBook: original.data.characterBook } },
+    });
+  });
+});
 
 describe('CharacterSnapshotService.diffSnapshotAgainstCharacter', () => {
   beforeEach(() => {
@@ -169,7 +246,7 @@ describe('CharacterSnapshotService change detection', () => {
 
   async function snapshotOf(character: Character, overrides: Partial<Character['data']['spec']> = {}) {
     const service = new CharacterSnapshotService();
-    const imageHash = await service.computeImageHash(character.imageData, character.thumbnailData);
+    const { imageHash } = await service.computeCharacterHashes(character);
     return makeSnapshot({
       payload: {
         name: character.name,
@@ -248,7 +325,7 @@ describe('CharacterSnapshotService change detection', () => {
 
   it('snapshotHasChanges skips the load when the payload hash matches', async () => {
     const service = new CharacterSnapshotService();
-    const character = makeCharacter();
+    const character = withEmptyBook(2);
     const hashes = await service.computeCharacterHashes(character);
     const cosmetic = await snapshotOf(character, { creator: undefined });
     const edited = await snapshotOf(character, { description: 'old' });

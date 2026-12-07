@@ -7,14 +7,20 @@ const {
   getLorebookSnapshotById,
   deleteLorebookSnapshot,
   overwriteLorebookSnapshot,
+  getCharacter,
+  getCharacterLorebookAttachments,
   getLorebook,
+  updateLorebook,
 } = vi.hoisted(() => ({
   createLorebookSnapshot: vi.fn(),
   getLorebookSnapshotMetadata: vi.fn(),
   getLorebookSnapshotById: vi.fn(),
   deleteLorebookSnapshot: vi.fn(),
   overwriteLorebookSnapshot: vi.fn(),
+  getCharacter: vi.fn(),
+  getCharacterLorebookAttachments: vi.fn(),
   getLorebook: vi.fn(),
+  updateLorebook: vi.fn(),
 }));
 
 vi.mock('../../src/db/CharacterDatabase', () => ({
@@ -24,7 +30,14 @@ vi.mock('../../src/db/CharacterDatabase', () => ({
     getLorebookSnapshotById,
     deleteLorebookSnapshot,
     overwriteLorebookSnapshot,
+    getCharacter,
+    getCharacterLorebookAttachments,
     getLorebook,
+    updateLorebook,
+    transaction: async (_mode: string, _tables: unknown, run: () => Promise<unknown>) => run(),
+    chatRuns: { get: async () => undefined },
+    characterLorebookAttachments: { put: vi.fn() },
+    getCharacterIdsLinkedToLorebook: async () => [],
   },
 }));
 
@@ -207,11 +220,17 @@ describe('LorebookSnapshotService.createFromLorebook', () => {
   });
 });
 
-describe('LorebookSnapshotService.snapshotBeforePush', () => {
+describe('LorebookSnapshotService.pushEmbedded', () => {
+  const card = { id: 'card', name: 'Card', createdAt: 'created', embeddedBookRevision: 1 };
+
   beforeEach(() => {
     createLorebookSnapshot.mockReset();
     getLorebookSnapshotMetadata.mockReset();
     getLorebook.mockReset();
+    getCharacter.mockReset();
+    getCharacterLorebookAttachments.mockReset();
+    updateLorebook.mockReset();
+    getCharacterLorebookAttachments.mockResolvedValue({ characterId: card.id, lorebookIds: ['book-1'], updatedAt: 'linked' });
     createLorebookSnapshot.mockImplementation(async (input) => ({
       id: 'snap-push',
       createdAt: '2020-01-02T00:00:00.000Z',
@@ -219,44 +238,44 @@ describe('LorebookSnapshotService.snapshotBeforePush', () => {
     }));
   });
 
-  it('snapshots the vault book before a push that changes it', async () => {
+  it('snapshots the vault book before a confirmed replacement', async () => {
     const vault = makeLorebook();
     getLorebook.mockResolvedValue(vault);
+    getCharacter.mockResolvedValue({ ...card, data: { characterBook: { ...vault.book, entries: [] } } });
+    updateLorebook.mockImplementation(async (_id, input) => ({ ...vault, ...input }));
 
-    const snapshot = await lorebookSnapshotService.snapshotBeforePush(
-      vault.id,
-      { ...vault.book, entries: [] },
-      'Fallback',
-    );
+    const opened = await lorebookSnapshotService.pushEmbedded(vault.id, card);
+    expect(opened.book).toEqual(vault.book);
+    expect(opened.replacement).toBeDefined();
+    expect(createLorebookSnapshot).not.toHaveBeenCalled();
+    expect(updateLorebook).not.toHaveBeenCalled();
+    const pushed = await lorebookSnapshotService.replaceEmbeddedInVault(opened.replacement!);
 
-    expect(snapshot?.source).toBe('auto');
-    expect(snapshot?.payload.book.entries).toHaveLength(1);
+    expect(pushed.book.entries).toHaveLength(0);
+    expect(createLorebookSnapshot).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'auto', payload: expect.objectContaining({ book: expect.objectContaining({ entries: vault.book.entries }) }),
+    }));
+    expect(createLorebookSnapshot.mock.invocationCallOrder[0]).toBeLessThan(updateLorebook.mock.invocationCallOrder[0]);
   });
 
   it('skips the snapshot when the push leaves the vault book unchanged', async () => {
     const vault = makeLorebook();
     getLorebook.mockResolvedValue(vault);
+    getCharacter.mockResolvedValue({ ...card, data: { characterBook: structuredClone(vault.book) } });
+    updateLorebook.mockImplementation(async (_id, input) => ({ ...vault, ...input }));
 
-    const snapshot = await lorebookSnapshotService.snapshotBeforePush(
-      vault.id,
-      structuredClone(vault.book),
-      'Fallback',
-    );
+    const pushed = await lorebookSnapshotService.pushEmbedded(vault.id, card);
 
-    expect(snapshot).toBeNull();
+    expect(pushed.book).toEqual(vault.book);
     expect(createLorebookSnapshot).not.toHaveBeenCalled();
   });
 
-  it('skips the snapshot when the vault book is gone', async () => {
+  it('rejects a push when the vault book is gone', async () => {
     getLorebook.mockResolvedValue(undefined);
 
-    const snapshot = await lorebookSnapshotService.snapshotBeforePush(
-      'missing',
-      makeLorebook().book,
-      'Fallback',
-    );
-
-    expect(snapshot).toBeNull();
+    await expect(lorebookSnapshotService.pushEmbedded('missing', card))
+      .rejects.toThrow('Lorebook not found');
     expect(createLorebookSnapshot).not.toHaveBeenCalled();
+    expect(updateLorebook).not.toHaveBeenCalled();
   });
 });

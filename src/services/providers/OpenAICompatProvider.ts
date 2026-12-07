@@ -5,6 +5,7 @@
 
 import { normalizeBaseUrl } from '../../utils/aiBaseUrl';
 import type { AIConfig } from '../../db/characterTypes';
+import { getTrustedProxyHeaders, isTrustedProxyAuthFailure, redactTrustedProxyToken } from './trustedProxy';
 import type {
   IProviderAdapter,
   FetchModelsOptions,
@@ -44,7 +45,7 @@ export class OpenAICompatProvider implements IProviderAdapter {
   private getHeaders(apiKey: string, baseUrl: string, options: FetchModelsOptions): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      ...this.getModelHeaders(baseUrl, options),
+      ...getTrustedProxyHeaders(baseUrl, options.trustedProxy, this.getModelHeaders(baseUrl, options)),
     };
 
     if (apiKey) {
@@ -72,21 +73,27 @@ export class OpenAICompatProvider implements IProviderAdapter {
     options: FetchModelsOptions,
   ): Promise<CatalogModel[]> {
     const normalizedUrl = normalizeBaseUrl(baseUrl);
+    const useProxy = options.trustedProxy?.baseUrl === normalizedUrl;
 
     const response = await fetch(`${normalizedUrl}/models`, {
       method: 'GET',
       headers: this.getHeaders(apiKey, normalizedUrl, options),
       signal: options.signal,
+      ...(useProxy && { redirect: 'error' }),
     });
 
     if (!response.ok) {
       if (response.status === 401) {
+        if (useProxy && await isTrustedProxyAuthFailure(response)) {
+          throw new Error('Invalid trusted proxy token');
+        }
         throw new Error('Invalid API key');
       }
       if (response.status === 429) {
         throw new Error('Rate limit exceeded');
       }
-      throw new Error(`Failed to fetch models: ${response.statusText || `HTTP ${response.status}`}`);
+      const reason = response.statusText || `HTTP ${response.status}`;
+      throw new Error(`Failed to fetch models: ${redactTrustedProxyToken(reason, useProxy ? options.trustedProxy : undefined)}`);
     }
 
     const data = (await response.json()) as { data?: CatalogModel[] };

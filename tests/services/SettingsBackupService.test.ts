@@ -61,6 +61,7 @@ function makeDraft(): BackupDraftTarget {
     agentKeepEdits: false,
     agentSkillsEnabled: true,
     agentSkills: [],
+    agentSkillsExplicit: true,
     creatorNotesRemoteWarning: true,
     exportChecklist: true,
     roleplayHighlight: { ...DEFAULT_ROLEPLAY_HIGHLIGHT_SETTINGS },
@@ -79,18 +80,32 @@ function makeDraft(): BackupDraftTarget {
 }
 
 describe('buildSettingsBackup', () => {
-  it.each(['openCodeGoProxyUrl', 'zaiCodingPlanProxyUrl'] as const)('keeps %s as a local setting', (field) => {
+  it.each([
+    ['openCodeGoProxyUrl', 'openCodeGoProxyToken'],
+    ['zaiCodingPlanProxyUrl', 'zaiCodingPlanProxyToken'],
+  ] as const)('keeps %s and %s as local settings', (field, tokenField) => {
     const saved = makeSaved();
-    saved.ai = { ...DEFAULT_SETTINGS.ai, [field]: 'https://imported.example/v1' };
-    const file = buildSettingsBackup(saved, true);
-    expect(file.settings.ai[field]).toBeUndefined();
+    saved.ai = { ...saved.ai!, [field]: 'https://imported.example/v1', [tokenField]: 'proxy-secret' };
+    for (const includeKeys of [false, true]) {
+      const file = buildSettingsBackup(saved, includeKeys);
+      expect(file.settings.ai[field]).toBeUndefined();
+      expect(file.settings.ai[tokenField]).toBeUndefined();
+      expect(JSON.stringify(file)).not.toContain('proxy-secret');
+    }
 
+    const file = buildSettingsBackup(saved, true);
     file.settings.ai[field] = 'https://imported.example/v1';
+    file.settings.ai[tokenField] = 'imported-secret';
     const backup = parseSettingsBackup(file);
     expect(backup.settings.ai[field]).toBeUndefined();
+    expect(backup.settings.ai[tokenField]).toBeUndefined();
     const draft = makeDraft();
     draft.ai[field] = 'https://trusted.example/v1';
-    expect(applyBackupToDraft(draft, backup).ai[field]).toBe('https://trusted.example/v1');
+    draft.ai[tokenField] = 'device-secret';
+    expect(applyBackupToDraft(draft, backup).ai).toMatchObject({
+      [field]: 'https://trusted.example/v1',
+      [tokenField]: 'device-secret',
+    });
   });
 
   it('round-trips the display language and card target independently', () => {
@@ -148,6 +163,14 @@ describe('parseSettingsBackup', () => {
     expect(file.settings.sampler.temperature).toBe(DEFAULT_SETTINGS.sampler.temperature);
     expect(file.settings.prompts.expand).toBe(DEFAULT_SETTINGS.prompts.expand);
     expect(file.settings.agentModel).toBeNull();
+  });
+
+  it.each([null, 'word', [null, 4], ['valid', ' ']])('rejects a malformed custom dictionary list (%j)', value => {
+    expect(() => parseSettingsBackup({
+      kind: 'charactervault-settings',
+      version: 1,
+      settings: { ui: { spellcheck: { customWords: value } } },
+    })).toThrow('Invalid spellcheck custom words list.');
   });
 
   it('clamps sampler bounds and drops unknown sections', () => {
@@ -329,6 +352,24 @@ describe('applyBackupToDraft', () => {
     expect(next.spellcheckIgnoredWords).toEqual(['foo']);
     expect(next.studioFavorites).toEqual([{ category: 'mood', tag: 'brooding' }]);
     expect(next.agentModel).toBeUndefined();
+  });
+
+  it('keeps a missing legacy dictionary list and accepts an explicit empty list', () => {
+    const backup = parseSettingsBackup({
+      kind: 'charactervault-settings',
+      version: 1,
+      settings: { ui: { spellcheck: { customWords: [] } } },
+    });
+    const draft = {
+      ...makeDraft(),
+      spellcheckIgnoredWords: ['ignored'],
+      spellcheckCustomWords: ['custom'],
+    };
+    expect(backup.settings.ui.spellcheck.ignoredWords).toBeUndefined();
+    expect(applyBackupToDraft(draft, backup)).toMatchObject({
+      spellcheckIgnoredWords: ['ignored'],
+      spellcheckCustomWords: [],
+    });
   });
 
   it('keeps agent edits off unless the backup turned them on', () => {

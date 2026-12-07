@@ -1,3 +1,4 @@
+import { OWNER_REPLACED_NOTICE } from '../../db/chatRunTypes';
 import type { ChatMessage } from '../../components/ai/types';
 import type { SamplerSettings } from '../../db/characterTypes';
 import { AIService } from '../../services/AIService';
@@ -123,7 +124,7 @@ export function toLoopHistory(
   let reasoning: string[] = [];
   let review: string[] = [];
   let hitTurnLimit = false;
-  let interrupted = false;
+  let interrupted: string | undefined;
   let callCount = 0;
   const nextId = () => keptCallId(++callCount);
 
@@ -134,7 +135,7 @@ export function toLoopHistory(
     reasoning = [];
     review = [];
     hitTurnLimit = false;
-    interrupted = false;
+    interrupted = undefined;
   };
 
   const flushRun = () => {
@@ -160,7 +161,8 @@ export function toLoopHistory(
     }
 
     const parts = [...speech];
-    if (interrupted) parts.push(`[App note: ${RUN_INTERRUPTED_NOTE}]`);
+    if (interrupted) parts.push(`[App note: ${interrupted === OWNER_REPLACED_NOTICE
+      ? interrupted : review.length ? 'this run was interrupted before review.' : RUN_INTERRUPTED_NOTE}]`);
     else if (edits.length > 0) parts.push(`[App note: edits this run: ${edits.join('; ')}]`);
     parts.push(...notes);
     if (parts.length > 0) messages.push({ role: 'assistant', content: parts.join('\n\n') });
@@ -179,7 +181,7 @@ export function toLoopHistory(
     const events = toolEventsByMessageId[message.id] ?? [];
     for (const event of events) {
       if (event.toolName === REVIEW_NOTE_TOOL) review.push(event.message);
-      if (event.toolName === RUN_INTERRUPTED_TOOL) interrupted = true;
+      if (event.toolName === RUN_INTERRUPTED_TOOL) interrupted = event.message || RUN_INTERRUPTED_NOTE;
     }
     for (const event of visibleToolEvents(events, lookupToolNames)) {
       if (event.ok) edits.push(formatToolEvent(event));

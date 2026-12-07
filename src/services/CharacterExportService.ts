@@ -13,9 +13,11 @@ import type {
   VaultLorebook,
 } from '../db/characterTypes';
 import { lorebookService } from './LorebookService';
+import { EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision } from './LorebookAttachmentService';
 import { entryToCardBookEntry } from './LorebookConverter';
 import { readCardV3Extras } from './cardV3Extras';
 import { convertImageToPng, hasPngSignature } from '../utils/pngImage';
+import { formatDownloadFilename } from '../utils/downloadFilename';
 import type { SettingsBackupFile } from './SettingsBackupService';
 
 export const FULL_BACKUP_KIND = 'charactervault-full-backup';
@@ -38,6 +40,21 @@ export interface FullBackupManifest {
  * Character Export Service
  */
 export class CharacterExportService {
+  async exportPreparedCard(
+    format: 'png' | 'json',
+    character: Character,
+    decision: EmbeddedBookReplacementDecision,
+  ): Promise<ExportCharacterResult> {
+    const result = format === 'png' ? await this.exportAsPNG(character) : await this.exportAsJSON(character);
+    if (!result.success) return result;
+    // Encoding can await image conversion. Confirm the capture before releasing the download.
+    const { card } = await lorebookAttachmentService.readEmbeddedDecision(decision);
+    if (card.id !== character.id || card.updatedAt !== character.updatedAt) {
+      throw new EmbeddedBookDecisionExpired('The character changed. Check it again before exporting.');
+    }
+    return result;
+  }
+
   /**
    * Export character as JSON file (V3 format by default)
    */
@@ -50,7 +67,7 @@ export class CharacterExportService {
       return {
         success: true,
         blob,
-        filename: `${this.sanitizeFilename(character.name)}.json`,
+        filename: formatDownloadFilename(character.name, '.json', 'character'),
       };
     } catch (error) {
       console.error('JSON export error:', error);
@@ -73,7 +90,7 @@ export class CharacterExportService {
       return {
         success: true,
         blob,
-        filename: `${this.sanitizeFilename(character.name)}_v2.json`,
+        filename: formatDownloadFilename(character.name, '_v2.json', 'character'),
       };
     } catch (error) {
       console.error('V2 JSON export error:', error);
@@ -118,7 +135,7 @@ export class CharacterExportService {
       return {
         success: true,
         blob,
-        filename: `${this.sanitizeFilename(character.name)}.png`,
+        filename: formatDownloadFilename(character.name, '.png', 'character'),
       };
     } catch (error) {
       console.error('PNG export error:', error);
@@ -141,7 +158,10 @@ export class CharacterExportService {
   ): Promise<ExportCharacterResult> {
     try {
       const zip = new JSZip();
-      const usedNames = new Map<string, number>();
+      const usedNames = new Map([
+        ['MANIFEST.JSON', 2],
+        ['SETTINGS.JSON', 2],
+      ]);
       let characterTotal = 0;
       let lorebookTotal = 0;
       let exported = 0;
@@ -294,7 +314,7 @@ export class CharacterExportService {
       return null;
     }
 
-    const path = this.uniqueZipFilename(`${prefix}${finalResult.filename}`, usedNames);
+    const path = this.uniqueZipFilename(prefix, finalResult.filename, usedNames);
     zip.file(path, await finalResult.blob.arrayBuffer());
     return path;
   }
@@ -307,9 +327,9 @@ export class CharacterExportService {
     failures: string[],
   ): Promise<boolean> {
     try {
-      const { blob, filename } = lorebookService.exportToSTBlob(lorebook);
+      const { blob, filename } = lorebookService.exportToSTBlob(lorebook, { includeVaultName: true });
       zip.file(
-        this.uniqueZipFilename(`${prefix}${filename}`, usedNames),
+        this.uniqueZipFilename(prefix, filename, usedNames),
         await blob.arrayBuffer(),
       );
       return true;
@@ -319,17 +339,28 @@ export class CharacterExportService {
     }
   }
 
-  /**
-   * Ensure ZIP entry filenames stay unique when characters share a name.
-   */
-  private uniqueZipFilename(filename: string, usedNames: Map<string, number>): string {
-    const count = usedNames.get(filename) ?? 0;
-    usedNames.set(filename, count + 1);
-    if (count === 0) return filename;
-
+  private uniqueZipFilename(directory: string, filename: string, usedNames: Map<string, number>): string {
     const lastDot = filename.lastIndexOf('.');
-    if (lastDot <= 0) return `${filename}_${count + 1}`;
-    return `${filename.slice(0, lastDot)}_${count + 1}${filename.slice(lastDot)}`;
+    const extension = filename.slice(lastDot);
+    // The restore reader skips hidden entries.
+    const stem = filename.startsWith('.') ? `_${filename.slice(0, lastDot)}` : filename.slice(0, lastDot);
+    const leaf = formatDownloadFilename(stem, extension, 'export');
+    const collisionKey = (leaf: string) => (directory + leaf).toUpperCase().normalize('NFC');
+    const key = collisionKey(leaf);
+    const next = usedNames.get(key);
+    if (next === undefined) {
+      usedNames.set(key, 2);
+      return directory + leaf;
+    }
+
+    for (let counter = next; ; counter += 1) {
+      const candidate = formatDownloadFilename(stem, `_${counter}${extension}`, 'export');
+      const candidateKey = collisionKey(candidate);
+      if (usedNames.has(candidateKey)) continue;
+      usedNames.set(key, counter + 1);
+      usedNames.set(candidateKey, 2);
+      return directory + candidate;
+    }
   }
 
   /**
@@ -349,6 +380,8 @@ export class CharacterExportService {
         updatedAt: character.updatedAt,
         lastOpenedAt: character.lastOpenedAt,
       };
+      delete exportData.entryIdentityRemaps;
+      delete exportData.lorebookBodyRevisions;
 
       const json = JSON.stringify(exportData, null, 2);
       const blob = new Blob([json], { type: 'application/json' });
@@ -356,7 +389,7 @@ export class CharacterExportService {
       return {
         success: true,
         blob,
-        filename: `${this.sanitizeFilename(character.name)}.charactervault.json`,
+        filename: formatDownloadFilename(character.name, '.charactervault.json', 'character'),
       };
     } catch (error) {
       console.error('CharacterVault export error:', error);
@@ -623,13 +656,6 @@ export class CharacterExportService {
   private async dataURLToBlob(dataURL: string): Promise<Blob> {
     const response = await fetch(dataURL);
     return response.blob();
-  }
-
-  /**
-   * Sanitize filename
-   */
-  private sanitizeFilename(name: string): string {
-    return name.replace(/[^a-z0-9]/gi, '_').toLowerCase();
   }
 
   /**

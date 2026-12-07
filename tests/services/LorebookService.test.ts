@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { VaultLorebook } from '../../src/db/characterTypes';
 
 const { createLorebook } = vi.hoisted(() => ({
   createLorebook: vi.fn(),
@@ -66,5 +67,26 @@ describe('LorebookService.importFromFile', () => {
     expect(createLorebook).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Kingdom' }),
     );
+  });
+});
+
+describe('LorebookService.exportToSTBlob', () => {
+  it('uses a safe Unicode leaf while preserving the book name in the data', async () => {
+    const name = 'COM¹.한/字 🐉... ';
+    const lorebook: VaultLorebook = {
+      id: 'book-1',
+      name,
+      description: '',
+      tags: [],
+      version: 1,
+      createdAt: '',
+      updatedAt: '',
+      book: { ...cvBook(name), extensions: {} },
+    };
+    const { blob, filename } = lorebookService.exportToSTBlob(lorebook);
+
+    expect(filename).toBe('_COM¹.한_字 🐉.json');
+    expect(blob.type).toBe('application/json');
+    expect(JSON.parse(await blob.text()).originalData.name).toBe(name);
   });
 });

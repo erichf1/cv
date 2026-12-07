@@ -1,4 +1,5 @@
-import Dexie from 'dexie';
+import Dexie, { liveQuery } from 'dexie';
+import { generateMessageId } from '../components/ai/utils';
 import type {
   ChatOwnerType,
   ChatPanel,
@@ -176,19 +177,59 @@ async function persistRow(row: StoredChatMessage): Promise<void> {
   await trimOldestRows(thread);
 }
 
+function threadStorageKey(thread: ChatThreadRef): [ChatOwnerType, string, ChatPanel] {
+  return [thread.ownerType, thread.ownerId, thread.panel];
+}
+
 export function clipChatHistoryWindow<T>(items: T[], max = CHAT_UI_MAX_WINDOW): T[] {
   if (items.length <= max) return items;
   return items.slice(items.length - max);
 }
 
 export class ChatHistoryService {
+  async getConversationId(thread: ChatThreadRef): Promise<string | undefined> {
+    return (await characterDb.chatThreads.get(threadStorageKey(thread)))?.conversationId;
+  }
+
+  async getTranscriptRevision(thread: ChatThreadRef): Promise<string | undefined> {
+    return characterDb.transaction('r', [characterDb.chatThreads, characterDb.chatMessages], async () => {
+      const saved = await characterDb.chatThreads.get(threadStorageKey(thread));
+      if (saved?.transcriptRevision) return saved.transcriptRevision;
+      // A legacy transcript may have rows but no thread metadata until its first write.
+      const first = await seqRange(thread, Dexie.minKey, Dexie.maxKey).first();
+      return first ? `legacy:${first.id}` : undefined;
+    });
+  }
+
+  watchTranscript(thread: ChatThreadRef, next: (revision: string | undefined) => void, error: (error: unknown) => void): () => void {
+    const subscription = liveQuery(() => this.getTranscriptRevision(thread)).subscribe({ next, error });
+    return () => subscription.unsubscribe();
+  }
+
+  async advanceTranscriptInTransaction(thread: ChatThreadRef, resetProvider = false): Promise<void> {
+    const [ownerType, ownerId, panel] = threadStorageKey(thread);
+    const saved = await characterDb.chatThreads.get([ownerType, ownerId, panel]);
+    await characterDb.chatThreads.put({
+      ownerType, ownerId, panel,
+      providerSessionId: resetProvider ? undefined : saved?.providerSessionId,
+      transcriptRevision: generateMessageId(),
+      conversationId: resetProvider ? generateMessageId() : saved?.conversationId,
+    });
+  }
+
+  async putInTransaction(row: StoredChatMessage): Promise<void> {
+    await characterDb.chatMessages.put(row);
+    await trimOldestRows(row);
+    await this.advanceTranscriptInTransaction(row);
+  }
+
   async getOrCreateProviderSessionId(thread: ChatThreadRef): Promise<string> {
     await pendingWrites(thread);
     return characterDb.transaction('rw', characterDb.chatThreads, async () => {
-      const saved = await characterDb.chatThreads.get([thread.ownerType, thread.ownerId, thread.panel]);
-      if (saved) return saved.providerSessionId;
+      const saved = await characterDb.chatThreads.get(threadStorageKey(thread));
+      if (saved?.providerSessionId) return saved.providerSessionId;
       const providerSessionId = createProviderSessionId();
-      await characterDb.chatThreads.add({ ...thread, providerSessionId });
+      await characterDb.chatThreads.put({ ...saved, ...thread, providerSessionId });
       return providerSessionId;
     });
   }
@@ -238,42 +279,55 @@ export class ChatHistoryService {
   put(row: StoredChatMessage): Promise<void> {
     return enqueue(
       { ownerType: row.ownerType, ownerId: row.ownerId, panel: row.panel },
-      async () => {
+      () => this.writeTranscript(row, async () => {
         await persistRow(row);
-      },
+        return true;
+      }),
     );
   }
 
   deleteById(thread: ChatThreadRef, id: string): Promise<void> {
-    return enqueue(thread, async () => {
+    return enqueue(thread, () => this.writeTranscript(thread, async () => {
       const existing = await characterDb.chatMessages.get(id);
-      if (!existing || !sameThread(existing, thread)) return;
+      if (!existing || !sameThread(existing, thread)) return false;
       await characterDb.chatMessages.delete(id);
-    });
+      return true;
+    }));
   }
 
   trimOldest(
     thread: ChatThreadRef,
     keep: number = CHAT_DISK_MAX_PER_THREAD,
   ): Promise<void> {
-    return enqueue(thread, async () => {
+    return enqueue(thread, () => this.writeTranscript(thread, async () => {
       await trimOldestRows(thread, keep);
-    });
+      return true;
+    }));
   }
 
   deleteFrom(thread: ChatThreadRef, fromSeq: number): Promise<void> {
-    return enqueue(thread, async () => {
+    return enqueue(thread, () => this.writeTranscript(thread, async () => {
       await seqRange(thread, fromSeq, Dexie.maxKey).delete();
-    });
+      return true;
+    }));
   }
 
   clear(thread: ChatThreadRef): Promise<void> {
     return enqueue(thread, async () => {
-      const key: [ChatOwnerType, string, ChatPanel] = [thread.ownerType, thread.ownerId, thread.panel];
       await characterDb.transaction('rw', [characterDb.chatMessages, characterDb.chatThreads], async () => {
-        await characterDb.chatMessages.where('[ownerType+ownerId+panel]').equals(key).delete();
-        await characterDb.chatThreads.delete(key);
+        await this.clearInTransaction(thread);
       });
+    });
+  }
+
+  async clearInTransaction(thread: ChatThreadRef): Promise<void> {
+    await characterDb.chatMessages.where('[ownerType+ownerId+panel]').equals(threadStorageKey(thread)).delete();
+    await this.advanceTranscriptInTransaction(thread, true);
+  }
+
+  private async writeTranscript(thread: ChatThreadRef, mutate: () => Promise<boolean>): Promise<void> {
+    await characterDb.transaction('rw', [characterDb.chatMessages, characterDb.chatThreads], async () => {
+      if (await mutate()) await this.advanceTranscriptInTransaction(thread);
     });
   }
 }

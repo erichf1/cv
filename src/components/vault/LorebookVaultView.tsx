@@ -13,12 +13,23 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { CharacterListItem, LorebookListItem } from '../../db/characterTypes';
+import type { CharacterListItem, LorebookAttachmentIdentity, LorebookListItem } from '../../db/characterTypes';
 import { useCharacterContext, useLorebookContext } from '../../context';
-import { lorebookAttachmentService } from '../../services/LorebookAttachmentService';
+import {
+  EmbeddedBookDecisionExpired, lorebookAttachmentService, vaultListSelectionRevision, type EmbeddedBookReplacementDecision, type VaultBookRevision,
+} from '../../services/LorebookAttachmentService';
+import { ChatEditorHandoffSuperseded, releaseChatEditors, runChatEditorOpen } from '../../utils/chatSessionFlush';
+import { captureListLorebook, prepareVaultDeletion, type VaultDeletionDecision } from '../../hooks/useLorebook';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useLocale } from '../../i18n';
+import { useLibraryList } from '../../hooks/useLibraryList';
+
+type LinkedTileCharacter = CharacterListItem & { attachment: LorebookAttachmentIdentity };
+
+const readLinkedCharacters = () => lorebookAttachmentService.listLinkedCharacterAttachments();
+const reportLinkLoadError = (error: Error) => console.error('Failed to load lorebook links:', error);
 
 function formatRelative(iso?: string): string {
   if (!iso) return '—';
@@ -39,8 +50,8 @@ function LinkedCharactersOnCard({
   characters,
   onOpenCharacter,
 }: {
-  characters: CharacterListItem[];
-  onOpenCharacter: (characterId: string) => void;
+  characters: LinkedTileCharacter[];
+  onOpenCharacter: (character: LinkedTileCharacter) => void;
 }): React.ReactElement | null {
   const { t } = useLocale();
   if (characters.length === 0) return null;
@@ -63,7 +74,7 @@ function LinkedCharactersOnCard({
             title={t('Open {value1}', { value1: character.name || 'character' })}
             onClick={(event) => {
               event.stopPropagation();
-              onOpenCharacter(character.id);
+              onOpenCharacter(character);
             }}
             className="relative h-6 w-6 overflow-hidden rounded-full border border-surface bg-muted ring-1 ring-border transition-transform hover:z-10 hover:scale-110"
           >
@@ -112,21 +123,11 @@ export function LorebookVaultView({
   } = useLorebookContext();
   const { characterListItems, openCharacter } = useCharacterContext();
 
-  const [linksByBook, setLinksByBook] = useState<Record<string, string[]>>({});
-  const [pendingDelete, setPendingDelete] = useState<LorebookListItem | null>(null);
+  const [links, refreshLinks] = useLibraryList(readLinkedCharacters, reportLinkLoadError, 'Failed to load lorebook links');
+  const [pendingDelete, setPendingDelete] = useState<VaultDeletionDecision | null>(null);
+  const [failedOperation, setFailedOperation] = useState<{ title: string; message: string; retry: () => void } | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void lorebookAttachmentService.listLinkedCharacterIdsByLorebook().then((map) => {
-      if (!cancelled) setLinksByBook(map);
-    }).catch((err) => {
-      console.error('Failed to load lorebook links:', err);
-      if (!cancelled) setLinksByBook({});
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [lorebookListItems]);
+  useEffect(() => { void refreshLinks(); }, [lorebookListItems, refreshLinks]);
 
   const charactersById = useMemo(() => {
     const map = new Map<string, CharacterListItem>();
@@ -137,20 +138,109 @@ export function LorebookVaultView({
   }, [characterListItems]);
 
   const linkedByBook = useMemo(() => {
-    const result = new Map<string, CharacterListItem[]>();
-    for (const [lorebookId, characterIds] of Object.entries(linksByBook)) {
-      const linked = characterIds
-        .map((id) => charactersById.get(id))
-        .filter((item): item is CharacterListItem => item != null)
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-      if (linked.length > 0) result.set(lorebookId, linked);
+    const result = new Map<string, LinkedTileCharacter[]>();
+    for (const { characterId, attachment } of links) {
+      const character = charactersById.get(characterId);
+      if (!character) continue;
+      const linked = { ...character, attachment };
+      const list = result.get(attachment.lorebookId);
+      if (list) list.push(linked);
+      else result.set(attachment.lorebookId, [linked]);
+    }
+    for (const list of result.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     }
     return result;
-  }, [linksByBook, charactersById]);
+  }, [links, charactersById]);
 
-  const handleOpen = async (id: string) => {
-    // openLorebook drops any open character payload (exclusive workspace)
-    await openLorebook(id);
+  const runOperation = async (title: string, operation: () => Promise<void>) => {
+    setFailedOperation(null);
+    try {
+      await operation();
+    } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
+      const message = error instanceof Error ? t(error.message) : t('Please try again.');
+      showEphemeralToast({ type: 'error', title: t(title), message });
+      if (!(error instanceof EmbeddedBookDecisionExpired)) {
+        setFailedOperation({ title, message, retry: () => void runOperation(title, operation) });
+      }
+    }
+  };
+
+  const handleOpen = (book: LorebookListItem) => {
+    const { id } = book;
+    let selectedCreatedAt = book.createdAt;
+    return runOperation('Could not open lorebook', () => runChatEditorOpen(async request => {
+      // Older list rows have only a saved revision. Resolve their incarnation once for Retry.
+      selectedCreatedAt ??= (await lorebookAttachmentService.readVaultDecision(id, vaultListSelectionRevision(book))).createdAt;
+      await openLorebook(id, { createdAt: selectedCreatedAt, request });
+    }));
+  };
+
+  const reviewLinkedCopies = async (id: string, linkedDecision: EmbeddedBookReplacementDecision): Promise<void> => {
+    try {
+      await runChatEditorOpen(async request => {
+        await releaseChatEditors();
+        await openLorebook(id, { linkedDecision, request });
+      });
+    } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
+      showEphemeralToast({
+        type: 'error',
+        title: t('Could not open linked lorebook'),
+        message: error instanceof Error ? t(error.message) : t('Please try again.'),
+        durationMs: 10000,
+        action: error instanceof EmbeddedBookDecisionExpired ? undefined
+          : { label: t('Retry'), onClick: () => void reviewLinkedCopies(id, linkedDecision) },
+      });
+    }
+  };
+
+  const openLinkedCharacter = (book: LorebookListItem, selected: LinkedTileCharacter) => {
+    const { id: characterId, createdAt, attachment } = selected;
+    let expected: EmbeddedBookReplacementDecision | undefined;
+    return runOperation('Could not open linked character', () => runChatEditorOpen(async request => {
+      await releaseChatEditors();
+      request.assertCurrent();
+      if (!expected) {
+        const { decision, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
+          createdAt, attachment,
+          vault: { id: book.id, ...vaultListSelectionRevision(book) },
+        });
+        request.assertCurrent();
+        expected = decision;
+        showLinkedLorebookConflicts(conflicts, t);
+      }
+      await openCharacter(characterId, { linkedDecision: expected, request });
+    }));
+  };
+
+  const handleDuplicate = (item: LorebookListItem) => {
+    let expected: VaultBookRevision | undefined;
+    return runOperation('Failed to copy lorebook', async () => {
+      expected ??= await captureListLorebook(item.id, vaultListSelectionRevision(item));
+      await duplicateLorebook(item.id, `${item.name} (Copy)`, expected);
+    });
+  };
+
+  const handleExport = (item: LorebookListItem) => {
+    let expected: VaultBookRevision | undefined;
+    return runOperation('Could not export lorebook', async () => {
+      expected ??= await captureListLorebook(item.id, vaultListSelectionRevision(item));
+      const conflicts = await exportLorebook(item.id, expected);
+      for (const decision of conflicts) {
+        const name = charactersById.get(decision.characterId)?.name;
+        showEphemeralToast({
+          type: 'info',
+          title: t('Linked lorebook sync is pending'),
+          message: name
+            ? t('The embedded lorebook in {name} differs from the exported vault book. Both copies were preserved.', { name })
+            : t('The embedded lorebook differs from the exported vault book. Both copies were preserved.'),
+          durationMs: 10000,
+          action: { label: t('Review linked copies'), onClick: () => void reviewLinkedCopies(item.id, decision) },
+        });
+      }
+    });
   };
 
   const filtered = useMemo(() => {
@@ -169,20 +259,15 @@ export function LorebookVaultView({
     });
   }, [lorebookListItems, searchQuery, linkedByBook]);
 
-  const handleDelete = async (item: LorebookListItem) => {
-    setPendingDelete(item);
-  };
+  const handleDelete = (item: LorebookListItem) => runOperation('Delete failed', async () => {
+    setPendingDelete(await prepareVaultDeletion(item.id, vaultListSelectionRevision(item)));
+  });
 
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    const id = pendingDelete.id;
+    const decision = pendingDelete;
     setPendingDelete(null);
-    try {
-      await deleteLorebook(id);
-    } catch (error) {
-      console.error('Failed to delete lorebook:', error);
-      showEphemeralToast({ type: 'error', title: t('Delete failed'), message: t('The lorebook could not be deleted.') });
-    }
+    await runOperation('Delete failed', () => deleteLorebook(decision.vault.id, decision));
   };
 
   return (
@@ -228,7 +313,7 @@ export function LorebookVaultView({
             >
               <button
                 type="button"
-                onClick={() => void handleOpen(item.id)}
+                onClick={() => void handleOpen(item)}
                 className="min-w-0 flex-1 text-left"
               >
                 <div className="mb-2 flex items-start gap-3">
@@ -254,12 +339,12 @@ export function LorebookVaultView({
               </button>
               <LinkedCharactersOnCard
                 characters={linkedByBook.get(item.id) ?? []}
-                onOpenCharacter={(characterId) => void openCharacter(characterId)}
+                onOpenCharacter={(character) => void openLinkedCharacter(item, character)}
               />
               <div className="mt-3 flex items-center gap-1 border-t border-border pt-3">
                 <button
                   type="button"
-                  onClick={() => void exportLorebook(item.id)}
+                  onClick={() => void handleExport(item)}
                   className="rounded-lg p-2 text-fg-muted hover:bg-hover hover:text-fg"
                   title={t('Export')}
                 >
@@ -267,7 +352,7 @@ export function LorebookVaultView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void duplicateLorebook(item.id, `${item.name} (Copy)`)}
+                  onClick={() => void handleDuplicate(item)}
                   className="rounded-lg p-2 text-fg-muted hover:bg-hover hover:text-fg"
                   title={t('Duplicate')}
                 >
@@ -293,6 +378,15 @@ export function LorebookVaultView({
         variant="danger"
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setPendingDelete(null)}
+      />
+      <ConfirmDialog
+        open={failedOperation !== null}
+        title={failedOperation?.title ?? ''}
+        message={failedOperation?.message ?? ''}
+        confirmLabel={t('Retry')}
+        cancelLabel={t('Discard')}
+        onConfirm={() => failedOperation?.retry()}
+        onCancel={() => setFailedOperation(null)}
       />
     </div>
   );

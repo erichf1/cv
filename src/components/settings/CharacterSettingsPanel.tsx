@@ -67,9 +67,15 @@ export function CharacterSettingsPanel({
     isSaving,
     isEditingText,
     saveError,
+    canRetrySave,
     lastSavedAt,
     flush,
+    exportSettingsBackup,
+    restoreSettingsBackup,
+    restoredBackupDate,
     clearAISettings,
+    readAIResetRevision,
+    commitNanoGPTKey,
   } = useSettingsDraft({
       isOpen,
       reloadSettings,
@@ -90,6 +96,8 @@ export function CharacterSettingsPanel({
     baseUrl: draft.ai.baseUrl,
     setDraft,
     fetchModelsForUrl: modelCatalog.fetchModelsForUrlRef,
+    readAIResetRevision,
+    commitKey: commitNanoGPTKey,
     addToast,
   });
 
@@ -98,11 +106,10 @@ export function CharacterSettingsPanel({
     if (closingRef.current) return;
     closingRef.current = true;
     try {
-      await flush();
+      if (await flush()) onClose();
     } finally {
       closingRef.current = false;
     }
-    onClose();
   }, [flush, onClose]);
 
   // Reset toasts when panel closes
@@ -218,6 +225,7 @@ export function CharacterSettingsPanel({
   }, [isOpen]);
 
   const handleClearAISettings = async () => {
+    nanoGPT.cancelSignIn();
     setIsClearing(true);
     try {
       await clearAISettings();
@@ -235,6 +243,10 @@ export function CharacterSettingsPanel({
   if (!isRendered) return null;
 
   const helpers: SettingsPanelHelpers = {
+    exportSettingsBackup,
+    readAIResetRevision,
+    restoreSettingsBackup,
+    restoredBackupDate,
     selectedBaseUrlPreset: modelCatalog.selectedBaseUrlPreset,
     isFetchingModels: modelCatalog.isFetchingModels,
     isFetchingModelsForCurrentUrl: modelCatalog.isFetchingModelsForCurrentUrl,
@@ -399,6 +411,16 @@ export function CharacterSettingsPanel({
               />
             ) : (
               <div className="flex-1" />
+            )}
+            {canRetrySave && (
+              <button
+                type="button"
+                onClick={() => void flush()}
+                disabled={isSaving}
+                className="min-h-9 shrink-0 rounded-lg border border-border px-3 py-1.5 text-sm text-fg hover:bg-hover disabled:opacity-50"
+              >
+                {t('Retry save')}
+              </button>
             )}
             <button
               type="button"

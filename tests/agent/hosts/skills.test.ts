@@ -6,6 +6,7 @@ import { skillMentions } from '../../../src/agent/ui/mentions';
 import { formatAgentBusyLabel } from '../../../src/agent/ui/busyLabel';
 import type { AgentSkill, CharacterSpec } from '../../../src/db/characterTypes';
 import { createEmptyCharacterBook } from '../../../src/db/characterTypes';
+import { cloneDefaultAgentSkills } from '../../../src/services/agentSkills';
 
 const SKILLS: AgentSkill[] = [
   { id: 'a', name: 'Greeting Writer', description: 'Use for greetings.', content: 'End on a hook.' },
@@ -112,6 +113,22 @@ describe.each([
   it('executes read_skill', async () => {
     const result = await makeHost(SKILLS).execute(action({ name: 'Greeting Writer' }));
     expect(result).toMatchObject({ ok: true, toolName: 'read_skill' });
+  });
+
+  it('advertises and loads the new defaults under their canonical mention names', async () => {
+    const defaults = cloneDefaultAgentSkills();
+    const additions = defaults.slice(3);
+    const host = makeHost(defaults);
+    const prompt = host.buildSystemPrompt({ extraChunks: [] });
+    expect(skillMentions(defaults).slice(3).map((mention) => mention.label)).toEqual(
+      additions.map((skill) => skill.name),
+    );
+    for (const { name, description, content } of additions) {
+      expect(prompt).toContain(`- ${name} — ${description}`);
+      expect(prompt).not.toContain(content);
+      const result = await host.execute(action({ name: `@${name}` }));
+      expect(result).toMatchObject({ ok: true, toolName: 'read_skill', message: `Skill: ${name}\n\n${content}` });
+    }
   });
 
   it('treats read_skill as unknown without skills', async () => {

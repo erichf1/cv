@@ -21,7 +21,7 @@ import type {
   ToolbarConfig,
 } from '../../db/characterTypes';
 import type { ModelProvider } from '../../services/providers';
-import type { StudioFavoriteRef } from '../../services/SettingsBackupService';
+import type { SettingsBackupFile, StudioFavoriteRef } from '../../services/SettingsBackupService';
 import type { UILanguage } from '../../i18n/languages';
 
 export type SettingsTabId = 'ai' | 'sampler' | 'prompts' | 'studio' | 'workspace' | 'skills' | 'sections' | 'backup';
@@ -49,6 +49,7 @@ export interface SettingsDraft {
   agentKeepEdits: boolean;
   agentSkillsEnabled: boolean;
   agentSkills: AgentSkill[];
+  agentSkillsExplicit: boolean;
   creatorNotesRemoteWarning: boolean;
   exportChecklist: boolean;
   roleplayHighlight: RoleplayHighlightSettings;
@@ -73,6 +74,10 @@ export interface CharacterSettingsPanelProps {
 
 /** Shared helpers (model fetch, OAuth, clear). AI tab uses most; Prompts uses catalog. */
 export interface SettingsPanelHelpers {
+  exportSettingsBackup?: (includeKeys: boolean) => Promise<SettingsBackupFile | null>;
+  readAIResetRevision?: () => number;
+  restoreSettingsBackup?: (backup: SettingsBackupFile, expectedRevision?: number) => void;
+  restoredBackupDate?: string | null;
   selectedBaseUrlPreset: string;
   isFetchingModels: boolean;
   isFetchingModelsForCurrentUrl: boolean;

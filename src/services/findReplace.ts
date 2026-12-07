@@ -1,4 +1,8 @@
+import { ChangeSet } from '@codemirror/state';
 import type { CharacterBook, CharacterSpec, LorebookEntry } from '../db/characterTypes';
+import { uniqueLorebookEntries } from '../db/lorebookEntryIdentity';
+import { editorText, normalizeEditorText } from '../editor/externalSync';
+import type { VaultBookRevision } from './LorebookAttachmentService';
 
 export interface FindReplaceOptions {
   caseSensitive: boolean;
@@ -11,6 +15,7 @@ export interface FindReplaceCard {
   /** Omitted for a standalone vault lorebook: only the book is searched. */
   spec?: CharacterSpec;
   book?: CharacterBook;
+  vault?: VaultBookRevision;
 }
 
 export interface FindTarget {
@@ -43,8 +48,10 @@ export type FindResult =
   | { ok: true; groups: FindTargetMatches[]; total: number; truncated: boolean }
   | { ok: false; error: string };
 
+export type FindReplaceBodyChanges = ReadonlyMap<number, ChangeSet>;
+
 export type ApplyResult =
-  | { ok: true; spec?: CharacterSpec; book?: CharacterBook; count: number; places: number }
+  | { ok: true; spec?: CharacterSpec; book?: CharacterBook; count: number; places: number; bodyChanges: FindReplaceBodyChanges }
   | { ok: false; error: string };
 
 export const MAX_FIND_MATCHES = 2000;
@@ -264,6 +271,29 @@ function replaceRanges(text: string, matches: FindMatch[]): string {
   return next;
 }
 
+function editorChanges(text: string, matches: FindMatch[]): ChangeSet | undefined {
+  const offsets = text.includes('\r') ? new Uint32Array(text.length + 1) : undefined;
+  if (offsets) {
+    for (let i = 0; i < text.length; i++) {
+      offsets[i + 1] = offsets[i] + (text[i] === '\n' && text[i - 1] === '\r' ? 0 : 1);
+    }
+    const splitsLineBreak = (pos: number) => text[pos - 1] === '\r' && text[pos] === '\n';
+    if (matches.some(({ start, end }) => splitsLineBreak(start) || splitsLineBreak(end))) return;
+  }
+  return ChangeSet.of(matches.map(({ start, end, replacement }) => ({
+    from: offsets?.[start] ?? start, to: offsets?.[end] ?? end, insert: normalizeEditorText(replacement),
+  })), offsets?.[text.length] ?? text.length);
+}
+
+export function invertBodyChanges(book: CharacterBook | undefined, changes: FindReplaceBodyChanges): FindReplaceBodyChanges {
+  const inverse = new Map<number, ChangeSet>();
+  for (const [id, row] of uniqueLorebookEntries(book)) {
+    const change = changes.get(id);
+    if (row && change) inverse.set(id, change.invert(editorText(normalizeEditorText(row.content))));
+  }
+  return inverse;
+}
+
 function splitList(text: string): string[] {
   return text
     .split(',')
@@ -282,6 +312,7 @@ export function applyFindReplace(
   required: readonly string[] = [],
 ): ApplyResult {
   const edits = new Map<string, string>();
+  const bodyChanges = new Map<number, ChangeSet>();
   let count = 0;
   for (const { target, matches } of groups) {
     const included = matches.filter((match) => !excluded.has(match.id));
@@ -293,11 +324,18 @@ export function applyFindReplace(
       return { ok: false, error: `This would leave ${target.label} empty` };
     }
     edits.set(target.id, next);
+    const [kind, id, field] = target.id.split(':');
+    if (kind === 'entry' && field === 'content') {
+      const changes = editorChanges(target.text, included);
+      if (changes?.apply(editorText(normalizeEditorText(target.text))).toString() === normalizeEditorText(next)) {
+        bodyChanges.set(Number(id), changes);
+      }
+    }
   }
 
   let spec = card.spec;
   let book = card.book;
-  if (edits.size === 0) return { ok: true, spec, book, count, places: 0 };
+  if (edits.size === 0) return { ok: true, spec, book, count, places: 0, bodyChanges };
 
   const greetings = [...(spec?.alternate_greetings ?? [])];
   let greetingsChanged = false;
@@ -340,5 +378,5 @@ export function applyFindReplace(
     };
   }
 
-  return { ok: true, spec, book, count, places: edits.size };
+  return { ok: true, spec, book, count, places: edits.size, bodyChanges };
 }

@@ -59,7 +59,7 @@ export function MentionHighlights({
     <div
       ref={overlayRef}
       aria-hidden
-      className="pointer-events-none absolute left-0 top-0 overflow-hidden whitespace-pre-wrap break-words rounded-xl border border-transparent px-3 py-2 text-sm text-transparent"
+      className="pointer-events-none absolute left-0 top-0 overflow-hidden whitespace-pre-wrap break-words rounded-xl border border-transparent px-3 py-2 text-base lg:text-sm text-transparent"
     >
       {parts}
     </div>

@@ -69,6 +69,7 @@ import { SyntheticProvider } from './SyntheticProvider';
 import { ZaiCodingPlanProvider } from './ZaiCodingPlanProvider';
 import type { IProviderAdapter } from './types';
 import type { AIConfig } from '../../db/characterTypes';
+import { getAIEndpointMode, normalizeBaseUrl } from '../../utils/aiBaseUrl';
 
 // Ordered list: more specific providers first, fallback last
 const providers: IProviderAdapter[] = [
@@ -86,6 +87,14 @@ const providers: IProviderAdapter[] = [
  */
 export function resolveProvider(baseUrl: string): IProviderAdapter {
   return providers.find((p) => p.matches(baseUrl)) ?? new OpenAICompatProvider();
+}
+
+export function getProxyProviderScope(config: AIConfig, baseUrl = normalizeBaseUrl(config.baseUrl), apiKey = config.apiKey): string | undefined {
+  const provider = resolveProvider(baseUrl);
+  if (!provider.getTrustedProxy) return undefined;
+  const proxy = provider.getTrustedProxy(config);
+  const rawProxyUrl = provider instanceof OpenCodeGoProvider ? config.openCodeGoProxyUrl : config.zaiCodingPlanProxyUrl;
+  return JSON.stringify([baseUrl, proxy?.baseUrl ?? rawProxyUrl?.trim(), proxy?.token, apiKey, getAIEndpointMode(config, baseUrl)]);
 }
 
 /**

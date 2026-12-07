@@ -7,11 +7,13 @@ import {
   validatePromptModels,
 } from '../../../src/components/settings/hooks/useSettingsDraft';
 import {
+  DEFAULT_AGENT_SKILLS,
   DEFAULT_CHARACTER_VAULT_SETTINGS,
   DEFAULT_SETTINGS,
   type CharacterVaultSettings,
 } from '../../../src/db/characterTypes';
 import { characterSettingsService } from '../../../src/services/CharacterSettingsService';
+import { buildSettingsBackup } from '../../../src/services/SettingsBackupService';
 
 afterEach(() => {
   cleanup();
@@ -21,6 +23,8 @@ afterEach(() => {
 });
 
 function setup(panel: HTMLElement | null = null) {
+  vi.spyOn(characterSettingsService, 'runSettingsTransaction').mockImplementation(operation => operation());
+  vi.spyOn(characterSettingsService, 'watchAISettings').mockReturnValue(() => {});
   const addToast = vi.fn();
   const reloadSettings = vi.fn(async () => {});
   const panelRef = { current: panel };
@@ -29,6 +33,46 @@ function setup(panel: HTMLElement | null = null) {
 }
 
 describe('useSettingsDraft', () => {
+  it('saves proxy tokens on their normalized URL and clears them during URL changes', async () => {
+    const go = 'https://proxy.example/opencode-go/v1';
+    const zai = 'https://proxy.example/zai-coding/v1';
+    let stored: CharacterVaultSettings = {
+      ...DEFAULT_CHARACTER_VAULT_SETTINGS, id: 'app-settings',
+      ai: {
+        ...DEFAULT_SETTINGS.ai, openCodeGoProxyUrl: go, zaiCodingPlanProxyUrl: zai,
+        openCodeGoProxyToken: 'original-go-token', zaiCodingPlanProxyToken: 'zai-token',
+      },
+    };
+    vi.spyOn(characterSettingsService, 'getSettings').mockImplementation(async () => stored);
+    const saveAll = vi.spyOn(characterSettingsService, 'saveAllAISettings').mockImplementation(async ai => { stored = { ...stored, ai }; });
+    vi.spyOn(characterSettingsService, 'saveRoleplayHighlight').mockResolvedValue();
+    vi.spyOn(characterSettingsService, 'saveMacroHighlight').mockResolvedValue();
+    vi.spyOn(characterSettingsService, 'saveSettings').mockResolvedValue();
+    vi.spyOn(characterSettingsService, 'saveSpellcheckSettings').mockResolvedValue();
+
+    const { hook } = setup();
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+    act(() => hook.result.current.setDraft((prev) => ({
+      ...prev, ai: { ...prev.ai, openCodeGoProxyUrl: `${go}/`, openCodeGoProxyToken: 'rotated-go-token' },
+    })));
+    await act(async () => { await hook.result.current.flush(); });
+    expect(saveAll.mock.calls.at(-1)?.[0]).toMatchObject({
+      openCodeGoProxyUrl: go, openCodeGoProxyToken: 'rotated-go-token', zaiCodingPlanProxyToken: 'zai-token',
+    });
+
+    const imported = hook.result.current.draft;
+    act(() => hook.result.current.setDraft({
+      ...imported,
+      ai: { ...imported.ai, openCodeGoProxyUrl: 'https://new.example/v1', zaiCodingPlanProxyUrl: '' },
+    }));
+    expect(hook.result.current.draft.ai.openCodeGoProxyToken).toBeUndefined();
+    expect(hook.result.current.draft.ai.zaiCodingPlanProxyToken).toBeUndefined();
+    await act(async () => { await hook.result.current.flush(); });
+    expect(saveAll.mock.calls.at(-1)?.[0]).toMatchObject({
+      openCodeGoProxyUrl: 'https://new.example/v1', openCodeGoProxyToken: undefined, zaiCodingPlanProxyToken: undefined,
+    });
+  });
+
   it('refuses to save after a failed load, then recovers on retry', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const getSettings = vi
@@ -55,18 +99,20 @@ describe('useSettingsDraft', () => {
 
   it('keeps saved presets but drops keys when AI settings are cleared', async () => {
     const MINE = 'https://my.host/v1';
-    vi.spyOn(characterSettingsService, 'getSettings').mockResolvedValue({
-      ...DEFAULT_CHARACTER_VAULT_SETTINGS,
-      id: 'app-settings',
+    const stored: CharacterVaultSettings = {
+      ...DEFAULT_CHARACTER_VAULT_SETTINGS, id: 'app-settings',
+      ai: {
+        ...DEFAULT_SETTINGS.ai,
+        baseUrl: MINE,
+        apiKey: 'sk-mine',
+        apiKeysByBaseUrl: { [MINE]: 'sk-mine' },
+        customBaseUrlPresets: [{ label: 'Mine', baseUrl: MINE }],
+      },
+    };
+    vi.spyOn(characterSettingsService, 'getSettings').mockImplementation(async () => stored);
+    vi.spyOn(characterSettingsService, 'clearAISettings').mockResolvedValue({
+      ai: { ...DEFAULT_SETTINGS.ai, customBaseUrlPresets: [{ label: 'Mine', baseUrl: MINE }] }, revision: 1,
     });
-    vi.spyOn(characterSettingsService, 'getAISettings').mockResolvedValue({
-      ...DEFAULT_SETTINGS.ai,
-      baseUrl: MINE,
-      apiKey: 'sk-mine',
-      apiKeysByBaseUrl: { [MINE]: 'sk-mine' },
-      customBaseUrlPresets: [{ label: 'Mine', baseUrl: MINE }],
-    });
-    vi.spyOn(characterSettingsService, 'clearAISettings').mockResolvedValue();
 
     const { hook } = setup();
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
@@ -84,18 +130,18 @@ describe('useSettingsDraft', () => {
 
   it('keeps the URL’s own model when a saved preset’s pinned model is active', async () => {
     const OPENROUTER = 'https://openrouter.ai/api/v1';
-    vi.spyOn(characterSettingsService, 'getSettings').mockResolvedValue({
-      ...DEFAULT_CHARACTER_VAULT_SETTINGS,
-      id: 'app-settings',
-    });
-    vi.spyOn(characterSettingsService, 'getAISettings').mockResolvedValue({
-      ...DEFAULT_SETTINGS.ai,
-      baseUrl: OPENROUTER,
-      modelId: 'kimi',
-      modelIdsByBaseUrl: { [OPENROUTER]: 'deepseek' },
-      customBaseUrlPresets: [{ label: 'Kimi', baseUrl: OPENROUTER, modelId: 'kimi' }],
-    });
-    const saveAll = vi.spyOn(characterSettingsService, 'saveAllAISettings').mockResolvedValue();
+    let stored: CharacterVaultSettings = {
+      ...DEFAULT_CHARACTER_VAULT_SETTINGS, id: 'app-settings',
+      ai: {
+        ...DEFAULT_SETTINGS.ai,
+        baseUrl: OPENROUTER,
+        modelId: 'kimi',
+        modelIdsByBaseUrl: { [OPENROUTER]: 'deepseek' },
+        customBaseUrlPresets: [{ label: 'Kimi', baseUrl: OPENROUTER, modelId: 'kimi' }],
+      },
+    };
+    vi.spyOn(characterSettingsService, 'getSettings').mockImplementation(async () => stored);
+    const saveAll = vi.spyOn(characterSettingsService, 'saveAllAISettings').mockImplementation(async ai => { stored = { ...stored, ai }; });
     vi.spyOn(characterSettingsService, 'saveRoleplayHighlight').mockResolvedValue();
     vi.spyOn(characterSettingsService, 'saveMacroHighlight').mockResolvedValue();
     vi.spyOn(characterSettingsService, 'saveSettings').mockResolvedValue();
@@ -157,6 +203,20 @@ describe('useSettingsDraft', () => {
         }))
       );
       expect(hook.result.current.isDirty).toBe(false);
+    });
+
+    it.each([{ agentSkills: undefined }, { agentSkills: [...DEFAULT_AGENT_SKILLS] }])('preserves the stored skill preference across unrelated draft edits', async ({ agentSkills }) => {
+      mockStorage();
+      vi.mocked(characterSettingsService.getSettings).mockResolvedValue({
+        ...DEFAULT_CHARACTER_VAULT_SETTINGS, id: 'app-settings', agentSkills,
+      });
+      const { hook } = setup();
+      await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+      expect(hook.result.current.draft.agentSkills).toEqual(DEFAULT_AGENT_SKILLS);
+      expect(hook.result.current.draft.agentSkillsExplicit).toBe(agentSkills !== undefined);
+      act(() => hook.result.current.setDraft((draft) => ({ ...draft, showLuckyVortex: !draft.showLuckyVortex })));
+      await act(async () => hook.result.current.flush());
+      expect(characterSettingsService.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ agentSkills }));
     });
 
     it('autosaves the UI setting independently of the card target', async () => {
@@ -383,5 +443,18 @@ describe('editor font size on save', () => {
       await hook.result.current.flush();
     });
     expect(saveSettings.mock.calls[0][0].ui.editorFontSize).toBe(20);
+  });
+
+  it('restores the backup font even when the panel already shows the same value', async () => {
+    const { hook, saveSettings, changeStored } = await loadedAt(16);
+    const backup = buildSettingsBackup(await characterSettingsService.getSettings(), false, []);
+    changeStored(18);
+    act(() => hook.result.current.restoreSettingsBackup(backup));
+    expect(hook.result.current.restoredBackupDate).toBeNull();
+    await act(async () => {
+      expect(await hook.result.current.flush()).toBe(true);
+    });
+    expect(saveSettings.mock.lastCall?.[0].ui.editorFontSize).toBe(16);
+    expect(hook.result.current.restoredBackupDate).toBe(backup.exportedAt);
   });
 });

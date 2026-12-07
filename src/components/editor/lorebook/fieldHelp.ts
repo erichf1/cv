@@ -66,7 +66,7 @@ export const FIELD_HELP = {
     'Text inserted into the prompt when the entry activates. Titles and keys are not inserted; put everything the model should see here, written as standalone text. (SillyTavern: Entry Content.)',
 
   internalNotes:
-    'Optional internal notes (Character Vault stores this as the entry name field). Not used as ST’s memo/title and not part of activation.',
+    'CharacterVault stores these notes as the entry name in exported metadata and restores them on import. SillyTavern uses a separate memo, and activation does not insert these notes.',
 
   scanDepth:
     'How many recent chat messages are scanned for keys. 0 = only recursion / Author’s Note; 1 = last message only; 2 = last two, etc. (SillyTavern: Scan Depth.)',

@@ -22,6 +22,7 @@ import { CHAT_UI_HARD_WINDOW } from '../../services/ChatHistoryService';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { isImeComposing } from '../../utils/imeComposing';
 import { useLocale } from '../../i18n';
+import { sameChatActionIdentity, type ChatActionIdentity } from '../../db/chatRunTypes';
 
 export interface AIChatViewProps {
   title: string;
@@ -46,9 +47,12 @@ export interface AIChatViewProps {
   streamingContent: string;
   streamingReasoning: string;
   /** Resolve false when nothing was sent; the composer then gets its text back. */
-  handleAsk: (question: string) => Promise<boolean | void>;
+  handleAsk: (question: string, identity?: ChatActionIdentity) => Promise<boolean | void>;
+  actionIdentity?: ChatActionIdentity;
+  staleEdit?: { cancel: (setComposerText: (text: string) => void) => void; keepAsNew: () => void };
   handleRegenerate: () => Promise<void>;
   handleNewChat: () => void;
+  prepareNewChat?: () => () => void;
   handleDeleteMessage: (messageId: string) => void;
   handleAbort: () => void;
   clearError: () => void;
@@ -103,8 +107,11 @@ export function AIChatView({
   streamingContent,
   streamingReasoning,
   handleAsk,
+  actionIdentity,
+  staleEdit,
   handleRegenerate,
   handleNewChat,
+  prepareNewChat,
   handleDeleteMessage,
   handleAbort,
   clearError,
@@ -121,11 +128,12 @@ export function AIChatView({
   contextUsage,
 }: AIChatViewProps): React.ReactElement {
   const { t } = useLocale();
-  const [askQuestion, setAskQuestion] = useState('');
-  const [composerTextRequest, setComposerTextRequest] = useState(0);
+  const [{ text: askQuestion, revision: composerRevision, focusRequest: composerTextRequest, identity: draftIdentity }, setComposer] = useState({
+    text: '', revision: 0, focusRequest: 0, identity: undefined as ChatActionIdentity | undefined,
+  });
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [contextExpanded, setContextExpanded] = useState(true);
-  const [isConfirmingNewChat, setIsConfirmingNewChat] = useState(false);
+  const [newChatConfirmation, setNewChatConfirmation] = useState<{ confirm: () => void } | null>(null);
 
   const { containerRef: chatContainerRef } = useAutoScroll({
     isStreaming,
@@ -153,9 +161,11 @@ export function AIChatView({
   }, []);
 
   const setComposerText = useCallback((text: string) => {
-    setAskQuestion(text);
-    setComposerTextRequest((count) => count + 1);
-  }, []);
+    setComposer(current => ({
+      text, revision: current.revision + 1, focusRequest: current.focusRequest + 1,
+      identity: text.trim() ? current.identity ?? actionIdentity : undefined,
+    }));
+  }, [actionIdentity]);
 
   const mentions = useComposerMentions(
     askQuestion,
@@ -175,8 +185,10 @@ export function AIChatView({
     input.focus();
   }, [composerTextRequest]);
 
-  const canRetry = !composerDisabled && canRetryEmptySend(chatHistory, showRegenerate);
+  const canRetry = !composerDisabled && !staleEdit && canRetryEmptySend(chatHistory, showRegenerate);
   const retriesOnSend = canRetry && !askQuestion.trim();
+  const staleDraft = !!askQuestion.trim() && !!draftIdentity && !!actionIdentity
+    && !sameChatActionIdentity(draftIdentity, actionIdentity);
 
   const handleRetry = async () => {
     const retry = handleRegenerate();
@@ -185,21 +197,26 @@ export function AIChatView({
   };
 
   const handleSubmit = async () => {
-    if (composerDisabled) return;
+    if (isHydrating || composerDisabled || staleEdit || staleDraft) return;
     if (!askQuestion.trim()) {
       if (canRetry) await handleRetry();
       return;
     }
 
     const draft = askQuestion;
-    setAskQuestion('');
+    const submittedRevision = composerRevision + 1;
+    setComposer(current => ({ ...current, text: '', identity: undefined, revision: current.revision + 1 }));
     resetComposerHeight();
-    const ask = handleAsk(draft.trim());
+    const ask = draftIdentity ? handleAsk(draft.trim(), draftIdentity) : handleAsk(draft.trim());
     focusComposer();
-    if ((await ask) === false) setComposerText(draft);
+    if ((await ask) === false) {
+      setComposer(current => current.revision === submittedRevision
+        ? { text: draft, revision: current.revision + 1, focusRequest: current.focusRequest + 1, identity: draftIdentity }
+        : current);
+    }
   };
 
-  const canSend = isProcessing || (!composerDisabled && (!!askQuestion.trim() || canRetry));
+  const canSend = isProcessing || (!isHydrating && !composerDisabled && !staleEdit && !staleDraft && (!!askQuestion.trim() || canRetry));
 
   const onComposerInput = useCallback((e: React.FormEvent<HTMLTextAreaElement>) => {
     fitComposerHeight(e.currentTarget);
@@ -214,10 +231,10 @@ export function AIChatView({
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
           {headerActions}
-          {!composerDisabled && (chatHistory.length > 0 || hasOlderMessages) && (
+          {(chatHistory.length > 0 || hasOlderMessages) && (
             <button
               type="button"
-              onClick={() => setIsConfirmingNewChat(true)}
+              onClick={() => setNewChatConfirmation({ confirm: prepareNewChat?.() ?? handleNewChat })}
               className="p-1.5 text-fg-muted hover:text-accent hover:bg-accent-soft rounded-lg transition-colors"
               title={t('Start a new chat')}
               aria-label={t('New chat')}
@@ -366,7 +383,7 @@ export function AIChatView({
             </div>
             <p className="text-sm font-medium text-fg">{emptyTitle}</p>
             <p className="text-xs mt-1.5 max-w-[16rem] leading-relaxed">{emptyBody}</p>
-            {emptySuggestions && emptySuggestions.length > 0 && (
+            {!staleEdit && emptySuggestions && emptySuggestions.length > 0 && (
               <div className="flex flex-wrap justify-center gap-1.5 mt-4 max-w-[20rem]">
                 {emptySuggestions.map((suggestion) => (
                   <button
@@ -442,6 +459,21 @@ export function AIChatView({
       </div>
 
       <div className="p-3 border-t border-border bg-muted/50 shrink-0">
+        {(staleEdit || staleDraft) && (
+          <div className="mb-2 text-sm text-fg">
+            <p role="status">{t('The conversation changed while you were editing.')}</p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <button type="button" className="rounded border border-border px-2 py-1" onClick={() => {
+                staleEdit?.keepAsNew();
+                setComposer(current => ({ ...current, identity: actionIdentity }));
+                focusComposer();
+              }}>{t('Use as new question')}</button>
+              {staleEdit && <button type="button" className="rounded border border-border px-2 py-1" onClick={() => staleEdit.cancel(setComposerText)}>
+                {t('Cancel edit')}
+              </button>}
+            </div>
+          </div>
+        )}
         <div className="relative flex items-end gap-2">
           {mentions.matches.length > 0 && (
             <ul
@@ -476,16 +508,20 @@ export function AIChatView({
               ref={inputRef}
               value={askQuestion}
               onChange={(e) => {
-                setAskQuestion(e.target.value);
+                const text = e.target.value;
+                setComposer(current => ({
+                  ...current, text, revision: current.revision + 1,
+                  identity: text.trim() ? current.identity ?? actionIdentity : undefined,
+                }));
                 mentions.onInputChange(e.target);
               }}
               onSelect={(e) => mentions.trackCaret(e.currentTarget)}
               placeholder={effectivePlaceholder}
               rows={1}
-              disabled={composerDisabled}
-              aria-disabled={composerDisabled}
+              disabled={composerDisabled || isHydrating}
+              aria-disabled={composerDisabled || isHydrating}
               title={composerDisabled ? effectiveHint : undefined}
-              className="w-full px-3 py-2 text-sm border border-border-strong rounded-xl bg-surface text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/50 resize-none overflow-y-auto min-h-10 max-h-40 transition-all disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full px-3 py-2 text-base lg:text-sm border border-border-strong rounded-xl bg-surface text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/50 resize-none overflow-y-auto min-h-10 max-h-40 transition-all disabled:cursor-not-allowed disabled:opacity-60"
               onKeyDown={(e) => {
                 if (isImeComposing(e)) return;
                 if (mentions.handleKeyDown(e)) return;
@@ -545,15 +581,15 @@ export function AIChatView({
         <p className="mt-1.5 text-[11px] text-fg-subtle px-0.5">{effectiveHint}</p>
       </div>
       <ConfirmDialog
-        open={isConfirmingNewChat}
+        open={!!newChatConfirmation}
         title={t('Start a new chat?')}
         message={t('This clears the saved conversation for this panel.')}
         confirmLabel={t('New chat')}
         onConfirm={() => {
-          setIsConfirmingNewChat(false);
-          handleNewChat();
+          setNewChatConfirmation(null);
+          newChatConfirmation?.confirm();
         }}
-        onCancel={() => setIsConfirmingNewChat(false)}
+        onCancel={() => setNewChatConfirmation(null)}
       />
     </div>
   );

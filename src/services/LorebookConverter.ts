@@ -11,6 +11,7 @@ import type {
   LorebookPosition,
   LorebookSelectiveLogic,
 } from '../db/characterTypes';
+import { withoutLorebookEntryIdentity } from '../db/lorebookEntryIdentity';
 
 /**
  * SillyTavern lorebook entry format
@@ -261,7 +262,7 @@ export function entryToCardBookEntry(entry: LorebookEntry): LorebookEntry {
   }
 
   const card: Record<string, unknown> = {
-    ...entry,
+    ...withoutLorebookEntryIdentity(entry),
     extensions: ext,
     insertion_order: getEntryOrder(entry),
     position: stPosition === 0 ? 'before_char' : 'after_char',
@@ -293,6 +294,18 @@ export function detectLorebookFormat(data: unknown): 'sillytavern' | 'characterv
     if (firstEntry && typeof firstEntry === 'object') {
       const entry = firstEntry as Record<string, unknown>;
       if ('uid' in entry || 'key' in entry || 'disable' in entry) {
+        return 'sillytavern';
+      }
+    }
+    // Empty exports carry their schema and metadata in originalData.
+    if (!Object.keys(entries).length && d.originalData && typeof d.originalData === 'object' && !Array.isArray(d.originalData)) {
+      const original = d.originalData as Record<string, unknown>;
+      if (typeof original.name === 'string' && typeof original.description === 'string'
+        && Array.isArray(original.entries) && !original.entries.length
+        && original.extensions && typeof original.extensions === 'object' && !Array.isArray(original.extensions)
+        && (original.scan_depth === undefined || Number.isFinite(original.scan_depth))
+        && (original.token_budget === undefined || Number.isFinite(original.token_budget))
+        && (original.recursive_scanning === undefined || typeof original.recursive_scanning === 'boolean')) {
         return 'sillytavern';
       }
     }
@@ -411,23 +424,31 @@ function readBookScanSettings(source: unknown): Pick<
  * @returns The converted CharacterBook
  */
 export function convertSTLorebook(data: STLorebookExport): CharacterBook {
-  const entries: LorebookEntry[] = [];
-
-  // ST exports entries as a Record with string keys (e.g., "0", "1")
-  // We need to convert them to an array
+  const originalData = data.originalData;
   const entryRecord = data.entries || {};
-  const sortedKeys = Object.keys(entryRecord).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+  const rows = Object.entries(entryRecord).filter(([, entry]) => !!entry);
+  const indexes = rows.map(([, entry]) => entry.displayIndex);
+  const hasDisplayOrder = new Set(indexes).size === indexes.length
+    && indexes.every(index => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0);
+  rows.sort(([key, entry], [otherKey, otherEntry]) => hasDisplayOrder
+    ? entry.displayIndex! - otherEntry.displayIndex!
+    : parseInt(key, 10) - parseInt(otherKey, 10));
 
-  for (const key of sortedKeys) {
-    const stEntry = entryRecord[key];
-    if (stEntry) {
-      entries.push(convertSTEntry(stEntry));
+  const namesByUid = new Map<number, string | undefined>();
+  if (Array.isArray(originalData?.entries)) {
+    for (const entry of originalData.entries) {
+      if (!entry || typeof entry.id !== 'number' || !Number.isFinite(entry.id)) continue;
+      namesByUid.set(entry.id, !namesByUid.has(entry.id) && typeof entry.name === 'string' ? entry.name : undefined);
     }
   }
+  const entries = rows.map(([key, entry]) => {
+    const converted = convertSTEntry(entry);
+    const name = key === String(entry.uid) ? namesByUid.get(entry.uid) : undefined;
+    return name === undefined ? converted : { ...converted, name };
+  });
 
   // Name/description and book scan settings live on originalData when ST
   // extracted a character_book. Some exports also put scan settings on the root.
-  const originalData = data.originalData;
   const fromOriginal = readBookScanSettings(originalData);
   const fromRoot = readBookScanSettings(data);
 
@@ -609,6 +630,7 @@ export function convertToSTEntry(entry: LorebookEntry, displayIndex: number): ST
  */
 export function convertToSTLorebook(book: CharacterBook): STLorebookExport {
   const entries: Record<string, STLorebookEntry> = {};
+  const exportedUids: number[] = [];
   const takenIds = new Set(book.entries.map((entry) => entry.id));
   const usedUids = new Set<number>();
   let freeUid = 0;
@@ -623,6 +645,7 @@ export function convertToSTLorebook(book: CharacterBook): STLorebookExport {
     }
     usedUids.add(stEntry.uid);
     entries[String(stEntry.uid)] = stEntry;
+    exportedUids.push(stEntry.uid);
   });
 
   return {
@@ -633,8 +656,8 @@ export function convertToSTLorebook(book: CharacterBook): STLorebookExport {
       scan_depth: book.scan_depth,
       token_budget: book.token_budget,
       recursive_scanning: book.recursive_scanning,
-      entries: book.entries.map(entry => ({
-        id: entry.id,
+      entries: book.entries.map((entry, index) => ({
+        id: exportedUids[index],
         keys: entry.keys,
         content: entry.content,
         extensions: entry.extensions,
@@ -664,7 +687,7 @@ export function importLorebook(data: unknown): CharacterBook | null {
     case 'charactervault': {
       // Bare `character_book` shape, possibly from a SillyTavern card.
       const book = data as CharacterBook;
-      return { ...book, entries: book.entries.map(cardBookEntryToEntry) };
+      return { ...book, entries: book.entries.map(entry => cardBookEntryToEntry(withoutLorebookEntryIdentity(entry))) };
     }
     default:
       return null;
@@ -685,7 +708,7 @@ export function exportLorebook(
     case 'sillytavern':
       return convertToSTLorebook(book);
     case 'charactervault':
-      return book;
+      return { ...book, entries: book.entries.map(withoutLorebookEntryIdentity) };
     default:
       return null;
   }

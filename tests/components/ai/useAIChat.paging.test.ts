@@ -24,6 +24,7 @@ const options: UseAIChatOptions = {
   contextEntryIds: [],
   chatOwnerType: 'character',
   chatOwnerId: 'card-1',
+  durable: false,
 };
 
 describe('useAIChat paging', () => {
@@ -73,7 +74,7 @@ describe('useAIChat paging', () => {
     await waitFor(() => expect(result.current.chatHistory.map((message) => message.id)).toEqual(['m41', 'm42']));
 
     await act(async () => {
-      await result.current.handleAsk('Edited', () => result.current.handleDeleteMessage('m41'));
+      await result.current.handleAsk('Edited', undefined, 'm41');
     });
     expect(ask.mock.calls[0][2]).toEqual([
       { role: 'user', content: 'Row 39' },

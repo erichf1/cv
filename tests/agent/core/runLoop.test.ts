@@ -518,3 +518,17 @@ Castle
     expect(replies.map((message: AgentMessage) => message.tool_call_id)).toEqual(['call_a', 'call_b']);
   });
 });
+
+it('awaits a completed tool batch checkpoint before requesting the next turn', async () => {
+  const { host, persist } = fakeHost();
+  let continueRun = () => {};
+  const checkpoint = vi.fn(() => new Promise<void>((resolve) => { continueRun = resolve; }));
+  const complete = vi.fn(scriptedComplete([addEntry('Harbor'), 'Done']));
+  const run = runLoop({ host, userMessage: 'Add Harbor', complete, checkpoint });
+  await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledOnce());
+  expect(complete).toHaveBeenCalledOnce();
+  expect(persist).not.toHaveBeenCalled();
+  continueRun();
+  await expect(run).resolves.toEqual({ reason: 'complete' });
+  expect(complete).toHaveBeenCalledTimes(2);
+});

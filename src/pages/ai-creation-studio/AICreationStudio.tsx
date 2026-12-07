@@ -97,7 +97,7 @@ export const AICreationStudio: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [savedCharacterId, setSavedCharacterId] = useState<string | null>(null);
+  const [savedCharacter, setSavedCharacter] = useState<{ id: string; createdAt: string } | null>(null);
   const [vortexActive, setVortexActive] = useState(false);
   const [vortexTags, setVortexTags] = useState<string[]>([]);
   const [showLuckyVortexSetting, setShowLuckyVortexSetting] = useState(true);
@@ -140,7 +140,7 @@ export const AICreationStudio: React.FC = () => {
     if (!hasRequiredGenerationTags(tagSelections)) return;
     if (saveSuccess) {
       setSaveSuccess(false);
-      setSavedCharacterId(null);
+      setSavedCharacter(null);
     }
     const text = inputMode === 'tags' ? buildConceptFromTags(tagSelections) : concept;
     const tags = getGenerationTags(tagSelections);
@@ -176,7 +176,7 @@ export const AICreationStudio: React.FC = () => {
       if (text) {
         if (saveSuccess) {
           setSaveSuccess(false);
-          setSavedCharacterId(null);
+          setSavedCharacter(null);
         }
         const tags = getGenerationTags(randomized);
         void start(text, tags);
@@ -196,7 +196,7 @@ export const AICreationStudio: React.FC = () => {
     if (text) {
       if (saveSuccess) {
         setSaveSuccess(false);
-        setSavedCharacterId(null);
+        setSavedCharacter(null);
       }
       const tags = getGenerationTags(tagSelections);
       void start(text, tags);
@@ -267,9 +267,9 @@ export const AICreationStudio: React.FC = () => {
             tags: conceptTags.length > 0 ? conceptTags : undefined,
           },
         },
-      });
+      }, { open: false });
 
-      setSavedCharacterId(character.id);
+      setSavedCharacter({ id: character.id, createdAt: character.createdAt });
       setSaveSuccess(true);
     } catch (error) {
       showEphemeralToast({
@@ -283,10 +283,11 @@ export const AICreationStudio: React.FC = () => {
   }, [state.generatedData, createCharacter, tagSelections, enabledFields, allCategories, t]);
 
   const handleOpenCharacter = useCallback(() => {
-    if (savedCharacterId) {
-      navigate(`/?char=${savedCharacterId}`);
+    if (savedCharacter) {
+      const selection = new URLSearchParams({ char: savedCharacter.id, charCreatedAt: savedCharacter.createdAt });
+      navigate(`/?${selection}`);
     }
-  }, [savedCharacterId, navigate]);
+  }, [savedCharacter, navigate]);
 
   const leaveToLibrary = useCallback(() => {
     // Abort any ongoing generation before navigating away
@@ -311,7 +312,7 @@ export const AICreationStudio: React.FC = () => {
 
     // Clear success state
     setSaveSuccess(false);
-    setSavedCharacterId(null);
+    setSavedCharacter(null);
 
     // Reset vortex state
     setVortexActive(false);
@@ -424,7 +425,7 @@ export const AICreationStudio: React.FC = () => {
       <main className="flex-1 overflow-y-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {/* Success State */}
-          {saveSuccess && savedCharacterId && (
+          {saveSuccess && savedCharacter && (
             <div className="mb-6 animate-fade-in">
               <div className="bg-success-soft border border-success/30 rounded-xl p-6 text-center">
                 <div className="w-14 h-14 bg-success-soft rounded-full flex items-center justify-center mx-auto mb-3">

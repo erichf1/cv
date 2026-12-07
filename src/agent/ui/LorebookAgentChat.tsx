@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ChatActionIdentity } from '../../db/chatRunTypes';
+import React, { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AIChatView } from '../../components/ai/AIChatView';
 import { useEditLastMessage } from '../../components/ai/hooks/useEditLastMessage';
@@ -7,15 +8,15 @@ import type {
   AgentSkill,
   AIConfig,
   CharacterBook,
-  ChatOwnerType,
+  LorebookEntryIdentityRemap,
   PromptSettings,
   SamplerSettings,
 } from '../../db/characterTypes';
 import { stripFences } from '../core/stripFences';
 import { computeAgentContextUsage, usageStatus } from '../hosts/lorebook/contextUsage';
 import { AgentReviewModal } from '../review/AgentReviewModal';
-import { applyLorebookReview, diffLorebookReview, formatReviewOutcome } from '../review/diff';
-import type { LorebookReviewPayload, ReviewDecisions } from '../review/types';
+import { reviewAgainstLatest } from '../session/reviewConflicts';
+import type { ReviewDecisions } from '../review/types';
 import { AgentChatMessage } from './AgentChatMessage';
 import { AgentReviewStatus } from './AgentReviewStatus';
 import { formatAgentBusyLabel } from './busyLabel';
@@ -24,7 +25,6 @@ import { LiveThinking } from './LiveThinking';
 import { agentSamplerSettings } from './agentSampler';
 import { contextMeterHistory, keptEditsOptions } from './loopHistory';
 import {
-  CONTINUE_MESSAGE,
   interruptedRunMessageIds,
   LOREBOOK_LOOKUP_TOOLS,
   messageNotices,
@@ -37,8 +37,7 @@ import {
 import { lorebookMentions, skillMentions } from './mentions';
 import { lorebookSuggestions } from './suggestions';
 import type { AgentToolTarget } from './types';
-import { useLeaveWarning } from './useLeaveWarning';
-import { useLorebookAgent, type SetAgentBook } from './useLorebookAgent';
+import { useLorebookAgent } from './useLorebookAgent';
 import { useLocale } from '../../i18n';
 
 export interface LorebookAgentChatProps {
@@ -46,21 +45,16 @@ export interface LorebookAgentChatProps {
   samplerSettings: SamplerSettings;
   promptSettings: PromptSettings;
   getBook: () => CharacterBook;
-  setBook: SetAgentBook;
-  getCustomContext: () => Promise<string | null>;
-  flushDraft: () => void | Promise<void>;
-  takeSnapshot: () => Promise<void>;
+  entryIdentityRemaps?: readonly LorebookEntryIdentityRemap[];
   customContextIncluded: boolean;
   customContextCharLength?: number;
   headerLeading?: ReactNode;
   headerActions?: ReactNode;
   onClose?: () => void;
-  onRunningChange?: (running: boolean) => void;
   onOpenTarget?: (target: AgentToolTarget) => void;
   requireReview?: boolean;
   keepEdits?: boolean;
   skills?: readonly AgentSkill[];
-  chatOwnerType: ChatOwnerType;
   chatOwnerId: string;
   title?: string;
   emptyBody?: string;
@@ -73,16 +67,12 @@ export function LorebookAgentChat({
   samplerSettings,
   promptSettings,
   getBook,
-  setBook,
-  getCustomContext,
-  flushDraft,
-  takeSnapshot,
+  entryIdentityRemaps,
   customContextIncluded,
   customContextCharLength = 0,
   headerLeading,
   headerActions,
   onClose,
-  onRunningChange,
   title = 'Lorebook agent',
   emptyBody = 'Ask it to build or extend this book from custom context. It can add entries directly. Use Snapshots if you need to roll back.',
   contextEmptyHint = 'Custom context is optional. Enable it in the lorebook sidebar to give the agent source notes.',
@@ -91,96 +81,47 @@ export function LorebookAgentChat({
   requireReview = false,
   keepEdits = false,
   skills,
-  chatOwnerType,
   chatOwnerId,
 }: LorebookAgentChatProps): React.ReactElement {
   const { t } = useLocale();
-  const [review, setReview] = useState<LorebookReviewPayload | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [isApplyingReview, setIsApplyingReview] = useState(false);
-  const shouldReview = useCallback(() => requireReview, [requireReview]);
-  const holdRunRef = useRef<() => void>(() => undefined);
-
-  const handlePendingReview = useCallback((pending: LorebookReviewPayload) => {
-    if (diffLorebookReview(pending).length === 0) return;
-    holdRunRef.current();
-    setReview(pending);
-    setReviewOpen(true);
-  }, []);
-
   const session = useLorebookAgent({
     aiConfig,
     samplerSettings,
     promptSettings,
-    getBook,
-    setBook,
-    getCustomContext,
-    flushDraft,
-    takeSnapshot,
-    shouldReview,
-    onPendingReview: handlePendingReview,
-    onRunningChange,
-    chatOwnerType,
     chatOwnerId,
+    requireReview,
     keepEditsInContext: keepEdits,
     skills,
   });
-  const { noteReviewOutcome, holdRunForReview, noteRenumberedEntries } = session;
+  const reviewRun = session.run?.status === 'needs_review' ? session.run : undefined;
+  const pending = reviewRun?.review;
+  const review = pending?.kind === 'lorebook' ? pending.payload : null;
+  const reviewId = review && reviewRun ? `${reviewRun.id}:${reviewRun.sequence}` : undefined;
   useEffect(() => {
-    holdRunRef.current = holdRunForReview;
-  }, [holdRunForReview]);
-  useLeaveWarning(session.isProcessing || review != null);
+    if (!reviewId) return;
+    setReviewOpen(true);
+  }, [reviewId]);
 
-  const handleApplyReview = useCallback(
-    async (decisions: ReviewDecisions) => {
-      if (!review) return;
-      const outcome = formatReviewOutcome(diffLorebookReview(review), decisions);
-      const staged = applyLorebookReview(review, decisions);
-      if (!staged) {
-        noteReviewOutcome(outcome);
-        setReview(null);
-        setReviewOpen(false);
-        return;
-      }
-      setIsApplyingReview(true);
-      try {
-        await takeSnapshot();
-        const renumbered = new Map<number, number>();
-        await setBook((latest) => {
-          renumbered.clear();
-          return applyLorebookReview(review, decisions, latest, renumbered);
-        });
-        noteRenumberedEntries(renumbered);
-        noteReviewOutcome(formatReviewOutcome(diffLorebookReview(review), decisions, renumbered));
-      } finally {
-        setIsApplyingReview(false);
-        setReview(null);
-        setReviewOpen(false);
-      }
-    },
-    [noteRenumberedEntries, noteReviewOutcome, review, setBook, takeSnapshot],
-  );
+  const resolveReview = session.resolveReview;
+  const latestBook = review ? getBook() : undefined;
+  const handleApplyReview = useCallback(async (decisions: ReviewDecisions | null) => {
+    if (!reviewRun) return;
+    setIsApplyingReview(true);
+    try {
+      if (await resolveReview(reviewRun, decisions, latestBook ? { book: latestBook } : undefined)) setReviewOpen(false);
+    } finally {
+      setIsApplyingReview(false);
+    }
+  }, [latestBook, resolveReview, reviewRun]);
 
-  const handleDiscardReview = useCallback(() => {
-    noteReviewOutcome(formatReviewOutcome([], null));
-    setReview(null);
-    setReviewOpen(false);
-  }, [noteReviewOutcome]);
+  const handleDiscardReview = useCallback(() => { void handleApplyReview(null); }, [handleApplyReview]);
 
-  const handleAskGuarded = useCallback(
-    (question: string) => {
-      if (review) {
-        setReviewOpen(true);
-        return Promise.resolve();
-      }
-      return session.handleAsk(question);
-    },
-    [review, session],
-  );
-
-  const handleContinue = useCallback(() => {
-    void handleAskGuarded(CONTINUE_MESSAGE);
-  }, [handleAskGuarded]);
+  const handleContinue = useCallback((messageId: string) => {
+    if (review) setReviewOpen(true);
+    else void session.handleContinue(messageId);
+  }, [review, session]);
 
   const handleRegenerateGuarded = useCallback(() => {
     if (review) {
@@ -202,7 +143,7 @@ export function LorebookAgentChat({
     [review, session],
   );
 
-  const { lastUserIndex, editingId, startEdit, cancelEdit, commitEdit } = useEditLastMessage(
+  const { lastUserIndex, editingId, editingTail, editIsStale, startEdit, cancelEdit, finishEdit } = useEditLastMessage(
     session.chatHistory,
     session.handleDeleteMessage,
   );
@@ -219,11 +160,14 @@ export function LorebookAgentChat({
   );
 
   const handleComposerAsk = useCallback(
-    (question: string) => {
-      if (!review) commitEdit();
-      return handleAskGuarded(question);
+    (question: string, identity?: ChatActionIdentity) => {
+      if (review) {
+        setReviewOpen(true);
+        return Promise.resolve();
+      }
+      return session.handleAsk(question, editingId, finishEdit, editingTail, identity);
     },
-    [commitEdit, handleAskGuarded, review],
+    [editingId, editingTail, finishEdit, review, session],
   );
 
   const contextLabels = useMemo(() => {
@@ -335,7 +279,7 @@ export function LorebookAgentChat({
           onOpenTarget={onOpenTarget}
           onContinue={
             lastIndex === session.chatHistory.length - 1 && !session.isProcessing
-              ? handleContinue
+              ? () => handleContinue(last.id)
               : undefined
           }
           onEdit={
@@ -344,7 +288,7 @@ export function LorebookAgentChat({
               : undefined
           }
           onCancelEdit={
-            message.id === editingId ? () => cancelEdit(setComposerText) : undefined
+            !editIsStale && message.id === editingId ? () => cancelEdit(setComposerText) : undefined
           }
         />
       );
@@ -352,6 +296,7 @@ export function LorebookAgentChat({
     [
       cancelEdit,
       editingId,
+      editIsStale,
       handleContinue,
       handleDeleteGuarded,
       handleEditGuarded,
@@ -369,8 +314,8 @@ export function LorebookAgentChat({
   );
 
   const reviewChanges = useMemo(
-    () => (review ? diffLorebookReview(review) : []),
-    [review],
+    () => review && latestBook ? reviewAgainstLatest({ kind: 'lorebook', payload: review }, latestBook, undefined, entryIdentityRemaps) : [],
+    [review, latestBook, entryIdentityRemaps],
   );
   const hasPendingReview = review != null;
 
@@ -396,6 +341,11 @@ export function LorebookAgentChat({
             onOpen={() => setReviewOpen(true)}
           />
           {headerActions}
+          {(session.run?.interrupted || session.run?.status === 'failed') && !review && !session.isProcessing && (
+            <button type="button" onClick={() => void (session.run?.interrupted ? session.handleRetry() : session.handleRegenerate())} className="rounded border border-border px-2 py-1 text-xs">
+              {t('Retry from last user message')}
+            </button>
+          )}
         </>
       }
       showReasoning={false}
@@ -404,13 +354,18 @@ export function LorebookAgentChat({
       contextUsage={contextUsage}
       chatHistory={session.chatHistory}
       isProcessing={session.isProcessing}
-      error={session.chatHistory.length === 0 ? session.error : null}
+      error={session.error && !Object.values(session.errorByMessageId).includes(session.error)
+        ? session.error
+        : session.run?.status === 'failed' && !session.error ? session.run.detail ?? null : null}
       isStreaming={session.isStreaming}
       streamingContent={session.streamingContent}
       streamingReasoning={session.streamingReasoning}
+      actionIdentity={session.actionIdentity}
       handleAsk={handleComposerAsk}
+      staleEdit={editIsStale ? { cancel: cancelEdit, keepAsNew: finishEdit } : undefined}
       handleRegenerate={handleRegenerateGuarded}
       handleNewChat={session.handleNewChat}
+      prepareNewChat={session.prepareNewChat}
       handleDeleteMessage={handleDeleteGuarded}
       handleAbort={session.handleAbort}
       clearError={session.clearError}
@@ -428,7 +383,7 @@ export function LorebookAgentChat({
             <span className="text-xs">
               {session.busyAction
                 ? formatAgentBusyLabel(session.busyAction, getBook().entries)
-                : t('Working…')}
+                : t(session.run?.status === 'queued' ? 'Queued' : session.run?.status === 'stopping' ? 'Stopping' : 'Working…')}
             </span>
           </div>
           {aiConfig.showReasoning !== false ? (
@@ -440,8 +395,12 @@ export function LorebookAgentChat({
     />
     {review && reviewOpen && (
       <AgentReviewModal
+        key={reviewId}
         changes={reviewChanges}
-        isApplying={isApplyingReview}
+        currentBook={latestBook}
+        proposedBook={review.proposedBook}
+        error={session.error}
+        isApplying={isApplyingReview || session.isHydrating || session.isProcessing}
         onApply={(decisions) => void handleApplyReview(decisions)}
         onDiscard={handleDiscardReview}
         onMinimize={() => setReviewOpen(false)}

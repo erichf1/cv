@@ -756,10 +756,11 @@ function readTagRefList(key: string): TaggedRef[] {
   }
 }
 
-function writeTagRefList(key: string, list: TaggedRef[]): void {
+function writeTagRefList(key: string, list: TaggedRef[], requireSaved = false): void {
   try {
     localStorage.setItem(key, JSON.stringify(list));
-  } catch {
+  } catch (error) {
+    if (requireSaved) throw error;
     // Storage may be unavailable — favorites/recent are best-effort.
   }
 }
@@ -768,7 +769,7 @@ export function getFavoriteTags(): TaggedRef[] {
   return readTagRefList(FAVORITE_TAGS_KEY);
 }
 
-export function setFavoriteTags(refs: TaggedRef[]): TaggedRef[] {
+export function setFavoriteTags(refs: TaggedRef[], requireSaved = false): TaggedRef[] {
   const seen = new Set<string>();
   const next = refs.filter((r) => {
     if (typeof r?.category !== 'string' || typeof r?.tag !== 'string') return false;
@@ -778,7 +779,7 @@ export function setFavoriteTags(refs: TaggedRef[]): TaggedRef[] {
     seen.add(key);
     return true;
   });
-  writeTagRefList(FAVORITE_TAGS_KEY, next);
+  writeTagRefList(FAVORITE_TAGS_KEY, next, requireSaved);
   return next;
 }
 

@@ -4,10 +4,10 @@
  * @module @hooks/useAIEditor
  */
 
-import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from 'react';
 import { EditorView, keymap, ViewUpdate } from '@codemirror/view';
-import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
-import type { Extension } from '@codemirror/state';
+import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
+import type { ChangeSet, Extension } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, insertTab, indentLess } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import type { CharacterSection } from '../db/characterTypes';
@@ -37,7 +37,7 @@ import { fontSizeExtension, setFontSize, editorFontSizeField, DEFAULT_FONT_SIZE 
 import { characterMacroHelper } from '../editor/extensions/characterMacroHelper';
 import { editorBasics, editorLabels } from '../editor/extensions/editorBasics';
 import { createEditorState, saveEditorState } from '../editor/savedEditorStates';
-import { externalSyncSpec } from '../editor/externalSync';
+import { changesOverlapRange, externalSyncSpec, normalizeEditorText, snapshotPreservesSelection, verifiedSnapshotChanges, type EditorExternalChange, type EditorSelectionRange } from '../editor/externalSync';
 import { macroHighlight } from '../editor/extensions/macroHighlight';
 import {
   applyRoleplayHighlightColors,
@@ -64,7 +64,16 @@ import { useLocale } from '../i18n';
 import { AIPayloadPreviewModal } from '../components/editor/AIPayloadPreviewModal';
 
 /** Locked editor range for the current AI op (accept replaces this, not the live caret). */
-type SelectionLock = { from: number; to: number; text: string };
+type SelectionLock = { from: number; to: number; text: string; interrupted?: boolean };
+
+interface AIEditCapture<T> {
+  target: T;
+  isCurrent: () => boolean;
+}
+
+const aiAccept = Annotation.define<AcceptedSelection>();
+
+type AcceptedSelection = Pick<SelectionLock, 'from' | 'to' | 'text'> & { insert: string };
 
 /**
  * Map a locked range through document changes so Accept stays on the original span
@@ -77,9 +86,9 @@ function mapSelectionLock(
   const from = changes.mapPos(lock.from, 1);
   const to = changes.mapPos(lock.to, -1);
   return {
+    ...lock,
     from: Math.min(from, to),
     to: Math.max(from, to),
-    text: lock.text,
   };
 }
 
@@ -87,7 +96,7 @@ function mapSelectionLock(
 function clampSelectionLock(lock: SelectionLock, docLength: number): SelectionLock {
   const from = Math.max(0, Math.min(lock.from, docLength));
   const to = Math.max(from, Math.min(lock.to, docLength));
-  return { from, to, text: lock.text };
+  return { ...lock, from, to };
 }
 
 /** Count leading `\n` characters (after CRLF normalization). */
@@ -143,17 +152,23 @@ export const defaultToolbarActions: ToolbarActionConfig[] = [
   },
 ];
 
-export interface UseAIEditorOptions {
+export interface UseAIEditorOptions<T = unknown> {
   /** Key to force re-initialization when changed (e.g., section ID) */
   key?: string;
   /** Remembers cursor, scroll and undo under this key across remounts (must be unique per document) */
   restoreKey?: string;
   /** Initial document content */
   value: string;
+  /** Replace the document even if the focused editor has local changes. */
+  syncWhileFocused?: boolean;
+  /** Change ranges based on the previous document, or null ranges when continuity is unknown. */
+  externalChange?: EditorExternalChange;
   /** Callback when document changes (backward-compatible persist callback) */
   onChange?: (value: string) => void;
-  /** Callback for immediate local updates while typing */
-  onImmediateChange?: (value: string) => void;
+  /** Callback for immediate document updates */
+  onImmediateChange?: (value: string, origin: 'local' | 'external', aiTarget?: T, changes?: ChangeSet, accepted?: AcceptedSelection) => void;
+  /** Captures the document for the request and its eventual Accept or Retry. */
+  captureAIEdit?: () => AIEditCapture<T>;
   /** Callback for persisted updates (debounced by default) */
   onPersistChange?: (value: string) => Promise<void> | void;
   /** Save strategy for persist callback */
@@ -230,6 +245,7 @@ export interface UseAIEditorReturn {
   view: EditorView | null;
   /** Current selection info */
   selection: { from: number; to: number; text: string } | null;
+  getLockedSelection: () => { before: string; range: EditorSelectionRange } | undefined;
   /** Whether an AI operation is in progress */
   isProcessing: boolean;
   /** Whether AI is currently streaming */
@@ -259,13 +275,16 @@ export interface UseAIEditorReturn {
  * - Accept/reject functionality
  * - Selection tracking
  */
-export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
+export function useAIEditor<T>(options: UseAIEditorOptions<T>): UseAIEditorReturn {
   const {
     key,
     restoreKey,
     value,
+    syncWhileFocused,
+    externalChange,
     onChange,
     onImmediateChange,
+    captureAIEdit,
     onPersistChange,
     saveMode = 'immediate',
     saveDebounceMs = 250,
@@ -354,6 +373,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
    * Accept always replaces this (mapped through edits), never the live caret.
    */
   const selectionLockRef = useRef<SelectionLock | null>(null);
+  const aiEditRef = useRef<AIEditCapture<T> | undefined>(undefined);
   const isProcessingRef = useRef(false);
   const currentOperationRef = useRef<AIOperation | null>(null);
   const contextSectionIdsRef = useRef<CharacterSection[]>(contextSectionIds);
@@ -369,6 +389,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
 
   const clearSelectionLock = useCallback(() => {
     selectionLockRef.current = null;
+    aiEditRef.current = undefined;
   }, []);
 
   /** Call after the lock is cleared so the update listener re-syncs the toolbar selection. */
@@ -534,14 +555,19 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
 
   // Use refs to always have access to the latest callbacks/options
   const onImmediateChangeRef = useRef(onImmediateChange);
+  const captureAIEditRef = useRef(captureAIEdit);
   const onPersistChangeRef = useRef(onPersistChange ?? onChange);
   const saveModeRef = useRef(saveMode);
   const saveDebounceMsRef = useRef(saveDebounceMs);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onImmediateChangeRef.current = onImmediateChange;
   }, [onImmediateChange]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    captureAIEditRef.current = captureAIEdit;
+  }, [captureAIEdit]);
+
+  useLayoutEffect(() => {
     onPersistChangeRef.current = onPersistChange ?? onChange;
   }, [onPersistChange, onChange]);
 
@@ -682,13 +708,82 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     [getContextContent, payloadPreviewText]
   );
 
+  const dismissAIEdit = useCallback((reason: 'reject' | 'stale-capture' | 'stale-selection') => {
+    // Use ref so instruct recovery works even if reject was captured at editor init.
+    // After an error the panel already reopened Custom, so don't overwrite the box.
+    const isInstruct = currentOperationRef.current === 'instruct';
+    const savedPrompt = reason === 'reject' && isInstruct && !errorRef.current ? lastInstructPromptRef.current : null;
+    const lock = selectionLockRef.current;
+
+    // Clear streaming refs
+    streamingContentRef.current.clear();
+    streamingReasoningRef.current.clear();
+    aiReasoningRef.current = '';
+    errorRef.current = null;
+    lastInstructPromptRef.current = null;
+    clearSelectionLock();
+    // Clear state
+    setAiResult(null);
+    aiResultRef.current = null;
+    setCurrentOperation(null);
+    currentOperationRef.current = null;
+    setIsProcessing(false);
+    isProcessingRef.current = false;
+    setIsStreaming(false);
+    setSelection(null);
+    selectionRef.current = null;
+    setSelectedText('');
+
+    dispatchClearGhost();
+    setEditorReadOnlyForAi(false);
+    if (reason !== 'stale-capture') restoreLockedSelection(lock);
+
+    // Clear panel state (but pass back the instruct prompt for recovery)
+    panelUpdateRef.current?.({
+      isProcessing: false,
+      isStreaming: false,
+      streamingContent: '',
+      streamingReasoning: '',
+      aiResult: null,
+      aiReasoning: '',
+      currentOperation: null,
+      error: null,
+      instructPrompt: savedPrompt,
+    });
+
+    if (reason === 'reject') flushPersistAfterAiSession();
+    else flushPendingPersist();
+  }, [
+    setSelectedText,
+    clearSelectionLock,
+    dispatchClearGhost,
+    setEditorReadOnlyForAi,
+    restoreLockedSelection,
+    flushPersistAfterAiSession,
+    flushPendingPersist,
+  ]);
+
+  const validateSelectionLock = useCallback((view: EditorView) => {
+    const lock = selectionLockRef.current;
+    if (!lock) return null;
+    const { doc } = view.state;
+    const mapped = clampSelectionLock(lock, doc.length);
+    if (!mapped.interrupted && doc.sliceString(mapped.from, mapped.to) === mapped.text) return mapped;
+
+    abortInFlightRequest('superseded');
+    dismissAIEdit('stale-selection');
+    return null;
+  }, [abortInFlightRequest, dismissAIEdit]);
+
   // Handle AI operation from toolbar panel
   const handleAIOperation = useCallback(async (
     operation: AIOperation,
     text: string,
     sel: { from: number; to: number },
-    customPrompt?: string
+    customPrompt?: string,
+    edit = captureAIEditRef.current?.(),
   ) => {
+    if (edit && !edit.isCurrent()) return;
     // Read latest values from refs to avoid stale closures
     // (the CodeMirror toolbar panel captures this callback during init
     // and doesn't re-capture when settings change)
@@ -708,8 +803,9 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     // Own this request until unmount / teardown / a newer op bumps the generation
     const requestId = ++requestGenerationRef.current;
 
+    aiEditRef.current = edit;
     const isCurrentRequest = () =>
-      isMountedRef.current && requestId === requestGenerationRef.current;
+      isMountedRef.current && requestId === requestGenerationRef.current && (!edit || edit.isCurrent());
 
     // Reset streaming refs (not state, to avoid re-render thrashing)
     streamingContentRef.current.clear();
@@ -802,6 +898,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
 
       let response;
       try {
+        if (!isCurrentRequest()) return;
         response = await aiService.runTextOperation(
           operation,
           text,
@@ -816,7 +913,10 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       }
 
       // Drop late completions after unmount, section switch, or a newer request
-      if (!isCurrentRequest()) return;
+      const view = viewRef.current;
+      if (!view || !isCurrentRequest()) return;
+      const locked = validateSelectionLock(view);
+      if (!locked) return;
 
       // An empty result has no Accept/Reject strip, so route it through the error path
       if (!response.content.trim()) {
@@ -843,8 +943,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
         : undefined;
 
       // Align newline boundaries with the locked selection so Accept is a true 1:1
-      const originalText = selectionLockRef.current?.text ?? text;
-      const normalizedContent = normalizeAiEditText(originalText, response.content);
+      const normalizedContent = normalizeAiEditText(locked.text, response.content);
 
       // Update result (keep selection lock until Accept/Reject)
       aiResultRef.current = normalizedContent;
@@ -855,21 +954,11 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       setIsStreaming(false);
 
       // Final ghost (non-streaming) over the mapped lock
-      const view = viewRef.current;
-      const locked = selectionLockRef.current && view
-        ? clampSelectionLock(selectionLockRef.current, view.state.doc.length)
-        : selectionLockRef.current;
-      if (locked) {
-        dispatchGhostPreview(locked.from, locked.to, normalizedContent, false);
-        if (view) {
-          const scrollCenter = locked.from + Math.floor((locked.to - locked.from) / 2);
-          view.dispatch({
-            effects: EditorView.scrollIntoView(scrollCenter, { y: 'center' }),
-          });
-        }
-      } else {
-        dispatchGhostContent(normalizedContent, false);
-      }
+      dispatchGhostPreview(locked.from, locked.to, normalizedContent, false);
+      const scrollCenter = locked.from + Math.floor((locked.to - locked.from) / 2);
+      view.dispatch({
+        effects: EditorView.scrollIntoView(scrollCenter, { y: 'center' }),
+      });
 
       // Update panel with final result
       panelUpdateRef.current?.({
@@ -898,6 +987,8 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
         }
         return;
       }
+      const view = viewRef.current;
+      if (!view || !validateSelectionLock(view)) return;
 
       if (wasCancelled) {
         console.log('[useAIEditor] AI request cancelled by user');
@@ -965,6 +1056,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     setSelectedText,
     clearSelectionLock,
     abortInFlightRequest,
+    validateSelectionLock,
     holdPersistForAiSession,
     setEditorReadOnlyForAi,
     dispatchGhostPreview,
@@ -980,16 +1072,12 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     const view = viewRef.current;
 
     if (!view || !rawAiResult) return;
+    if (aiEditRef.current && !aiEditRef.current.isCurrent()) return;
 
-    // Prefer the selection lock from op start (mapped through any edits while waiting)
-    const docLength = view.state.doc.length;
-    const locked = selectionLockRef.current
-      ? clampSelectionLock(selectionLockRef.current, docLength)
-      : null;
-    // Fallback only if lock is missing (should not happen for toolbar ops)
-    const insertFrom = locked?.from ?? view.state.selection.main.from;
-    const insertTo = locked?.to ?? insertFrom;
-    const currentAiResult = normalizeAiEditText(locked?.text ?? '', rawAiResult);
+    const locked = validateSelectionLock(view);
+    if (!locked) return;
+    const { from: insertFrom, to: insertTo, text } = locked;
+    const currentAiResult = normalizeAiEditText(text, rawAiResult);
     const acceptedFrom = insertFrom;
     const acceptedTo = acceptedFrom + currentAiResult.length;
 
@@ -1003,6 +1091,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
         insert: currentAiResult,
       },
       selection: { anchor: acceptedFrom, head: acceptedTo },
+      annotations: aiAccept.of({ from: insertFrom, to: insertTo, text, insert: currentAiResult }),
       effects: [
         clearAIGhostPreview.of(null),
         readOnlyCompartmentRef.current.reconfigure(EditorState.readOnly.of(false)),
@@ -1048,62 +1137,9 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
 
     // Session over — commit final document
     flushPersistAfterAiSession();
-  }, [setSelectedText, clearSelectionLock, flushPersistAfterAiSession]);
+  }, [setSelectedText, clearSelectionLock, flushPersistAfterAiSession, validateSelectionLock]);
 
-  // Handle reject - clear AI state
-  const reject = useCallback(() => {
-    // Use ref so instruct recovery works even if reject was captured at editor init.
-    // After an error the panel already reopened Custom, so don't overwrite the box.
-    const isInstruct = currentOperationRef.current === 'instruct';
-    const savedPrompt = isInstruct && !errorRef.current ? lastInstructPromptRef.current : null;
-    const lock = selectionLockRef.current;
-
-    // Clear streaming refs
-    streamingContentRef.current.clear();
-    streamingReasoningRef.current.clear();
-    aiReasoningRef.current = '';
-    errorRef.current = null;
-    lastInstructPromptRef.current = null;
-    clearSelectionLock();
-    // Clear state
-    setAiResult(null);
-    aiResultRef.current = null;
-    setCurrentOperation(null);
-    currentOperationRef.current = null;
-    setIsProcessing(false);
-    isProcessingRef.current = false;
-    setIsStreaming(false);
-    setSelection(null);
-    selectionRef.current = null;
-    setSelectedText('');
-
-    dispatchClearGhost();
-    setEditorReadOnlyForAi(false);
-    restoreLockedSelection(lock);
-
-    // Clear panel state (but pass back the instruct prompt for recovery)
-    panelUpdateRef.current?.({
-      isProcessing: false,
-      isStreaming: false,
-      streamingContent: '',
-      streamingReasoning: '',
-      aiResult: null,
-      aiReasoning: '',
-      currentOperation: null,
-      error: null,
-      instructPrompt: savedPrompt,
-    });
-
-    // Session over — flush any pre-session pending persist
-    flushPersistAfterAiSession();
-  }, [
-    setSelectedText,
-    clearSelectionLock,
-    dispatchClearGhost,
-    setEditorReadOnlyForAi,
-    restoreLockedSelection,
-    flushPersistAfterAiSession,
-  ]);
+  const reject = useCallback(() => dismissAIEdit('reject'), [dismissAIEdit]);
 
   // Handle abort - cancel the current AI request
   const abort = useCallback(() => {
@@ -1115,16 +1151,18 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
   // Re-run the current op on the same locked range (result or error strip)
   const retry = useCallback((editedPrompt?: string) => {
     const view = viewRef.current;
-    const lock = selectionLockRef.current;
     const operation = currentOperationRef.current;
-    if (!view || !lock || !operation || isProcessingRef.current) return;
+    if (!view || !operation || isProcessingRef.current) return;
+    const edit = aiEditRef.current;
+    if (edit && !edit.isCurrent()) return;
+    const lock = validateSelectionLock(view);
+    if (!lock) return;
     const prompt = operation === 'instruct'
       ? editedPrompt || lastInstructPromptRef.current
       : undefined;
     if (operation === 'instruct' && !prompt) return;
-    const { from, to } = clampSelectionLock(lock, view.state.doc.length);
-    void handleAIOperation(operation, lock.text, { from, to }, prompt ?? undefined);
-  }, [handleAIOperation]);
+    void handleAIOperation(operation, lock.text, lock, prompt ?? undefined, edit);
+  }, [handleAIOperation, validateSelectionLock]);
 
   // Keep action refs current for keymaps / panel callbacks captured at editor init
   acceptRef.current = accept;
@@ -1149,8 +1187,17 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     }
   }, []);
 
+  useLayoutEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      abortInFlightRequest('unmount');
+    };
+  }, [abortInFlightRequest]);
+
+  const previousView = useRef<{ key?: string; focused: boolean } | undefined>(undefined);
   // Initialize CodeMirror editor
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editorRef.current || !isActive) return;
 
     const savedStateKey = restoreKeyRef.current;
@@ -1240,19 +1287,22 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       ])),
       EditorView.updateListener.of((update: ViewUpdate) => {
         if (update.docChanged) {
-          // Keep Accept target aligned if the doc changes while AI is running
-          if (selectionLockRef.current) {
-            const mapped = mapSelectionLock(selectionLockRef.current, update.changes);
+          const accepted = update.transactions.find(transaction => transaction.annotation(aiAccept))?.annotation(aiAccept);
+          const lock = selectionLockRef.current;
+          if (lock && !accepted) {
+            const mapped = mapSelectionLock(lock, update.changes);
+            mapped.interrupted ||= changesOverlapRange(update.changes, lock.from, lock.to);
             selectionLockRef.current = mapped;
             selectionRef.current = mapped;
           }
 
           const nextValue = update.state.doc.toString();
-          if (!isApplyingExternalSyncRef.current) {
+          const isLocal = !isApplyingExternalSyncRef.current;
+          if (isLocal) {
             isLocallyDirtyRef.current = true;
           }
-          onImmediateChangeRef.current?.(nextValue);
-          if (!isApplyingExternalSyncRef.current) {
+          onImmediateChangeRef.current?.(nextValue, isLocal ? 'local' : 'external', accepted ? aiEditRef.current?.target : undefined, update.changes, accepted);
+          if (isLocal) {
             schedulePersist(nextValue);
           }
         }
@@ -1288,12 +1338,12 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       aiToolbarPanel(
         samplerSettings,
         (operation, selectedText, selection, customPrompt) => {
-          void handleAIOperation(operation, selectedText, selection, customPrompt);
+          if (viewRef.current === view) void handleAIOperation(operation, selectedText, selection, customPrompt);
         },
-        () => acceptRef.current(),
-        () => rejectRef.current(),
-        () => abortRef.current(),
-        (editedPrompt) => retryRef.current(editedPrompt),
+        () => { if (viewRef.current === view) acceptRef.current(); },
+        () => { if (viewRef.current === view) rejectRef.current(); },
+        () => { if (viewRef.current === view) abortRef.current(); },
+        (editedPrompt) => { if (viewRef.current === view) retryRef.current(editedPrompt); },
         onFontSizeChange,
         toolbarActions,
         handlePreviewPayload,
@@ -1322,6 +1372,9 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     });
 
     viewRef.current = view;
+    if (previousView.current?.focused && previousView.current.key !== key) view.focus();
+    isFocusedRef.current = view.hasFocus;
+    isLocallyDirtyRef.current = false;
 
     // showPanel registers synchronously, so hook it up without waiting.
     panelUpdateRef.current = getPanelUpdateFunction(view) ?? null;
@@ -1354,6 +1407,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     const contentBuf = streamingContentRef.current;
     const reasoningBuf = streamingReasoningRef.current;
     return () => {
+      previousView.current = { key, focused: view.hasFocus };
       window.clearTimeout(focusTimer);
       window.clearTimeout(panelHookTimer);
       if (savedStateKey) saveEditorState(savedStateKey, view.state, view.scrollSnapshot());
@@ -1372,7 +1426,7 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
       aiReasoningRef.current = '';
       errorRef.current = null;
       lastInstructPromptRef.current = null;
-      selectionLockRef.current = null;
+      clearSelectionLock();
       selectionRef.current = null;
       aiResultRef.current = null;
       isProcessingRef.current = false;
@@ -1399,6 +1453,13 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, isActive, minHeight, maxHeight, JSON.stringify(editorStyles), flushPendingPersist, schedulePersist, toolbarActions, abortInFlightRequest, setSelectedText, handlePreviewPayload]);
 
+  useLayoutEffect(() => {
+    if (aiEditRef.current && !aiEditRef.current.isCurrent()) {
+      abortInFlightRequest('superseded');
+      dismissAIEdit('stale-capture');
+    }
+  }, [captureAIEdit, abortInFlightRequest, dismissAIEdit]);
+
   useEffect(() => {
     const view = viewRef.current;
     const compartment = labelsCompartment.current;
@@ -1407,27 +1468,32 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     }
   }, [labels]);
 
-  // Update editor content when value changes externally
-  useEffect(() => {
+  // Sync the document before Accept can use the latest persistence callbacks.
+  useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
 
-    const syncSpec = externalSyncSpec(view.state, value);
-    if (!syncSpec) {
-      isLocallyDirtyRef.current = false;
-      return;
-    }
+    const current = view.state.doc.toString();
+    const next = normalizeEditorText(value);
+    if (current !== next && !syncWhileFocused && isFocusedRef.current && isLocallyDirtyRef.current) return;
 
-    // Don't stomp in-progress local edits while editor is focused.
-    if (isFocusedRef.current && isLocallyDirtyRef.current) {
-      return;
+    const lock = selectionLockRef.current;
+    const knownChange = externalChange?.before === current ? externalChange : undefined;
+    const changes = knownChange ? knownChange.changes : lock && current !== next ? verifiedSnapshotChanges(current, next, lock) : undefined;
+    if (lock) {
+      const preservesSelection = knownChange ? knownChange.preservesSelection?.(lock.from, lock.to)
+        : changes && snapshotPreservesSelection(current, changes, lock.from, lock.to);
+      if (changes === null || preservesSelection === false) lock.interrupted = true;
     }
-
-    isApplyingExternalSyncRef.current = true;
-    view.dispatch(syncSpec);
-    isApplyingExternalSyncRef.current = false;
+    const syncSpec = externalSyncSpec(view.state, next, changes ?? undefined);
+    if (syncSpec) {
+      isApplyingExternalSyncRef.current = true;
+      view.dispatch(syncSpec);
+      isApplyingExternalSyncRef.current = false;
+    }
     isLocallyDirtyRef.current = false;
-  }, [value]);
+    validateSelectionLock(view);
+  }, [externalChange, syncWhileFocused, value, validateSelectionLock]);
 
   // Update panel sampler when settings change
   useEffect(() => {
@@ -1493,16 +1559,6 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     applyRoleplayHighlightColors(roleplayHighlight);
   }, [roleplayHighlight]);
 
-  // Declared last so its cleanup runs first on unmount: flip isMountedRef before
-  // the editor effect cleanup (which may call setState only while still mounted).
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      abortInFlightRequest('unmount');
-    };
-  }, [abortInFlightRequest]);
-
   const payloadPreviewModal = React.createElement(AIPayloadPreviewModal, {
     isOpen: payloadPreviewOpen,
     onClose: () => setPayloadPreviewOpen(false),
@@ -1513,10 +1569,19 @@ export function useAIEditor(options: UseAIEditorOptions): UseAIEditorReturn {
     buildPreview: buildPayloadPreview,
   });
 
+  const getLockedSelection = useCallback(() => {
+    const lock = selectionLockRef.current;
+    const view = viewRef.current;
+    if (view && lock && !lock.interrupted) {
+      return { before: view.state.doc.toString(), range: { from: lock.from, to: lock.to } };
+    }
+  }, []);
+
   return {
     editorRef,
     view: viewRef.current,
     selection,
+    getLockedSelection,
     isProcessing,
     isStreaming,
     currentOperation,

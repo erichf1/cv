@@ -48,12 +48,19 @@ describe('useEditLastMessage', () => {
     expect(deleteMessage).not.toHaveBeenCalled();
   });
 
-  it('drops the edit once another message becomes the last user message', () => {
+  it.each([
+    { state: 'cleared', updated: [] },
+    { state: 'different exchange', updated: [...history, msg('u3', 'user', 'Follow up')] },
+  ])('retains the edit as stale when the conversation is $state', ({ updated }) => {
     const { hook, deleteMessage, setComposerText } = setup();
     act(() => hook.result.current.startEdit(history[2], setComposerText));
-    hook.rerender({ chat: [...history, msg('u3', 'user', 'Continue where you left off.')] });
-    expect(hook.result.current.editingId).toBeNull();
+    hook.rerender({ chat: updated });
+    expect(hook.result.current.editingId).toBe('u2');
+    expect(hook.result.current.editIsStale).toBe(true);
     act(() => hook.result.current.commitEdit());
     expect(deleteMessage).not.toHaveBeenCalled();
+    act(() => hook.result.current.finishEdit());
+    expect(hook.result.current.editingId).toBeNull();
+    expect(setComposerText).toHaveBeenCalledExactlyOnceWith('Write a greeting');
   });
 });

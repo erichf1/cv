@@ -12,26 +12,29 @@ export function useEditLastMessage(
   chatHistory: ChatMessage[],
   deleteMessage: (messageId: string) => void,
 ) {
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ id: string; tail: string } | null>(null);
   const lastUserIndex = useMemo(() => lastUserMessageIndex(chatHistory), [chatHistory]);
   const lastUserId = lastUserIndex >= 0 ? chatHistory[lastUserIndex].id : null;
-  const activeEditId = editingId != null && editingId === lastUserId ? editingId : null;
+  const tailId = chatHistory.at(-1)?.id;
+  const editIsStale = !!edit && (edit.id !== lastUserId || edit.tail !== tailId);
 
   const startEdit = useCallback((message: ChatMessage, setComposerText: SetComposerText) => {
     setComposerText(message.content);
-    setEditingId(message.id);
-  }, []);
+    setEdit({ id: message.id, tail: tailId ?? message.id });
+  }, [tailId]);
 
   const cancelEdit = useCallback((setComposerText: SetComposerText) => {
     setComposerText('');
-    setEditingId(null);
+    setEdit(null);
   }, []);
 
   const commitEdit = useCallback(() => {
-    if (!activeEditId) return;
-    deleteMessage(activeEditId);
-    setEditingId(null);
-  }, [activeEditId, deleteMessage]);
+    if (!edit || editIsStale) return;
+    deleteMessage(edit.id);
+    setEdit(null);
+  }, [deleteMessage, edit, editIsStale]);
 
-  return { lastUserIndex, editingId: activeEditId, startEdit, cancelEdit, commitEdit };
+  const finishEdit = useCallback(() => setEdit(null), []);
+
+  return { lastUserIndex, editingId: edit?.id ?? null, editingTail: edit?.tail, editIsStale, startEdit, cancelEdit, commitEdit, finishEdit };
 }

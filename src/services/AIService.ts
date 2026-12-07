@@ -22,6 +22,7 @@ import { ReasoningParser, extractMessageReasoning, parseInlineTags } from './Rea
 import {
   resolveProvider,
   createProviderSessionId,
+  getProxyProviderScope,
   NanoGPTProvider,
   OpenCodeGoProvider,
   OpenRouterProvider,
@@ -30,6 +31,13 @@ import {
   openRouterExactoModelId,
 } from './providers';
 import type { ModelProviderInfo, FetchModelsOptions, MessagesEndpoint } from './providers';
+import {
+  getTrustedProxyHeaders,
+  isTrustedProxyAuthFailure,
+  redactTrustedProxyToken,
+  TRUSTED_PROXY_TOKEN_HEADER,
+  type TrustedProxy,
+} from './providers/trustedProxy';
 import {
   AnthropicStreamAdapter,
   buildAnthropicMessagesRequest,
@@ -498,13 +506,18 @@ export interface ChatCompletionChunk {
 }
 
 /** After a 200, gateways like OpenRouter report failures in-band; the partial reply is not a success. */
-function streamChunkError(chunk: ChatCompletionChunk): AIError | null {
-  const raw = chunk.error;
+function streamFrameError(
+  frame: Partial<Pick<ChatCompletionChunk, 'error' | 'choices'>> & { type?: string; delta?: { stop_reason?: string } },
+  proxy?: TrustedProxy,
+): AIError | null {
+  const raw = frame.error;
   const message = typeof raw === 'string' ? raw : raw?.message;
-  if (!raw && chunk.choices?.[0]?.finish_reason !== 'error') return null;
-  const code = typeof raw === 'object' ? raw.code : undefined;
+  if (!raw && frame.type !== 'error' && frame.delta?.stop_reason !== 'error'
+    && !frame.choices?.some((choice) => choice?.finish_reason === 'error')) return null;
+  const code = raw && typeof raw === 'object' ? raw.code : undefined;
+  const detail = typeof message === 'string' && message ? message : 'The provider ended the response with an error.';
   return new AIError(
-    `API error: ${message || 'The provider ended the response with an error.'}`,
+    `API error: ${redactTrustedProxyToken(detail, proxy)}`,
     'server',
     typeof code === 'number' ? code : undefined,
   );
@@ -706,6 +719,10 @@ export class AIService {
    * Update the service configuration
    */
   updateConfig(config: AIConfig): void {
+    if (getProxyProviderScope(this.config) !== getProxyProviderScope(config)) {
+      this.abortController?.abort();
+      this.anthropicPrefix = undefined;
+    }
     this.config = config;
   }
 
@@ -813,7 +830,7 @@ Provide only the generated text without any additional commentary.`;
   /**
    * Get headers for API requests
    */
-  private getHeaders(messagesEndpoint?: MessagesEndpoint): Record<string, string> {
+  private getHeaders(requestBaseUrl: string, proxy: TrustedProxy | undefined, messagesEndpoint?: MessagesEndpoint): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -835,7 +852,7 @@ Provide only the generated text without any additional commentary.`;
       this.config,
       provider instanceof OpenCodeGoProvider ? this.getProviderSessionId() : undefined,
     );
-    Object.assign(headers, providerHeaders);
+    Object.assign(headers, getTrustedProxyHeaders(requestBaseUrl, proxy, providerHeaders));
 
     return headers;
   }
@@ -843,7 +860,7 @@ Provide only the generated text without any additional commentary.`;
   /**
    * Handle API errors
    */
-  private handleError(error: unknown): never {
+  private handleError(error: unknown, proxy?: TrustedProxy): never {
     if (error instanceof AIError) {
       throw error;
     }
@@ -858,7 +875,7 @@ Provide only the generated text without any additional commentary.`;
           'network'
         );
       }
-      throw new AIError(this.withBaseUrlHint(error.message), 'unknown');
+      throw new AIError(this.withBaseUrlHint(redactTrustedProxyToken(error.message, proxy)), 'unknown');
     }
 
     throw new AIError(this.withBaseUrlHint('An unknown error occurred'), 'unknown');
@@ -869,28 +886,35 @@ Provide only the generated text without any additional commentary.`;
    * Delegates to the appropriate provider adapter
    */
   async fetchModels(options?: FetchModelsOptions): Promise<AIModelInfo[]> {
+    const provider = resolveProvider(this.config.baseUrl);
+    const proxy = provider.getTrustedProxy?.(this.config);
     try {
-      const provider = resolveProvider(this.config.baseUrl);
       const requestBaseUrl = provider.getRequestBaseUrl?.(this.config) ?? this.getBaseUrl();
-      return await provider.fetchModels(requestBaseUrl, this.config.apiKey, {
+      const scope = getProxyProviderScope(this.config);
+      const models = await provider.fetchModels(requestBaseUrl, this.config.apiKey, {
         ...options,
+        trustedProxy: proxy,
         endpointMode: getAIEndpointMode(this.config),
         ...(provider instanceof OpenCodeGoProvider && {
           sessionId: options?.sessionId ?? this.getProviderSessionId(),
         }),
       });
+      if (scope && scope !== getProxyProviderScope(this.config)) {
+        throw new DOMException('Catalog settings changed', 'AbortError');
+      }
+      return models;
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw error;
       }
       if (error instanceof Error) {
-        if (error.message === 'Invalid API key') {
-          throw new AIError('Invalid API key', 'auth', 401);
+        if (error.message === 'Invalid API key' || error.message === 'Invalid trusted proxy token') {
+          throw new AIError(error.message, 'auth', 401);
         }
         if (error.message === 'Rate limit exceeded') {
           throw new AIError('Rate limit exceeded', 'rate_limit', 429);
         }
-        throw new AIError(this.withBaseUrlHint(error.message), 'server');
+        throw new AIError(this.withBaseUrlHint(redactTrustedProxyToken(error.message, proxy)), 'server');
       }
       throw new AIError(this.withBaseUrlHint('An unknown error occurred'), 'unknown');
     }
@@ -957,7 +981,7 @@ Provide only the generated text without any additional commentary.`;
     const enableReasoning = !!this.config.enableReasoning;
     const effort: ReasoningEffort = this.config.reasoningEffort ?? 'medium';
     const baseUrl = this.getBaseUrl();
-    const cache = getCapabilityCache(messagesEndpoint?.url ?? baseUrl, modelId);
+    const cache = getCapabilityCache(getProxyProviderScope(this.config) ?? messagesEndpoint?.url ?? baseUrl, modelId);
 
     let request: ChatCompletionRequestBody = {
       model: modelId,
@@ -1073,9 +1097,11 @@ Provide only the generated text without any additional commentary.`;
   private buildWireRequest(request: ChatCompletionRequest, messagesEndpoint?: MessagesEndpoint) {
     const provider = resolveProvider(this.config.baseUrl);
     const requestBaseUrl = provider.getRequestBaseUrl?.(this.config) ?? this.getBaseUrl();
+    const proxy = provider.getTrustedProxy?.(this.config);
     return {
       endpoint: messagesEndpoint?.url ?? `${requestBaseUrl}/chat/completions`,
-      headers: this.getHeaders(messagesEndpoint),
+      headers: this.getHeaders(requestBaseUrl, proxy, messagesEndpoint),
+      redirect: proxy ? 'error' as const : undefined,
       body: messagesEndpoint
         ? buildAnthropicMessagesRequest(
           request,
@@ -1112,6 +1138,7 @@ Provide only the generated text without any additional commentary.`;
     const { endpoint, headers, body } = this.buildWireRequest(request, messagesEndpoint);
     if (headers.Authorization) headers.Authorization = 'Bearer ***';
     if (headers['x-api-key']) headers['x-api-key'] = '***';
+    if (headers[TRUSTED_PROXY_TOKEN_HEADER]) headers[TRUSTED_PROXY_TOKEN_HEADER] = '***';
     return {
       endpoint,
       method: 'POST',
@@ -1133,19 +1160,21 @@ Provide only the generated text without any additional commentary.`;
     const useStreaming = this.config.enableStreaming && onChunk;
     this.abortController = new AbortController();
     const { signal } = this.abortController;
+    const provider = resolveProvider(this.config.baseUrl);
+    const proxy = provider.getTrustedProxy?.(this.config);
 
     try {
       if (this.aborted) {
         throw new AIError('Request was cancelled', 'unknown');
       }
-      const provider = resolveProvider(this.config.baseUrl);
+      const redact = (text: string) => redactTrustedProxyToken(text, proxy);
       const modelId = provider instanceof OpenCodeGoProvider
-        ? await provider.resolveChatModelId(this.config, { signal, sessionId: this.getProviderSessionId() })
+        ? await provider.resolveChatModelId(this.config, { signal, sessionId: this.getProviderSessionId(), trustedProxy: proxy })
         : this.config.modelId;
       signal.throwIfAborted();
 
       const messagesEndpoint = this.getMessagesEndpoint(modelId);
-      const cache = getCapabilityCache(messagesEndpoint?.url ?? this.getBaseUrl(), modelId);
+      const cache = getCapabilityCache(getProxyProviderScope(this.config) ?? messagesEndpoint?.url ?? this.getBaseUrl(), modelId);
       if (options?.tools?.length && cache.rejectedParams.has('tools')) {
         throw new AIError(TOOLS_UNSUPPORTED_MESSAGE, 'tools_unsupported', 400);
       }
@@ -1158,18 +1187,19 @@ Provide only the generated text without any additional commentary.`;
       let unconfirmedStrip: ReturnType<typeof stripAllNonStandardParams> | null = null;
 
       for (let attempt = 0; !messagesEndpoint && attempt < 3; attempt++) {
+        this.abortController?.signal.throwIfAborted();
         if (response.status !== 400) break;
         unconfirmedStrip = null;
 
         const errorText = await response.text().catch(() => '');
-        console.warn(`[AIService] Attempt ${attempt + 1} failed with 400. Response body:`, errorText.slice(0, LOGGED_ERROR_BODY_CHARS));
+        console.warn(`[AIService] Attempt ${attempt + 1} failed with 400.`, proxy ? '' : errorText.slice(0, LOGGED_ERROR_BODY_CHARS));
         let errorData: Record<string, unknown>;
         try { errorData = JSON.parse(errorText); } catch { errorData = {}; }
 
         const errorCode = (errorData.error as { code?: string } | undefined)?.code;
         if (errorCode === 'content_policy_violation') {
           throw new AIError(
-            (errorData.error as { message?: string } | undefined)?.message || 'Content blocked by safety filters',
+            redact((errorData.error as { message?: string } | undefined)?.message || 'Content blocked by safety filters'),
             'content_policy_violation',
             400
           );
@@ -1231,7 +1261,7 @@ Provide only the generated text without any additional commentary.`;
 
         console.error('[AIService] No request repair match. Throwing invalid_request.');
         throw new AIError(
-          (errorData.error as { message?: string } | undefined)?.message || 'Invalid request',
+          redact((errorData.error as { message?: string } | undefined)?.message || 'Invalid request'),
           'invalid_request',
           400
         );
@@ -1239,7 +1269,7 @@ Provide only the generated text without any additional commentary.`;
 
       if (response.status === 400) {
         const errorText = await response.text().catch(() => '');
-        console.error('[AIService] Final 400 after retries. Response body:', errorText.slice(0, LOGGED_ERROR_BODY_CHARS));
+        console.error('[AIService] Final 400 after retries.', proxy ? '' : errorText.slice(0, LOGGED_ERROR_BODY_CHARS));
         let errorData: Record<string, unknown>;
         try { errorData = JSON.parse(errorText); } catch { errorData = {}; }
         if (messagesEndpoint && repairChatRequest(request, errorData)?.removed.includes('tools')) {
@@ -1247,14 +1277,17 @@ Provide only the generated text without any additional commentary.`;
           throw new AIError(TOOLS_UNSUPPORTED_MESSAGE, 'tools_unsupported', 400);
         }
         throw new AIError(
-          (errorData.error as { message?: string } | undefined)?.message || 'Invalid request',
+          redact((errorData.error as { message?: string } | undefined)?.message || 'Invalid request'),
           'invalid_request',
           400
         );
       }
 
       if (unconfirmedStrip && response.ok) recordRepairInCache(cache, unconfirmedStrip);
-      const result = await this.handleResponse(response, !!useStreaming, onChunk, !!messagesEndpoint);
+      const finalSignal = this.abortController?.signal ?? signal;
+      finalSignal.throwIfAborted();
+      const result = await this.handleResponse(response, !!useStreaming, onChunk, !!messagesEndpoint, proxy);
+      finalSignal.throwIfAborted();
       if (result.anthropicContent?.length && result.toolCalls?.length) {
         this.anthropicPrefix = {
           blocks: result.anthropicContent,
@@ -1269,7 +1302,7 @@ Provide only the generated text without any additional commentary.`;
         console.log('[AIService] Request aborted - operation cancelled by user');
         throw new AIError('Request was cancelled', 'unknown');
       }
-      this.handleError(error);
+      this.handleError(error, proxy);
     } finally {
       this.abortController = null;
     }
@@ -1280,12 +1313,13 @@ Provide only the generated text without any additional commentary.`;
     signal: AbortSignal,
     messagesEndpoint?: MessagesEndpoint,
   ): Promise<Response> {
-    const { endpoint, headers, body } = this.buildWireRequest(request, messagesEndpoint);
+    const { endpoint, headers, body, redirect } = this.buildWireRequest(request, messagesEndpoint);
     return fetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
       signal,
+      ...(redirect && { redirect }),
     });
   }
 
@@ -1294,9 +1328,13 @@ Provide only the generated text without any additional commentary.`;
     useStreaming: boolean,
     onChunk?: (chunk: { content?: string; reasoning?: string }) => void,
     usesMessages = false,
+    proxy?: TrustedProxy,
   ): Promise<AIResponse> {
     if (!response.ok) {
       if (response.status === 401) {
+        if (proxy && await isTrustedProxyAuthFailure(response)) {
+          throw new AIError('Invalid trusted proxy token', 'auth', 401);
+        }
         throw new AIError('Invalid API key', 'auth', 401);
       }
       if (response.status === 429) {
@@ -1324,6 +1362,7 @@ Provide only the generated text without any additional commentary.`;
         resolveProvider(this.config.baseUrl) instanceof OpenRouterProvider
           ? openRouterDataPolicyHint(this.config, errorBody)
           : undefined;
+      errorMessage = redactTrustedProxyToken(errorMessage, proxy);
       throw new AIError(
         this.withBaseUrlHint(
           settingsHint ? `API error: ${errorMessage} ${settingsHint}` : `API error: ${errorMessage}`
@@ -1337,7 +1376,7 @@ Provide only the generated text without any additional commentary.`;
     }
 
     if (useStreaming && response.body && (!usesMessages || !response.headers.get('content-type')?.includes('application/json'))) {
-      return await this.handleStreamingResponse(response.body, onChunk!, usesMessages);
+      return await this.handleStreamingResponse(response.body, onChunk!, usesMessages, proxy);
     }
 
     const payload = await response.json();
@@ -1400,6 +1439,7 @@ Provide only the generated text without any additional commentary.`;
     body: ReadableStream<Uint8Array>,
     onChunk: (chunk: { content?: string; reasoning?: string }) => void,
     usesMessages: boolean,
+    proxy?: TrustedProxy,
   ): Promise<AIResponse> {
     const reader = body.getReader();
     this.streamReader = reader;
@@ -1469,13 +1509,14 @@ Provide only the generated text without any additional commentary.`;
             let streamError: AIError | null = null;
             try {
               const payload = JSON.parse(data);
+              streamError = streamFrameError(payload, proxy);
+              if (streamError) throw streamError;
               const parsedChunk = messagesAdapter ? messagesAdapter.normalize(payload) : payload as ChatCompletionChunk;
               if (parsedChunk === 'done') {
                 doneSentinel = true;
                 break;
               }
               if (!parsedChunk) continue;
-              streamError = streamChunkError(parsedChunk);
               usage = parsePromptUsage(parsedChunk.usage) ?? usage;
               const parsed = parser.parseChunk(parsedChunk, this.config.modelId);
               emitDeltas(parsed.contentDelta, parsed.reasoningDelta);
@@ -1489,10 +1530,14 @@ Provide only the generated text without any additional commentary.`;
                 provider = parsedChunk.provider;
               }
             } catch (e) {
-              console.warn('[AIService] Failed to parse streaming chunk:', e);
-              console.warn('[AIService] Problematic line:', line.slice(0, 200));
+              if (streamError) throw streamError;
+              if (proxy?.token) {
+                console.warn('[AIService] Failed to parse streaming chunk');
+              } else {
+                console.warn('[AIService] Failed to parse streaming chunk:', e);
+                console.warn('[AIService] Problematic line:', line.slice(0, 200));
+              }
             }
-            if (streamError) throw streamError;
           }
         }
 

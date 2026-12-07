@@ -60,7 +60,7 @@ vi.mock('../../src/db', () => ({
     transaction: async (_mode: string, _tables: unknown, operation: () => unknown) => operation(),
     chatThreads: {
       get: async (key: string[]) => threadRows.get(key.join(':')),
-      add: async (row: StoredChatThread) => {
+      put: async (row: StoredChatThread) => {
         threadRows.set([row.ownerType, row.ownerId, row.panel].join(':'), row);
       },
       delete: async (key: string[]) => { threadRows.delete(key.join(':')); },

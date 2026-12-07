@@ -1,4 +1,6 @@
 import type { AgentSkill } from '../db/characterTypes';
+import { downloadBlob } from '../utils/downloadBlob';
+import { formatDownloadFilename } from '../utils/downloadFilename';
 import { createAgentSkillId } from './agentSkills';
 
 export const SKILL_EXPORT_KIND = 'charactervault-skills';
@@ -41,24 +43,12 @@ export function exportableAgentSkills(skills: readonly AgentSkill[]): AgentSkill
   return skills.filter((skill) => skill.name.trim().length > 0);
 }
 
-export function slugifySkillName(name: string): string {
-  const slug = name
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 50)
-    .replace(/-+$/g, '');
-  return slug || 'skill';
-}
-
 export function buildSkillExportFilename(
   skills: readonly Pick<AgentSkill, 'name'>[],
   now: Date = new Date(),
 ): string {
   if (skills.length === 1) {
-    return `charactervault-skill-${slugifySkillName(skills[0].name)}.json`;
+    return formatDownloadFilename(skills[0].name, '.json', 'skill', 'charactervault-skill-');
   }
   const stamp = now.toISOString().slice(0, 10);
   return `charactervault-skills-${stamp}.json`;
@@ -85,17 +75,8 @@ export function buildSkillExportFile(
 }
 
 export function downloadSkillExport(file: AgentSkillExportFile, filename: string): void {
-  if (typeof document === 'undefined') return;
   const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // Delay revocation so Firefox finishes reading the blob URL before it is freed.
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename);
 }
 
 export function makeUniqueSkillName(baseName: string, takenKeys: ReadonlySet<string>): string {

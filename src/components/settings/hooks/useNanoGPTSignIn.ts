@@ -3,11 +3,12 @@
  * @module components/settings/hooks/useNanoGPTSignIn
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   startSignIn,
   exchangeCode,
   isOAuthCallbackMessage,
+  isPendingSignInState,
   cancelPendingSignIn,
 } from '../../../services/providers/NanoGPTAuth';
 import { normalizeBaseUrl } from '../config/aiBaseUrlPresets';
@@ -21,6 +22,16 @@ interface UseNanoGPTSignInOptions {
     (baseUrl: string, apiKey: string) => Promise<import('../../../db/characterTypes').AIModelInfo[]>
   >;
   addToast: AddToast;
+  readAIResetRevision?: () => number;
+  commitKey?: (url: string, key: string, revision: number, signal: AbortSignal) => Promise<boolean>;
+}
+
+interface SignInAttempt {
+  controller: AbortController;
+  url: string;
+  resetRevision?: number;
+  popup?: Window;
+  exchanging: boolean;
 }
 
 export function useNanoGPTSignIn({
@@ -29,72 +40,75 @@ export function useNanoGPTSignIn({
   setDraft,
   fetchModelsForUrl,
   addToast,
+  readAIResetRevision,
+  commitKey,
 }: UseNanoGPTSignInOptions) {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const draftBaseUrlRef = useRef(baseUrl);
   draftBaseUrlRef.current = baseUrl;
-  // The key belongs to the endpoint sign-in started from, even if the user switches away meanwhile.
-  const signInBaseUrlRef = useRef(normalizeBaseUrl(baseUrl));
   const addToastRef = useRef(addToast);
   addToastRef.current = addToast;
   const setDraftRef = useRef(setDraft);
   setDraftRef.current = setDraft;
-
-  const popupRef = useRef<Window | null>(null);
-  const callbackReceivedRef = useRef(false);
-  const mountedRef = useRef(true);
+  const attemptRef = useRef<SignInAttempt | null>(null);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (isOpen) return;
-    setIsSigningIn(false);
-    popupRef.current?.close();
-    popupRef.current = null;
+  const cancelAttempt = useCallback(() => {
+    const attempt = attemptRef.current;
+    if (!attempt) return;
+    attemptRef.current = null;
+    attempt.controller.abort();
+    attempt.popup?.close();
     cancelPendingSignIn();
-  }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      popupRef.current?.close();
-      popupRef.current = null;
-      cancelPendingSignIn();
-    };
   }, []);
+
+  const cancelSignIn = useCallback(() => {
+    cancelAttempt();
+    setIsSigningIn(false);
+  }, [cancelAttempt]);
+
+  useEffect(() => cancelAttempt, [cancelAttempt]);
+  useEffect(() => {
+    if (!isOpen) cancelSignIn();
+  }, [isOpen, cancelSignIn]);
+
+  const isCurrent = useCallback((attempt: SignInAttempt) =>
+    isOpenRef.current && attemptRef.current === attempt && attempt.resetRevision === readAIResetRevision?.(),
+  [readAIResetRevision]);
 
   useEffect(() => {
     if (!isOpen || !isSigningIn) return;
 
     const onMessage = (event: MessageEvent) => {
+      const attempt = attemptRef.current;
       const payload = isOAuthCallbackMessage(event);
-      if (!payload) return;
-      callbackReceivedRef.current = true;
+      if (!attempt || attempt.exchanging || !isCurrent(attempt) || !payload || !isPendingSignInState(payload.state)) return;
+      attempt.exchanging = true;
       void (async () => {
         try {
-          const key = await exchangeCode(payload.code, payload.state);
-          if (!mountedRef.current) return;
-          const signInUrl = signInBaseUrlRef.current;
-          const isCurrentUrl = (url: string) => normalizeBaseUrl(url) === signInUrl;
-          setDraftRef.current((prev) => ({
-            ...prev,
-            ai: {
-              ...prev.ai,
-              apiKeysByBaseUrl: { ...(prev.ai.apiKeysByBaseUrl ?? {}), [signInUrl]: key },
-              ...(isCurrentUrl(prev.ai.baseUrl) ? { apiKey: key } : {}),
-            },
-          }));
-          const models = await fetchModelsForUrl.current(signInUrl, key);
-          if (!mountedRef.current) return;
+          const key = await exchangeCode(payload.code, payload.state, attempt.controller.signal);
+          if (!isCurrent(attempt)) return;
+          const isCurrentUrl = (url: string) => normalizeBaseUrl(url) === attempt.url;
+          if (commitKey) {
+            if (!await commitKey(attempt.url, key, attempt.resetRevision ?? 0, attempt.controller.signal)) return;
+          } else setDraftRef.current((prev) => {
+            if (attempt.controller.signal.aborted || attempt.resetRevision !== readAIResetRevision?.()) return prev;
+            return {
+              ...prev,
+              ai: {
+                ...prev.ai,
+                apiKeysByBaseUrl: { ...(prev.ai.apiKeysByBaseUrl ?? {}), [attempt.url]: key },
+                ...(isCurrentUrl(prev.ai.baseUrl) ? { apiKey: key } : {}),
+              },
+            };
+          });
+          if (!isCurrent(attempt)) return;
+          const models = await fetchModelsForUrl.current(attempt.url, key);
+          if (!isCurrent(attempt)) return;
           if (models.length > 0) {
             setDraftRef.current((prev) =>
-              isCurrentUrl(prev.ai.baseUrl)
+              !attempt.controller.signal.aborted && attempt.resetRevision === readAIResetRevision?.() && isCurrentUrl(prev.ai.baseUrl)
                 ? { ...prev, ai: { ...prev.ai, availableModels: models } }
                 : prev
             );
@@ -103,62 +117,59 @@ export function useNanoGPTSignIn({
             addToastRef.current('success', 'Signed in. Choose a model!');
           }
         } catch (err) {
-          if (!mountedRef.current) return;
-          addToastRef.current(
-            'error',
-            err instanceof Error ? err.message : 'NanoGPT sign-in failed.'
-          );
+          if (isCurrent(attempt)) {
+            addToastRef.current('error', err instanceof Error ? err.message : 'NanoGPT sign-in failed.');
+          }
         } finally {
-          popupRef.current = null;
-          if (mountedRef.current) setIsSigningIn(false);
+          if (attemptRef.current === attempt) {
+            attemptRef.current = null;
+            attempt.popup?.close();
+            setIsSigningIn(false);
+          }
         }
       })();
     };
     window.addEventListener('message', onMessage);
 
     const pollId = window.setInterval(() => {
-      const popup = popupRef.current;
-      if (!popup || callbackReceivedRef.current) return;
-      if (!popup.closed) return;
-      popupRef.current = null;
-      cancelPendingSignIn();
-      if (mountedRef.current) setIsSigningIn(false);
+      const attempt = attemptRef.current;
+      if (attempt && (!isCurrent(attempt) || (!attempt.exchanging && attempt.popup?.closed))) cancelSignIn();
     }, 400);
-
     return () => {
       window.removeEventListener('message', onMessage);
       window.clearInterval(pollId);
     };
-  }, [isOpen, isSigningIn, fetchModelsForUrl]);
+  }, [isOpen, isSigningIn, fetchModelsForUrl, cancelSignIn, isCurrent, readAIResetRevision, commitKey]);
 
   return {
     isSigningIn,
+    cancelSignIn,
     startSignIn: () => {
-      callbackReceivedRef.current = false;
-      signInBaseUrlRef.current = normalizeBaseUrl(draftBaseUrlRef.current);
+      if (attemptRef.current) return;
+      const attempt: SignInAttempt = {
+        controller: new AbortController(), url: normalizeBaseUrl(draftBaseUrlRef.current),
+        resetRevision: readAIResetRevision?.(), exchanging: false,
+      };
+      attemptRef.current = attempt;
       setIsSigningIn(true);
-      void startSignIn()
+      void startSignIn(attempt.controller.signal)
         .then((popup) => {
-          if (!mountedRef.current || !isOpenRef.current) {
+          if (!isCurrent(attempt)) {
             popup?.close();
-            cancelPendingSignIn();
+            if (attemptRef.current === attempt) cancelSignIn();
             return;
           }
           if (!popup || popup.closed) {
-            cancelPendingSignIn();
-            setIsSigningIn(false);
+            cancelSignIn();
             addToastRef.current('error', 'NanoGPT sign-in window was blocked or closed.');
             return;
           }
-          popupRef.current = popup;
+          attempt.popup = popup;
         })
         .catch((err) => {
-          if (!mountedRef.current) return;
-          setIsSigningIn(false);
-          addToastRef.current(
-            'error',
-            err instanceof Error ? err.message : 'NanoGPT sign-in failed.'
-          );
+          if (!isCurrent(attempt)) return;
+          cancelSignIn();
+          addToastRef.current('error', err instanceof Error ? err.message : 'NanoGPT sign-in failed.');
         });
     },
   };

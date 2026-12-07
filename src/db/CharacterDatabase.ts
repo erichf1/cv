@@ -5,6 +5,7 @@
  */
 
 import Dexie, { type Table } from 'dexie';
+import type { ChatRun } from './chatRunTypes';
 import type {
   Character,
   CharacterSnapshot,
@@ -29,10 +30,17 @@ import type {
   UpdateVaultLorebookInput,
   CharacterLorebookAttachments,
   CharacterBook,
+  LorebookEntryIdentityRemap,
   StoredChatMessage,
   StoredChatThread,
 } from './characterTypes';
-import { DEFAULT_CHARACTER_VAULT_SETTINGS, createEmptyCharacterBook } from './characterTypes';
+import {
+  DEFAULT_CHARACTER_VAULT_SETTINGS,
+  createEmptyCharacterBook,
+  lorebookAttachmentIdentity,
+  sameLorebookAttachment,
+} from './characterTypes';
+import { identifyLorebookEntry, identifyNewLorebookEntries, updateLorebookBodyRevisions, updateLorebookEntryIdentityRemaps } from './lorebookEntryIdentity';
 import { estimateCharacterCardTokens, estimateTokens } from '../services/AIService';
 import { normalizeCardBook } from '../services/LorebookConverter';
 import { compareSnapshotTimeline } from '../utils/snapshotTimeline';
@@ -55,6 +63,11 @@ function stableSerialize(value: unknown): string {
   }
 
   return JSON.stringify(value);
+}
+
+function nextOwnerUpdatedAt(previous: string): string {
+  const prior = Date.parse(previous);
+  return new Date(Math.max(Date.now(), Number.isFinite(prior) ? prior + 1 : 0)).toISOString();
 }
 
 function hashString(value: string): string {
@@ -116,7 +129,7 @@ async function digestParts(parts: string[]): Promise<string> {
 /**
  * v10 payload hash: image bytes are excluded and the content-addressed
  * imageHash is folded in, so hashing never serializes base64 image strings.
- * Must stay in sync with CharacterSnapshotService.buildPayloadHash.
+ * This format predates hashing the metadata of empty books.
  */
 async function computeCompactSnapshotHash(payload: CharacterSnapshot['payload'], imageHash: string | null): Promise<string> {
   const book = payload.data.characterBook;
@@ -164,6 +177,7 @@ export function estimateLorebookTokens(book: CharacterBook): number {
 export function toLorebookListItem(lorebook: VaultLorebook): LorebookListItem {
   return {
     id: lorebook.id,
+    createdAt: lorebook.createdAt,
     name: lorebook.name,
     description: lorebook.description,
     tags: lorebook.tags ?? [],
@@ -225,6 +239,7 @@ export class CharacterDatabase extends Dexie {
   characterLorebookAttachments!: Table<CharacterLorebookAttachments, string>;
 
   /** Vault-local Orion/Agent transcripts (one row per message) */
+  chatRuns!: Table<ChatRun, [string, string, string]>;
   chatMessages!: Table<StoredChatMessage, string>;
   chatThreads!: Table<StoredChatThread, [string, string, string]>;
 
@@ -504,6 +519,10 @@ export class CharacterDatabase extends Dexie {
     this.version(15).stores({
       chatThreads: '[ownerType+ownerId+panel], [ownerType+ownerId]',
     });
+
+    this.version(16).stores({
+      chatRuns: '[ownerType+ownerId+panel], [ownerType+ownerId], status, updatedAt, [status+updatedAt]',
+    });
   }
 
   private async syncLorebookListIndex(lorebook: VaultLorebook): Promise<void> {
@@ -624,6 +643,7 @@ export class CharacterDatabase extends Dexie {
   async createCharacter(input: CreateCharacterInput): Promise<Character> {
     const timestamp = new Date().toISOString();
     const id = uuidv4();
+    const book = normalizeCardBook(input.data?.characterBook);
 
     const character: Character = {
       id,
@@ -649,7 +669,7 @@ export class CharacterDatabase extends Dexie {
           character_version: input.data?.spec?.character_version,
           tags: input.data?.spec?.tags,
         },
-        characterBook: input.data?.characterBook,
+        characterBook: book && identifyNewLorebookEntries(book),
         extensions: input.data?.extensions || {},
       },
       version: 1,
@@ -670,39 +690,56 @@ export class CharacterDatabase extends Dexie {
    * @param {UpdateCharacterInput} input - Update input
    * @returns {Promise<Character>} Updated character
    */
-  async updateCharacter(id: string, input: UpdateCharacterInput): Promise<Character> {
-    const character = await this.characters.get(id);
-    if (!character) {
-      throw new Error(`Character with ID "${id}" not found`);
-    }
+  async updateCharacter(
+    id: string, input: UpdateCharacterInput, remaps: readonly LorebookEntryIdentityRemap[] = [], createdAt?: string,
+  ): Promise<Character> {
+    return this.transaction('rw', this.characters, this.characterListIndex, async () => {
+      const character = await this.characters.get(id);
+      if (!character) {
+        throw new Error(`Character with ID "${id}" not found`);
+      }
+      if (createdAt !== undefined && character.createdAt !== createdAt) {
+        throw new Error('The character changed while an edit was pending.');
+      }
 
-    const timestamp = new Date().toISOString();
+      const timestamp = nextOwnerUpdatedAt(character.updatedAt);
+      const previousBook = normalizeCardBook(character.data.characterBook);
+      const proposedBook = input.data && 'characterBook' in input.data
+        ? normalizeCardBook(input.data.characterBook)
+        : previousBook;
+      const nextBook = proposedBook && proposedBook !== previousBook
+        ? identifyNewLorebookEntries(proposedBook, previousBook) : proposedBook;
 
-    const updatedCharacter: Character = {
-      ...character,
-      name: input.name ?? character.name,
-      imageData: input.imageData ?? character.imageData,
-      thumbnailData: input.thumbnailData ?? character.thumbnailData,
-      data: {
-        spec: {
-          ...character.data.spec,
-          ...input.data?.spec,
+      const updatedCharacter: Character = {
+        ...character,
+        name: input.name ?? character.name,
+        imageData: input.imageData ?? character.imageData,
+        thumbnailData: input.thumbnailData ?? character.thumbnailData,
+        data: {
+          spec: {
+            ...character.data.spec,
+            ...input.data?.spec,
+          },
+          characterBook: nextBook,
+          extensions: input.data?.extensions ?? character.data.extensions,
         },
-        characterBook: normalizeCardBook(
-          input.data && 'characterBook' in input.data
-            ? input.data.characterBook
-            : character.data.characterBook,
-        ),
-        extensions: input.data?.extensions ?? character.data.extensions,
-      },
-      updatedAt: timestamp,
-    };
+        updatedAt: timestamp,
+      };
 
-    await this.transaction('rw', this.characters, this.characterListIndex, async () => {
+      if (nextBook !== previousBook && stableSerialize(nextBook) !== stableSerialize(previousBook)) {
+        updatedCharacter.embeddedBookRevision = (character.embeddedBookRevision ?? 0) + 1;
+        const continuity = updateLorebookEntryIdentityRemaps(character.entryIdentityRemaps, nextBook, remaps);
+        if (continuity) updatedCharacter.entryIdentityRemaps = continuity;
+        else delete updatedCharacter.entryIdentityRemaps;
+        const bodies = updateLorebookBodyRevisions(previousBook, nextBook, character.lorebookBodyRevisions, timestamp, remaps);
+        if (bodies) updatedCharacter.lorebookBodyRevisions = bodies;
+        else delete updatedCharacter.lorebookBodyRevisions;
+      }
+
       await this.characters.put(updatedCharacter);
       await this.syncCharacterListIndex(updatedCharacter);
+      return updatedCharacter;
     });
-    return updatedCharacter;
   }
 
   /**
@@ -715,34 +752,38 @@ export class CharacterDatabase extends Dexie {
   async updateSpecField(
     id: string,
     field: keyof Character['data']['spec'],
-    value: string | string[]
+    value: string | string[],
+    createdAt?: string,
   ): Promise<Character> {
-    const character = await this.characters.get(id);
-    if (!character) {
-      throw new Error(`Character with ID "${id}" not found`);
-    }
+    return this.transaction('rw', this.characters, this.characterListIndex, async () => {
+      const character = await this.characters.get(id);
+      if (!character) {
+        throw new Error(`Character with ID "${id}" not found`);
+      }
+      if (createdAt !== undefined && character.createdAt !== createdAt) {
+        throw new Error('The character changed while an edit was pending.');
+      }
 
-    const timestamp = new Date().toISOString();
+      const timestamp = nextOwnerUpdatedAt(character.updatedAt);
 
-    const updatedCharacter: Character = {
-      ...character,
-      name: field === 'name' && typeof value === 'string' ? value : character.name,
-      data: {
-        ...character.data,
-        spec: {
-          ...character.data.spec,
-          [field]: value,
+      const updatedCharacter: Character = {
+        ...character,
+        name: field === 'name' && typeof value === 'string' ? value : character.name,
+        data: {
+          ...character.data,
+          spec: {
+            ...character.data.spec,
+            [field]: value,
+          },
+          characterBook: normalizeCardBook(character.data.characterBook),
         },
-        characterBook: normalizeCardBook(character.data.characterBook),
-      },
-      updatedAt: timestamp,
-    };
+        updatedAt: timestamp,
+      };
 
-    await this.transaction('rw', this.characters, this.characterListIndex, async () => {
       await this.characters.put(updatedCharacter);
       await this.syncCharacterListIndex(updatedCharacter);
+      return updatedCharacter;
     });
-    return updatedCharacter;
   }
 
   /**
@@ -772,6 +813,7 @@ export class CharacterDatabase extends Dexie {
         this.characterLorebookAttachments,
         this.chatMessages,
         this.chatThreads,
+        this.chatRuns,
         this.storedImages,
         this.settings,
       ],
@@ -789,6 +831,7 @@ export class CharacterDatabase extends Dexie {
         await this.characterLorebookAttachments.delete(id);
         await this.chatMessages.where('[ownerType+ownerId]').equals(['character', id]).delete();
         await this.chatThreads.where('[ownerType+ownerId]').equals(['character', id]).delete();
+        await this.chatRuns.where('[ownerType+ownerId]').equals(['character', id]).delete();
         const prefs = await this.settings.get('app-settings');
         if (prefs?.lastActiveCharacterId === id) {
           await this.settings.put({ ...prefs, lastActiveCharacterId: undefined });
@@ -813,51 +856,56 @@ export class CharacterDatabase extends Dexie {
    * @returns {Promise<Character>} Duplicated character
    */
   async duplicateCharacter(id: string, newName: string): Promise<Character> {
-    const character = await this.characters.get(id);
-    if (!character) {
-      throw new Error(`Character with ID "${id}" not found`);
-    }
-
-    const timestamp = new Date().toISOString();
-    const newId = uuidv4();
-
-    const duplicatedCharacter: Character = {
-      ...character,
-      id: newId,
-      name: newName,
-      data: {
-        ...character.data,
-        spec: {
-          ...character.data.spec,
-          name: newName,
-        },
-      },
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      lastOpenedAt: undefined,
-      favorite: undefined,
-    };
-
-    await this.transaction(
-      'rw',
-      this.characters,
-      this.characterListIndex,
-      this.characterCustomContext,
-      async () => {
-        await this.characters.add(duplicatedCharacter);
-        await this.syncCharacterListIndex(duplicatedCharacter);
-
-        const customContext = await this.characterCustomContext.get(id);
-        if (customContext) {
-          await this.characterCustomContext.put({
-            ...customContext,
-            characterId: newId,
-            updatedAt: timestamp,
-          });
-        }
+    return this.transaction('rw', [
+      this.characters, this.characterListIndex, this.characterCustomContext, this.characterLorebookAttachments,
+    ], async () => {
+      const character = await this.characters.get(id);
+      if (!character) {
+        throw new Error(`Character with ID "${id}" not found`);
       }
-    );
-    return duplicatedCharacter;
+      const link = await this.getCharacterLorebookAttachments(id);
+      const pending = link?.pendingVaultSync;
+      if (pending && sameLorebookAttachment(pending.attachment, lorebookAttachmentIdentity(link))) {
+        throw new Error('Linked lorebook changes are pending. Please try again.');
+      }
+
+      const timestamp = new Date().toISOString();
+      const newId = uuidv4();
+      const book = normalizeCardBook(character.data.characterBook);
+
+      const duplicatedCharacter: Character = {
+        ...character,
+        id: newId,
+        name: newName,
+        data: {
+          ...character.data,
+          characterBook: book && { ...book, entries: book.entries.map(identifyLorebookEntry) },
+          spec: {
+            ...character.data.spec,
+            name: newName,
+          },
+        },
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        lastOpenedAt: undefined,
+        favorite: undefined,
+        entryIdentityRemaps: undefined,
+        lorebookBodyRevisions: undefined,
+      };
+
+      await this.characters.add(duplicatedCharacter);
+      await this.syncCharacterListIndex(duplicatedCharacter);
+
+      const customContext = await this.characterCustomContext.get(id);
+      if (customContext) {
+        await this.characterCustomContext.put({
+          ...customContext,
+          characterId: newId,
+          updatedAt: timestamp,
+        });
+      }
+      return duplicatedCharacter;
+    });
   }
 
   /**
@@ -867,7 +915,8 @@ export class CharacterDatabase extends Dexie {
   async updateLastOpened(id: string): Promise<string> {
     const timestamp = new Date().toISOString();
     await this.transaction('rw', this.characters, this.characterListIndex, async () => {
-      await this.characters.update(id, { lastOpenedAt: timestamp });
+      const updated = await this.characters.update(id, { lastOpenedAt: timestamp });
+      if (!updated) throw new Error('Character not found');
       // Patch index only — avoid loading the full card just for a timestamp
       const existing = await this.characterListIndex.get(id);
       if (existing) {
@@ -875,6 +924,15 @@ export class CharacterDatabase extends Dexie {
       }
     });
     return timestamp;
+  }
+
+  async recordLastActiveCharacter(expected: Pick<Character, 'id' | 'createdAt'>) {
+    return this.transaction('rw', this.characters, this.settings, async () => {
+      const character = await this.getCharacter(expected.id);
+      if (!character || character.createdAt !== expected.createdAt) return;
+      const settings = await this.updateSettings({ lastActiveCharacterId: character.id });
+      return { character, settings };
+    });
   }
 
   async setFavorite(id: string, favorite: boolean): Promise<void> {
@@ -897,16 +955,17 @@ export class CharacterDatabase extends Dexie {
    */
   async getSettings(): Promise<CharacterVaultSettings> {
     const settings = await this.settings.get('app-settings');
-    if (!settings) {
-      // Initialize default settings
+    if (settings) return settings;
+    return this.transaction('rw', this.settings, async () => {
+      const current = await this.settings.get('app-settings');
+      if (current) return current;
       const defaultSettings: CharacterVaultSettings = {
         ...DEFAULT_CHARACTER_VAULT_SETTINGS,
         id: 'app-settings',
       };
       await this.settings.add(defaultSettings);
       return defaultSettings;
-    }
-    return settings;
+    });
   }
 
   /**
@@ -917,17 +976,19 @@ export class CharacterDatabase extends Dexie {
   async updateSettings(
     updates: Partial<Omit<CharacterVaultSettings, 'id'>>
   ): Promise<CharacterVaultSettings> {
-    const settings = await this.getSettings();
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      ...updates,
-      ui: {
-        ...settings.ui,
-        ...updates.ui,
-      },
-    };
-    await this.settings.put(updatedSettings);
-    return updatedSettings;
+    return this.transaction('rw', this.settings, async () => {
+      const settings = await this.getSettings();
+      const updatedSettings: CharacterVaultSettings = {
+        ...settings,
+        ...updates,
+        ui: {
+          ...settings.ui,
+          ...updates.ui,
+        },
+      };
+      await this.settings.put(updatedSettings);
+      return updatedSettings;
+    });
   }
 
   // ============================================================================
@@ -942,6 +1003,7 @@ export class CharacterDatabase extends Dexie {
   async importCharacter(characterData: Partial<Character>): Promise<Character> {
     const timestamp = new Date().toISOString();
     const id = uuidv4();
+    const book = normalizeCardBook(characterData.data?.characterBook);
 
     const character: Character = {
       id,
@@ -967,7 +1029,7 @@ export class CharacterDatabase extends Dexie {
           character_version: characterData.data?.spec?.character_version,
           tags: characterData.data?.spec?.tags,
         },
-        characterBook: characterData.data?.characterBook,
+        characterBook: book && identifyNewLorebookEntries(book),
         extensions: characterData.data?.extensions || {},
       },
       version: 1,
@@ -987,14 +1049,6 @@ export class CharacterDatabase extends Dexie {
   // ============================================================================
 
   async createSnapshot(input: CreateSnapshotInput): Promise<CharacterSnapshot | null> {
-    const latestMetadata = await this.snapshotIndex
-      .where('[characterId+createdAt]')
-      .between([input.characterId, Dexie.minKey], [input.characterId, Dexie.maxKey])
-      .last();
-    if (latestMetadata?.payloadHash === input.payloadHash) {
-      return null;
-    }
-
     // Create snapshot with empty image data in payload (stored separately in storedImages)
     const snapshot: CharacterSnapshot = {
       id: uuidv4(),
@@ -1010,7 +1064,13 @@ export class CharacterDatabase extends Dexie {
       imageHash: input.imageHash,
     };
 
-    await this.transaction('rw', this.snapshots, this.storedImages, this.snapshotIndex, async () => {
+    return this.transaction('rw', this.snapshots, this.storedImages, this.snapshotIndex, async () => {
+      const latestMetadata = await this.snapshotIndex
+        .where('[characterId+createdAt]')
+        .between([input.characterId, Dexie.minKey], [input.characterId, Dexie.maxKey])
+        .last();
+      if (latestMetadata && await this.matchesLatestSnapshot(snapshot, latestMetadata)) return null;
+
       // Store the image in content-addressed storage if provided
       if (input.imageHash && input.payload.imageData) {
         await this.storedImages.put({
@@ -1030,9 +1090,24 @@ export class CharacterDatabase extends Dexie {
         imageHash: snapshot.imageHash,
       });
       await this.pruneSnapshotsForCharacter(input.characterId, 10);
+      return snapshot;
     });
+  }
 
-    return snapshot;
+  private async matchesLatestSnapshot(snapshot: CharacterSnapshot, latestMetadata: SnapshotMetadata): Promise<boolean> {
+    const book = snapshot.payload.data.characterBook;
+    if (latestMetadata.payloadHash === snapshot.payloadHash) {
+      if (book) return true;
+      // Legacy hashes could match a card without a book even if one was stored.
+      const latest = await this.snapshots.get(latestMetadata.id);
+      return latest !== undefined && !latest.payload.data.characterBook;
+    }
+    if (book?.entries.length !== 0 || latestMetadata.imageHash !== snapshot.imageHash) return false;
+
+    const latest = await this.snapshots.get(latestMetadata.id);
+    return latest?.payload.data.characterBook?.entries.length === 0
+      && latest.payload.name === snapshot.payload.name
+      && stableSerialize(latest.payload.data) === stableSerialize(snapshot.payload.data);
   }
 
   async getSnapshotsForCharacter(characterId: string): Promise<CharacterSnapshot[]> {
@@ -1276,11 +1351,11 @@ export class CharacterDatabase extends Dexie {
       name: input.name,
       description: input.description ?? book.description ?? '',
       tags: input.tags ?? [],
-      book: {
+      book: identifyNewLorebookEntries({
         ...book,
         name: book.name || input.name,
         description: book.description ?? input.description ?? '',
-      },
+      }),
       version: 1,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -1294,46 +1369,63 @@ export class CharacterDatabase extends Dexie {
     return lorebook;
   }
 
-  async updateLorebook(id: string, input: UpdateVaultLorebookInput): Promise<VaultLorebook> {
-    const existing = await this.lorebooks.get(id);
-    if (!existing) {
-      throw new Error(`Lorebook with ID "${id}" not found`);
-    }
+  async updateLorebook(id: string, input: UpdateVaultLorebookInput, remaps: readonly LorebookEntryIdentityRemap[] = [],
+    { preserveBookName = false, preserveUnchangedBookRevision = false } = {}): Promise<VaultLorebook> {
+    return this.transaction('rw', this.lorebooks, this.lorebookListIndex, async () => {
+      const existing = await this.lorebooks.get(id);
+      if (!existing) {
+        throw new Error(`Lorebook with ID "${id}" not found`);
+      }
 
-    const timestamp = new Date().toISOString();
-    const nextBook = normalizeCardBook(
-      input.book
-        ? {
-            ...input.book,
-            extensions: input.book.extensions || {},
-            entries: input.book.entries || [],
-          }
-        : existing.book,
-    );
+      const timestamp = nextOwnerUpdatedAt(existing.updatedAt);
+      const proposedBook = normalizeCardBook(
+        input.book
+          ? {
+              ...input.book,
+              extensions: input.book.extensions || {},
+              entries: input.book.entries || [],
+            }
+          : existing.book,
+      );
+      const nextBook = input.book ? identifyNewLorebookEntries(proposedBook, existing.book) : proposedBook;
 
-    const updated: VaultLorebook = {
-      ...existing,
-      name: input.name ?? existing.name,
-      description: input.description !== undefined ? input.description : existing.description,
-      tags: input.tags ?? existing.tags,
-      book: nextBook,
-      updatedAt: timestamp,
-    };
+      const updated: VaultLorebook = {
+        ...existing,
+        name: input.name ?? existing.name,
+        description: input.description !== undefined ? input.description : existing.description,
+        tags: input.tags ?? existing.tags,
+        book: nextBook,
+        updatedAt: timestamp,
+      };
 
-    // Keep book.name in sync with vault display name when name is updated.
-    // A book name that only differs by surrounding spaces is the editor mid-typing; keep it.
-    if (input.name !== undefined && input.book?.name?.trim() !== input.name) {
-      updated.book = { ...updated.book, name: input.name };
-    }
-    if (input.description !== undefined) {
-      updated.book = { ...updated.book, description: input.description };
-    }
+      // Keep book.name in sync with vault display name when name is updated.
+      // A book name that only differs by surrounding spaces is the editor mid-typing; keep it.
+      if (!preserveBookName && input.name !== undefined && input.book?.name?.trim() !== input.name) {
+        updated.book = { ...updated.book, name: input.name };
+      }
+      if (input.description !== undefined) {
+        updated.book = { ...updated.book, description: input.description };
+      }
+      delete updated.bookUpdatedAt;
+      if (preserveUnchangedBookRevision) {
+        const embeddable = ({ book, name, description }: VaultLorebook) => stableSerialize({
+          ...normalizeCardBook(book), name: book.name || name, description: book.description ?? description ?? '',
+        });
+        if (embeddable(existing) === embeddable(updated)) {
+          updated.bookUpdatedAt = existing.bookUpdatedAt ?? existing.updatedAt;
+        }
+      }
+      const continuity = updateLorebookEntryIdentityRemaps(existing.entryIdentityRemaps, updated.book, remaps);
+      if (continuity) updated.entryIdentityRemaps = continuity;
+      else delete updated.entryIdentityRemaps;
+      const bodies = updateLorebookBodyRevisions(existing.book, updated.book, existing.lorebookBodyRevisions, timestamp, remaps);
+      if (bodies) updated.lorebookBodyRevisions = bodies;
+      else delete updated.lorebookBodyRevisions;
 
-    await this.transaction('rw', this.lorebooks, this.lorebookListIndex, async () => {
       await this.lorebooks.put(updated);
       await this.syncLorebookListIndex(updated);
+      return updated;
     });
-    return updated;
   }
 
   async deleteLorebook(id: string): Promise<void> {
@@ -1348,6 +1440,7 @@ export class CharacterDatabase extends Dexie {
         this.lorebookCustomContext,
         this.chatMessages,
         this.chatThreads,
+        this.chatRuns,
       ],
       async () => {
         await this.lorebooks.delete(id);
@@ -1357,6 +1450,7 @@ export class CharacterDatabase extends Dexie {
         await this.lorebookCustomContext.delete(id);
         await this.chatMessages.where('[ownerType+ownerId]').equals(['lorebook', id]).delete();
         await this.chatThreads.where('[ownerType+ownerId]').equals(['lorebook', id]).delete();
+        await this.chatRuns.where('[ownerType+ownerId]').equals(['lorebook', id]).delete();
 
         // Drop attach references to this book
         const attachments = await this.characterLorebookAttachments.toArray();
@@ -1380,60 +1474,68 @@ export class CharacterDatabase extends Dexie {
   }
 
   async duplicateLorebook(id: string, newName: string): Promise<VaultLorebook> {
-    const existing = await this.lorebooks.get(id);
-    if (!existing) {
-      throw new Error(`Lorebook with ID "${id}" not found`);
-    }
+    return this.transaction('rw', [
+      this.lorebooks, this.lorebookListIndex, this.lorebookCustomContext,
+      this.characterLorebookAttachments, this.characterListIndex,
+    ], async () => {
+      const existing = await this.lorebooks.get(id);
+      if (!existing) {
+        throw new Error(`Lorebook with ID "${id}" not found`);
+      }
+      const ids = await this.getCharacterIdsLinkedToLorebook(id);
+      const links = await Promise.all(ids.map(characterId => this.getCharacterLorebookAttachments(characterId)));
+      if (links.some(link => {
+        const pending = link?.pendingEmbeddedSync;
+        return pending?.attachment.lorebookId === id && sameLorebookAttachment(pending.attachment, lorebookAttachmentIdentity(link));
+      })) {
+        throw new Error('Linked lorebook changes are pending. Please try again.');
+      }
 
-    const timestamp = new Date().toISOString();
-    const newId = uuidv4();
-    const duplicated: VaultLorebook = {
-      ...existing,
-      id: newId,
-      name: newName,
-      book: {
-        ...existing.book,
+      const timestamp = new Date().toISOString();
+      const newId = uuidv4();
+      const duplicated: VaultLorebook = {
+        ...existing,
+        id: newId,
         name: newName,
-        entries: existing.book.entries.map((entry) => ({
-          ...entry,
-          extensions: { ...entry.extensions },
-          keys: [...entry.keys],
-          secondary_keys: entry.secondary_keys ? [...entry.secondary_keys] : undefined,
-        })),
-        extensions: { ...existing.book.extensions },
-      },
-      tags: [...(existing.tags ?? [])],
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      lastOpenedAt: timestamp,
-    };
+        book: {
+          ...existing.book,
+          name: newName,
+          entries: existing.book.entries.map((entry) => identifyLorebookEntry({
+            ...entry,
+            extensions: { ...entry.extensions },
+            keys: [...entry.keys],
+            secondary_keys: entry.secondary_keys ? [...entry.secondary_keys] : undefined,
+          })),
+          extensions: { ...existing.book.extensions },
+        },
+        tags: [...(existing.tags ?? [])],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        lastOpenedAt: timestamp,
+        entryIdentityRemaps: undefined,
+        lorebookBodyRevisions: undefined,
+      };
 
-    await this.transaction(
-      'rw',
-      this.lorebooks,
-      this.lorebookListIndex,
-      this.lorebookCustomContext,
-      async () => {
-        await this.lorebooks.add(duplicated);
-        await this.syncLorebookListIndex(duplicated);
+      await this.lorebooks.add(duplicated);
+      await this.syncLorebookListIndex(duplicated);
 
-        const customContext = await this.lorebookCustomContext.get(id);
-        if (customContext) {
-          await this.lorebookCustomContext.put({
-            ...customContext,
-            lorebookId: newId,
-            updatedAt: timestamp,
-          });
-        }
-      },
-    );
-    return duplicated;
+      const customContext = await this.lorebookCustomContext.get(id);
+      if (customContext) {
+        await this.lorebookCustomContext.put({
+          ...customContext,
+          lorebookId: newId,
+          updatedAt: timestamp,
+        });
+      }
+      return duplicated;
+    });
   }
 
   async updateLorebookLastOpened(id: string): Promise<string> {
     const timestamp = new Date().toISOString();
     await this.transaction('rw', this.lorebooks, this.lorebookListIndex, async () => {
-      await this.lorebooks.update(id, { lastOpenedAt: timestamp });
+      const updated = await this.lorebooks.update(id, { lastOpenedAt: timestamp });
+      if (!updated) throw new Error('Lorebook not found');
       const existing = await this.lorebookListIndex.get(id);
       if (existing) {
         await this.lorebookListIndex.put({ ...existing, lastOpenedAt: timestamp });
@@ -1572,17 +1674,18 @@ export class CharacterDatabase extends Dexie {
     // At most one attached lorebook per character.
     const unique = [...new Set(lorebookIds)];
     const limited = unique.length > 0 ? [unique[unique.length - 1]] : [];
-    const row: CharacterLorebookAttachments = {
-      characterId,
-      lorebookIds: limited,
-      updatedAt: new Date().toISOString(),
-    };
-    if (row.lorebookIds.length === 0) {
-      await this.characterLorebookAttachments.delete(characterId);
+    return this.transaction('rw', this.characterLorebookAttachments, async () => {
+      const row: CharacterLorebookAttachments = { characterId, lorebookIds: limited, updatedAt: new Date().toISOString() };
+      if (limited.length === 0) {
+        await this.characterLorebookAttachments.delete(characterId);
+        return row;
+      }
+      row.attachmentId = uuidv4();
+      const existing = await this.characterLorebookAttachments.get(characterId);
+      if (existing?.synchronization?.lorebookId === limited[0]) row.synchronization = existing.synchronization;
+      await this.characterLorebookAttachments.put(row);
       return row;
-    }
-    await this.characterLorebookAttachments.put(row);
-    return row;
+    });
   }
 
   /**
@@ -1605,21 +1708,12 @@ export class CharacterDatabase extends Dexie {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }
 
-  /**
-   * Reverse index: lorebookId → characterIds (attachment rows only; no thumbnails).
-   * Used by the vault list to join against the in-memory character list index.
-   */
-  async getLinkedCharacterIdsByLorebook(): Promise<Record<string, string[]>> {
+  async getLinkedCharacterAttachments() {
     const rows = await this.characterLorebookAttachments.toArray();
-    const result: Record<string, string[]> = {};
-    for (const row of rows) {
-      for (const lorebookId of row.lorebookIds) {
-        const list = result[lorebookId];
-        if (list) list.push(row.characterId);
-        else result[lorebookId] = [row.characterId];
-      }
-    }
-    return result;
+    return rows.flatMap(row => {
+      const attachment = lorebookAttachmentIdentity(row);
+      return attachment ? [{ characterId: row.characterId, attachment }] : [];
+    });
   }
 
   /**
@@ -1651,24 +1745,35 @@ export class CharacterDatabase extends Dexie {
    * Returns false if the card is gone. Skips the put when the book is unchanged.
    * Single get — does not re-read the card through updateCharacter.
    */
-  async updateCharacterEmbeddedBook(id: string, book: CharacterBook): Promise<boolean> {
-    const character = await this.characters.get(id);
-    if (!character) return false;
-    if (JSON.stringify(character.data.characterBook ?? null) === JSON.stringify(book)) {
-      return true;
-    }
+  async updateCharacterEmbeddedBook(id: string, book: CharacterBook, remaps: readonly LorebookEntryIdentityRemap[] = []): Promise<boolean> {
+    return this.transaction('rw', this.characters, this.characterListIndex, async () => {
+      const character = await this.characters.get(id);
+      if (!character) return false;
+      const previousBook = character.data.characterBook;
+      const nextBook = normalizeCardBook(book);
+      const serializedBook = stableSerialize(nextBook);
+      if (stableSerialize(previousBook) === serializedBook) return true;
 
-    character.data = {
-      ...character.data,
-      characterBook: book,
-    };
-    character.updatedAt = new Date().toISOString();
+      character.data = {
+        ...character.data,
+        characterBook: nextBook,
+      };
+      const normalizedPrevious = normalizeCardBook(previousBook);
+      if (normalizedPrevious === previousBook || stableSerialize(normalizedPrevious) !== serializedBook) {
+        character.embeddedBookRevision = (character.embeddedBookRevision ?? 0) + 1;
+      }
+      const continuity = updateLorebookEntryIdentityRemaps(character.entryIdentityRemaps, nextBook, remaps);
+      if (continuity) character.entryIdentityRemaps = continuity;
+      else delete character.entryIdentityRemaps;
+      character.updatedAt = nextOwnerUpdatedAt(character.updatedAt);
+      const bodies = updateLorebookBodyRevisions(normalizedPrevious, nextBook, character.lorebookBodyRevisions, character.updatedAt, remaps);
+      if (bodies) character.lorebookBodyRevisions = bodies;
+      else delete character.lorebookBodyRevisions;
 
-    await this.transaction('rw', this.characters, this.characterListIndex, async () => {
       await this.characters.put(character);
       await this.syncCharacterListIndex(character);
+      return true;
     });
-    return true;
   }
 }
 

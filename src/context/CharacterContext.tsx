@@ -4,11 +4,9 @@
  */
 
 import React, { createContext, type ReactNode } from 'react';
-import { useCharacter } from '../hooks/useCharacter';
+import { useCharacter, type CharacterOperations } from '../hooks/useCharacter';
 import type {
   Character,
-  CreateCharacterInput,
-  UpdateCharacterInput,
   CharacterVaultSettings,
   CharacterListItem,
 } from '../db/characterTypes';
@@ -22,14 +20,14 @@ interface CharacterContextValue {
   isCharacterOpen: boolean;
 
   // Character operations
-  createCharacter: (input: CreateCharacterInput) => Promise<Character>;
-  openCharacter: (characterId: string) => Promise<void>;
+  createCharacter: CharacterOperations['createCharacter'];
+  openCharacter: CharacterOperations['openCharacter'];
   closeCharacter: () => void;
   deleteCharacter: (characterId: string) => Promise<void>;
-  updateCharacter: (characterId: string, input: UpdateCharacterInput) => Promise<Character>;
-  duplicateCharacter: (characterId: string, newName: string) => Promise<Character>;
+  updateCharacter: CharacterOperations['updateCharacter'];
+  duplicateCharacter: CharacterOperations['duplicateCharacter'];
   setCharacterFavorite: (characterId: string, favorite: boolean) => Promise<void>;
-  updateSpecField: (characterId: string, field: keyof Character['data']['spec'], value: string | string[]) => Promise<Character>;
+  updateSpecField: (characterId: string, field: keyof Character['data']['spec'], value: string | string[], createdAt?: string) => Promise<Character>;
 
   // Character lists
   characters: Character[];              // Full character objects (workspace use)

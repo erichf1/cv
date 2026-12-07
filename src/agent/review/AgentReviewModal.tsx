@@ -25,13 +25,18 @@ import {
   type TextPair,
 } from '../../components/diff';
 import { SettingList } from '../../components/history/SnapshotChangeList';
-import { countApproved, defaultDecisions, formatGreetingsForEdit, greetingsEditSeparator } from './diff';
+import type { CharacterBook } from '../../db/characterTypes';
+import { countApproved, defaultDecisions, entryReviewError, entryReviewNameConflicts, formatGreetingsForEdit, greetingsEditSeparator } from './diff';
 import type { AgentReviewChange, ReviewDecision, ReviewDecisions } from './types';
 import { useLocale } from '../../i18n';
 
 interface AgentReviewModalProps {
   changes: AgentReviewChange[];
+  currentBook?: CharacterBook;
+  proposedBook?: CharacterBook;
   isApplying: boolean;
+  error?: string | null;
+  cardOnly?: boolean;
   onApply: (decisions: ReviewDecisions) => void;
   onDiscard: () => void;
   onMinimize: () => void;
@@ -256,6 +261,10 @@ function ChangeRow({
   const { t } = useLocale();
   const [isEditing, setIsEditing] = useState(false);
   const { label, detail } = changeTitle(change);
+  const unresolved = change.unresolved;
+  const requiresApproval = change.kind === 'greetings' && change.requiresApproval;
+  const entryError = entryReviewError(change, decision);
+  const repairable = entryError === 'keys' || entryError === 'content';
   const pair = useMemo(() => changeTextPair(change), [change]);
   const { counts, diff: lineDiff } = useLazyLineDiff(pair, expanded && decision.approved && !isEditing);
   const editable =
@@ -296,7 +305,15 @@ function ChangeRow({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold text-fg">{label}</span>
-            <span className="block truncate text-[11px] text-fg-subtle">{detail}</span>
+            <span className="block truncate text-[11px] text-fg-subtle">
+              {unresolved ? (change.kind === 'greeting'
+                ? t('Could not match this greeting in the current list.')
+                : t('Could not match the original lorebook entry.'))
+                : entryError === 'keys' ? t('Add a primary key before applying this change.')
+                  : entryError === 'content' ? t('Add entry content before applying this change.')
+                  : entryError === 'name' ? t('Another entry already uses this name.')
+                  : requiresApproval ? t('Review the current list before approving this replacement.') : detail}
+            </span>
           </span>
         </button>
         {counts && (
@@ -305,7 +322,7 @@ function ChangeRow({
         {change.kind === 'greetings' && (
           <GreetingsStat before={change.before} after={change.after} />
         )}
-        {editable && decision.approved && expanded && (
+        {editable && (decision.approved || repairable) && !unresolved && expanded && (
           <button
             type="button"
             onClick={() => setIsEditing((editing) => !editing)}
@@ -322,6 +339,7 @@ function ChangeRow({
         <button
           type="button"
           onClick={() => onApproveChange(!decision.approved)}
+          disabled={unresolved || entryError !== undefined}
           aria-pressed={decision.approved}
           aria-label={decision.approved ? t('Deny {label}', { label }) : t('Approve {label}', { label })}
           className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -331,11 +349,11 @@ function ChangeRow({
           }`}
         >
           {decision.approved ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
-          {decision.approved ? t('Approved') : t('Denied')}
+          {unresolved ? t('Unresolved') : entryError === 'keys' ? t('Needs a key') : entryError ? t('Unresolved') : decision.approved ? t('Approved') : requiresApproval ? t('Approve') : t('Denied')}
         </button>
       </div>
 
-      {expanded && decision.approved && (
+      {expanded && (decision.approved || requiresApproval || (repairable && !unresolved)) && (
         <div className="space-y-2 border-t border-border px-3 py-3">
           {(change.kind === 'entry-added' || change.kind === 'entry-updated') && (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -348,14 +366,14 @@ function ChangeRow({
               </p>
             </div>
           )}
-          {isEditing ? (
+          {isEditing && (decision.approved || repairable) ? (
             <div className="space-y-2">
               {(change.kind === 'entry-added' || change.kind === 'entry-updated') && (
                 <input
                   value={(decision.editedKeys ?? entryProposedKeys(change)).join(', ')}
                   onChange={(e) => onEditKeys(e.target.value)}
                   placeholder={t('Keys, comma separated')}
-                  className="w-full rounded-lg border border-accent/40 bg-bg px-2.5 py-1.5 text-xs text-fg outline-none focus:ring-2 focus:ring-accent/30"
+                  className="w-full rounded-lg border border-accent/40 bg-bg px-2.5 py-1.5 text-base lg:text-xs text-fg outline-none focus:ring-2 focus:ring-accent/30"
                   aria-label={t('Edited keys for {label}', { label })}
                 />
               )}
@@ -363,7 +381,7 @@ function ChangeRow({
                 value={editedText}
                 onChange={(e) => onEditText(e.target.value)}
                 rows={change.kind === 'field' || change.kind === 'greeting' ? 6 : 8}
-                className="w-full rounded-lg border border-accent/40 bg-bg p-2.5 text-xs leading-relaxed text-fg outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-full rounded-lg border border-accent/40 bg-bg p-2.5 text-base lg:text-xs leading-relaxed text-fg outline-none focus:ring-2 focus:ring-accent/30"
                 aria-label={t('Edited {label}', { label })}
               />
               {change.kind === 'greetings' && (
@@ -396,15 +414,23 @@ function ChangeRow({
   );
 }
 
+function decisionKey(change: AgentReviewChange): string {
+  return change.kind === 'greeting' || change.kind === 'greetings' ? JSON.stringify(change) : change.id;
+}
+
 export function AgentReviewModal({
   changes,
+  currentBook,
+  proposedBook,
   isApplying,
+  error,
+  cardOnly,
   onApply,
   onDiscard,
   onMinimize,
 }: AgentReviewModalProps): React.ReactElement {
   const { t } = useLocale();
-  const [decisions, setDecisions] = useState<ReviewDecisions>(() => defaultDecisions(changes));
+  const [decisions, setDecisions] = useState<ReviewDecisions>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(changes.slice(0, 1).map((change) => change.id)),
   );
@@ -414,7 +440,7 @@ export function AgentReviewModal({
   // otherwise decisions/expanded would silently refer to stale change ids.
   const changeIdsKey = changes.map((change) => change.id).join('\n');
   useEffect(() => {
-    setDecisions(defaultDecisions(changes));
+    setDecisions({});
     setExpanded(new Set(changes.slice(0, 1).map((change) => change.id)));
     setConfirmDiscard(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -428,7 +454,23 @@ export function AgentReviewModal({
     return () => document.removeEventListener('keydown', handleKey);
   }, [onMinimize]);
 
-  const approvedCount = useMemo(() => countApproved(decisions), [decisions]);
+  const requestedDecisions = useMemo(() => {
+    const defaults = defaultDecisions(changes);
+    return Object.fromEntries(changes.map((change) => {
+      if (change.unresolved) return [change.id, defaults[change.id]];
+      const requested = decisions[decisionKey(change)] ?? defaults[change.id];
+      return [change.id, entryReviewError(change, requested) ? { ...requested, approved: false } : requested];
+    }));
+  }, [changes, decisions]);
+  const blockedNames = useMemo(() => currentBook && proposedBook
+    ? entryReviewNameConflicts(currentBook, proposedBook, changes, requestedDecisions)
+    : new Set<string>(), [currentBook, proposedBook, changes, requestedDecisions]);
+  const availableDecisions = Object.fromEntries(Object.entries(requestedDecisions).map(([id, decision]) =>
+    [id, blockedNames.has(id) ? { ...decision, approved: false } : decision]));
+  const approvedCount = countApproved(availableDecisions);
+  const hasChanges = changes.length > 0;
+  const hasActionableChanges = changes.some(change =>
+    !change.unresolved && !blockedNames.has(change.id) && !entryReviewError(change, availableDecisions[change.id]));
 
   const setApproved = (id: string, approved: boolean) => {
     setDecisions((prev) => ({ ...prev, [id]: { ...prev[id], approved } }));
@@ -457,8 +499,13 @@ export function AgentReviewModal({
 
   const approveAll = () => {
     setDecisions((prev) => {
-      const next: ReviewDecisions = {};
-      for (const change of changes) next[change.id] = { ...prev[change.id], approved: true };
+      const next = { ...prev };
+      for (const change of changes) {
+        const key = decisionKey(change);
+        if (change.unresolved || entryReviewError(change, prev[key])
+          || (change.kind === 'greetings' && change.requiresApproval)) continue;
+        next[key] = { ...prev[key], approved: true };
+      }
       return next;
     });
   };
@@ -466,7 +513,10 @@ export function AgentReviewModal({
   const denyAll = () => {
     setDecisions((prev) => {
       const next: ReviewDecisions = {};
-      for (const change of changes) next[change.id] = { ...prev[change.id], approved: false };
+      for (const change of changes) {
+        const key = decisionKey(change);
+        next[key] = { ...prev[key], approved: false };
+      }
       return next;
     });
     setConfirmDiscard(false);
@@ -490,14 +540,15 @@ export function AgentReviewModal({
     <>
       {sectionChanges.map((change) => (
         <ChangeRow
-          key={change.id}
-          change={change}
-          decision={decisions[change.id] ?? { approved: true }}
+          key={decisionKey(change)}
+          change={blockedNames.has(change.id) && (change.kind === 'entry-added' || change.kind === 'entry-updated')
+            ? { ...change, nameConflict: true } : change}
+          decision={availableDecisions[change.id]}
           expanded={expanded.has(change.id)}
           onToggleExpanded={() => toggleExpanded(change.id)}
-          onApproveChange={(approved) => setApproved(change.id, approved)}
-          onEditText={(edited) => setEdited(change.id, edited)}
-          onEditKeys={(raw) => setEditedKeys(change.id, raw)}
+          onApproveChange={(approved) => setApproved(decisionKey(change), approved)}
+          onEditText={(edited) => setEdited(decisionKey(change), edited)}
+          onEditKeys={(raw) => setEditedKeys(decisionKey(change), raw)}
         />
       ))}
     </>
@@ -525,7 +576,9 @@ export function AgentReviewModal({
               {t('Review agent edits')}
             </h2>
             <p className="text-xs text-fg-muted">
-              {approvedCount}{' '}{t('of')}{' '}{changes.length}{' '}{t('approved · nothing is applied until you confirm')}
+              {hasChanges
+                ? <>{approvedCount}{' '}{t('of')}{' '}{changes.length}{' '}{t('approved · nothing is applied until you confirm')}</>
+                : t('No changes left to review.')}
             </p>
           </div>
           <button
@@ -539,7 +592,7 @@ export function AgentReviewModal({
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 border-b border-border bg-bg px-4 py-1.5 sm:px-5">
+        {hasChanges && <div className="flex shrink-0 items-center gap-1 border-b border-border bg-bg px-4 py-1.5 sm:px-5">
           <span className="mr-auto text-[11px] text-fg-subtle">
             {changes.length} {changes.length === 1 ? t('edit') : t('edits')}{' '}{t('proposed')}
           </span>
@@ -559,9 +612,9 @@ export function AgentReviewModal({
             <ChevronsDownUp className="h-3.5 w-3.5" />
             {t('Collapse all')}
           </button>
-        </div>
+        </div>}
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 sm:p-5">
+        {hasChanges && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 sm:p-5">
           {specChanges.length > 0 && (
             <section aria-label={t('Character changes')} className="space-y-2">
               {bookChanges.length > 0 && (
@@ -582,25 +635,27 @@ export function AgentReviewModal({
               {renderSection(bookChanges)}
             </section>
           )}
-        </div>
+        </div>}
 
+        {cardOnly && hasChanges && <p role="status" className="px-4 pb-2 text-sm text-fg-muted sm:px-5">{t('The original lorebook attachment could not be verified.')}</p>}
+        {error && <p role="alert" className="px-4 pb-2 text-sm text-danger sm:px-5">{t(error)}</p>}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-3 sm:px-5">
-          <button
+          {hasChanges && <button
             type="button"
             onClick={approveAll}
             className="rounded-lg px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           >
             {t('Approve all')}
-          </button>
-          <button
+          </button>}
+          {hasChanges && <button
             type="button"
             onClick={denyAll}
             className="rounded-lg px-3 py-2 text-xs font-medium text-fg-muted transition-colors hover:bg-muted hover:text-fg"
           >
             {t('Deny all')}
-          </button>
+          </button>}
           <span className="flex-1" />
-          {confirmDiscard ? (
+          {hasChanges && (confirmDiscard ? (
             <>
               <button
                 type="button"
@@ -628,15 +683,15 @@ export function AgentReviewModal({
             >
               {t('Discard all')}
             </button>
-          )}
+          ))}
           <button
             type="button"
-            onClick={() => onApply(decisions)}
-            disabled={isApplying || approvedCount === 0}
+            onClick={() => onApply(availableDecisions)}
+            disabled={isApplying || (hasActionableChanges && approvedCount === 0)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
-            {isApplying ? t('Applying…') : t('Apply {approvedCount}', { approvedCount })}
+            {isApplying ? t('Applying…') : cardOnly && hasActionableChanges ? t('Apply to this card only') : hasActionableChanges ? t('Apply {approvedCount}', { approvedCount }) : t('Done')}
           </button>
         </div>
       </div>

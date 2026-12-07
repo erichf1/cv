@@ -35,6 +35,7 @@ import {
 } from './tools';
 
 export interface LorebookAgentHost extends AgentHost {
+  stagedReview(): LorebookReviewPayload | undefined;
   peekBook(): CharacterBook;
   applyBook(book: CharacterBook): void;
 }
@@ -264,6 +265,10 @@ export function createLorebookHost(io: LorebookHostIO): LorebookAgentHost {
       book = next;
       dirty = true;
       entryReadCache.clear();
+    },
+
+    stagedReview() {
+      return dirty ? { originalBook: structuredClone(originalBook), proposedBook: structuredClone(book) } : undefined;
     },
 
     async flush(): Promise<void> {

@@ -3,4 +3,7 @@ export { useLorebookAgent, type UseLorebookAgentOptions, type UseLorebookAgentRe
 export { CharacterAgentChat, type CharacterAgentChatProps } from './ui/CharacterAgentChat';
 export { useCharacterAgent, type UseCharacterAgentOptions, type UseCharacterAgentReturn } from './ui/useCharacterAgent';
 export type { AgentToolEvent, AgentToolTarget } from './ui/types';
+export type { CharacterReviewPayload, LorebookReviewPayload } from './review/types';
 export { AGENT_TOOL_REFERENCE, type AgentKind, type AgentToolGroup, type AgentToolInfo } from './hosts/toolReference';
+export { agentSessionService } from './session/AgentSessionService';
+export { useAgentActivity, useChatActivity, type ChatWorkspaceIntent } from './ui/useChatActivity';

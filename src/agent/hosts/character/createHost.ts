@@ -74,12 +74,13 @@ export function characterAgentToolSpecs(skills: readonly AgentSkill[]): readonly
   ];
 }
 
-export function createCharacterHost(io: CharacterHostIO): AgentHost {
+export function createCharacterHost(io: CharacterHostIO): AgentHost & { stagedReview(): CharacterReviewPayload | undefined } {
   const maxFieldUpdates = io.maxFieldUpdates ?? MAX_FIELD_UPDATES_PER_RUN;
   const maxGreetingMutations = io.maxGreetingMutations ?? MAX_GREETING_MUTATIONS_PER_RUN;
   const originalSpec = cloneSpec(io.getSpec());
   const originalBook = structuredClone(io.getBook());
   let spec = cloneSpec(originalSpec);
+  const greetingOrigins: (number | null)[] = (originalSpec.alternate_greetings ?? []).map((_, index) => index);
   let specDirty = false;
   let pendingBook: CharacterBook | null = null;
   let fieldUpdatesThisRun = 0;
@@ -278,6 +279,7 @@ export function createCharacterHost(io: CharacterHostIO): AgentHost {
         }
         const applied = addGreeting(spec, action);
         if (!applied.result.ok) return applied.result;
+        greetingOrigins.push(null);
         spec = applied.spec;
         specDirty = true;
         greetingMutationsThisRun += 1;
@@ -343,6 +345,10 @@ export function createCharacterHost(io: CharacterHostIO): AgentHost {
           spec = applied.spec;
           specDirty = true;
           greetingMutationsThisRun += 1;
+          if (from != null && to != null) {
+            const [origin] = greetingOrigins.splice(from, 1);
+            greetingOrigins.splice(to, 0, origin);
+          }
           const dropFrom = Math.min(from ?? 0, to ?? 0);
           dropGreetingCacheFrom(dropFrom);
         }
@@ -363,13 +369,28 @@ export function createCharacterHost(io: CharacterHostIO): AgentHost {
         spec = applied.spec;
         specDirty = true;
         greetingMutationsThisRun += 1;
-        if (index != null) dropGreetingCacheFrom(index);
+        if (index != null) {
+          greetingOrigins.splice(index, 1);
+          dropGreetingCacheFrom(index);
+        }
         return applied.result;
       }
       return {
         ok: false,
         toolName: action.name,
         message: `unknown_action: ${action.name}`,
+      };
+    },
+
+    stagedReview() {
+      const proposedBook = loreHost.stagedReview()?.proposedBook ?? pendingBook ?? undefined;
+      if (!specDirty && !proposedBook) return undefined;
+      return {
+        originalSpec: cloneSpec(originalSpec),
+        proposedSpec: specDirty ? cloneSpec(spec) : undefined,
+        greetingOrigins: specDirty ? [...greetingOrigins] : undefined,
+        originalBook: structuredClone(originalBook),
+        proposedBook,
       };
     },
 
@@ -380,6 +401,7 @@ export function createCharacterHost(io: CharacterHostIO): AgentHost {
         io.onPendingReview?.({
           originalSpec: cloneSpec(originalSpec),
           proposedSpec: specDirty ? cloneSpec(spec) : undefined,
+          greetingOrigins: specDirty ? [...greetingOrigins] : undefined,
           originalBook: structuredClone(originalBook),
           proposedBook: pendingBook ? structuredClone(pendingBook) : undefined,
         });
