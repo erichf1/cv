@@ -2,7 +2,7 @@
  * Vault-local character ↔ standalone lorebook attachments.
  */
 
-import Dexie from 'dexie';
+import Dexie, { type Table } from 'dexie';
 import { v5 as uuidv5 } from 'uuid';
 import { characterDb } from '../db/CharacterDatabase';
 import type {
@@ -392,7 +392,14 @@ interface LorebookCopyResult {
 }
 
 export interface LinkedCharacter extends CharacterListItem {
+  attachment: LorebookAttachmentIdentity | null;
   lorebookSyncConflict: boolean;
+}
+
+interface CharacterDecisionSelection {
+  createdAt?: string;
+  vault?: Pick<VaultBookRevision, 'id'> & Partial<Pick<VaultBookRevision, 'createdAt' | 'updatedAt'>>;
+  attachment?: LorebookAttachmentIdentity | null;
 }
 
 export interface ResolvedLorebookAttachment {
@@ -562,12 +569,12 @@ export function matchesVaultRevision(expected: VaultBookRevision, book: VaultLor
   return expected.id === book?.id && expected.createdAt === book.createdAt && expected.updatedAt === book.updatedAt;
 }
 
-export function runLinkedLorebookTransaction<T>(operation: () => Promise<T>): Promise<T> {
+export function runLinkedLorebookTransaction<T>(operation: () => Promise<T>, additionalTables: Table[] = []): Promise<T> {
   return characterDb.transaction('rw', [
     characterDb.characters, characterDb.characterListIndex, characterDb.characterLorebookAttachments,
     characterDb.lorebooks, characterDb.lorebookListIndex, characterDb.lorebookSnapshots, characterDb.lorebookSnapshotIndex,
     characterDb.chatRuns, characterDb.chatThreads, characterDb.chatMessages,
-    characterDb.lorebookCustomContext, characterDb.characterCustomContext, characterDb.settings,
+    characterDb.lorebookCustomContext, characterDb.characterCustomContext, characterDb.settings, ...additionalTables,
   ], operation);
 }
 
@@ -987,13 +994,17 @@ export class LorebookAttachmentService {
   }
 
   async detach(characterId: string, selected?: string | EmbeddedBookReplacementDecision): Promise<CharacterLorebookAttachments> {
-    return characterDb.transaction('rw', [
-      characterDb.characters, characterDb.characterListIndex, characterDb.lorebooks, characterDb.characterLorebookAttachments,
-    ], async () => {
+    return runLinkedLorebookTransaction(async () => {
       const current = await this.getAttachments(characterId);
       if (typeof selected === 'string' && !current.lorebookIds.includes(selected)) return current;
-      if (typeof selected === 'object') await validateEmbeddedDecision(selected,
-        await characterDb.getCharacter(characterId), lorebookAttachmentIdentity(current));
+      const attachment = lorebookAttachmentIdentity(current);
+      const card = await characterDb.getCharacter(characterId);
+      const decision = typeof selected === 'object' ? selected : undefined;
+      if (decision) await validateEmbeddedDecision(decision, card, attachment);
+      if (!decision?.reconciledSource && attachment && card) {
+        const prepared = await this.prepareCharacterDecision(characterId, { createdAt: card.createdAt, attachment });
+        await this.readEmbeddedDecision(prepared.decision);
+      }
       return this.setAttachments(characterId, []);
     });
   }
@@ -1019,7 +1030,11 @@ export class LorebookAttachmentService {
     const characters = await characterDb.getCharacterListItemsLinkedToLorebook(lorebookId);
     return Promise.all(characters.map(async (character) => {
       const link = await characterDb.getCharacterLorebookAttachments(character.id);
-      return { ...character, lorebookSyncConflict: link?.synchronization?.lorebookId === lorebookId && !!link.synchronization.conflict };
+      return {
+        ...character,
+        attachment: lorebookAttachmentIdentity(link),
+        lorebookSyncConflict: link?.synchronization?.lorebookId === lorebookId && !!link.synchronization.conflict,
+      };
     }));
   }
 
@@ -1307,14 +1322,24 @@ export class LorebookAttachmentService {
     return { book, conflicts: await this.listLinkedConflictIds(id) };
   }
 
-  async prepareCharacterDecision(characterId: string, characterCreatedAt?: string) {
+  async prepareCharacterDecision(characterId: string, selection: CharacterDecisionSelection = {}) {
     return runLinkedLorebookTransaction(async () => {
-      const current = await characterDb.getCharacter(characterId);
-      if (!current || (characterCreatedAt !== undefined && current.createdAt !== characterCreatedAt)) {
-        throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
+      const initial = await this.getEmbeddedBookReplacementTarget(characterId, undefined, undefined, selection.createdAt);
+      const { attachment, attachedVault } = initial.decision;
+      if ((selection.attachment !== undefined && !sameLorebookAttachment(selection.attachment, attachment))
+        || (selection.vault && (!attachedVault || !matchesVaultRevision({
+          ...attachedVault, ...selection.vault,
+        }, initial.linked)))) {
+        throw new EmbeddedBookDecisionExpired('The linked lorebook changed. Open it again to review the current copies.');
       }
-      await this.resumeVaultCopyToCard(characterId);
-      return this.getEmbeddedBookReplacementTarget(characterId, undefined, undefined, current.createdAt);
+      if (!attachedVault) return { ...initial, conflicts: [] };
+      const { conflicts } = await this.prepareVaultSource(attachedVault.id, attachedVault);
+      const prepared = await this.getEmbeddedBookReplacementTarget(characterId, undefined, undefined, initial.card.createdAt);
+      if (!sameLorebookAttachment(attachment, prepared.decision.attachment)) {
+        throw new EmbeddedBookDecisionExpired('The lorebook attachment changed. Try again.');
+      }
+      prepared.decision.reconciledSource = true;
+      return { ...prepared, conflicts };
     });
   }
 

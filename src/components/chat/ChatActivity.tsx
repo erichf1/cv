@@ -3,6 +3,7 @@ import { Activity, X } from 'lucide-react';
 import { agentSessionService, useChatActivity } from '../../agent';
 import { chatRunIsActive, type ChatRun, type ChatRunStatus } from '../../db/chatRunTypes';
 import { useLocale } from '../../i18n';
+import { ChatEditorHandoffSuperseded } from '../../utils/chatSessionFlush';
 
 const statusText: Record<ChatRunStatus, string> = {
   queued: 'Queued',
@@ -36,8 +37,8 @@ export function ChatActivity({ onOpen, inert }: { onOpen: (row: ChatRun) => Prom
     try {
       await onOpen(row);
       setExpanded(false);
-    } catch {
-      setError(true);
+    } catch (error) {
+      if (!(error instanceof ChatEditorHandoffSuperseded)) setError(true);
     } finally {
       setOpening(false);
     }

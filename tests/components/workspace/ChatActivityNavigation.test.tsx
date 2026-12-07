@@ -66,6 +66,7 @@ beforeEach(() => {
   vi.spyOn(characterDb, 'updateSettings').mockResolvedValue(settings);
   vi.spyOn(characterDb, 'updateLastOpened').mockResolvedValue('2026-01-02');
   vi.spyOn(characterDb, 'getCharacter').mockResolvedValue(character);
+  vi.spyOn(characterDb, 'getCharacterLorebookAttachments').mockResolvedValue(undefined);
   vi.spyOn(characterDb, 'transaction').mockImplementation((...args: unknown[]) =>
     Dexie.Promise.resolve((args.at(-1) as () => Promise<unknown>)()));
   mocks.dismiss.mockClear();
@@ -277,8 +278,17 @@ it.each(['before timestamp write', 'during snapshot preparation'] as const)(
     let durable: typeof book | undefined = book;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
+    const snapshots: string[] = [];
     vi.spyOn(characterDb, 'transaction').mockImplementation((...args: unknown[]) =>
-      Dexie.Promise.resolve((args.at(-1) as () => Promise<unknown>)()));
+      Dexie.Promise.resolve((async () => {
+        const initial = snapshots.length;
+        try {
+          return await (args.at(-1) as () => Promise<unknown>)();
+        } catch (error) {
+          snapshots.length = initial;
+          throw error;
+        }
+      })()));
     vi.spyOn(characterDb, 'getLorebook').mockImplementation(async () => durable);
     vi.spyOn(characterDb, 'getCharacterIdsLinkedToLorebook').mockResolvedValue([]);
     vi.spyOn(characterDb.lorebooks, 'get').mockImplementation(() => Dexie.Promise.resolve(durable));
@@ -290,7 +300,10 @@ it.each(['before timestamp write', 'during snapshot preparation'] as const)(
       if (timing === 'during snapshot preparation') await gate;
       return { lorebookId: book.id, source: 'open', payload: { name: book.name, book: book.book, tags: [] }, payloadHash: 'hash' };
     });
-    const write = vi.spyOn(characterDb, 'createLorebookSnapshot').mockResolvedValue(null);
+    vi.spyOn(characterDb, 'createLorebookSnapshot').mockImplementation(async ({ lorebookId }) => {
+      snapshots.push(lorebookId);
+      return null;
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat activity' }));
     fireEvent.click(within(screen.getByRole('region', { name: 'Chat activity' })).getByRole('button', { name: /Other book · Agent/ }));
@@ -306,7 +319,7 @@ it.each(['before timestamp write', 'during snapshot preparation'] as const)(
     expect(screen.queryByRole('button', { name: 'Open mobile Agent' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'agent for other-book' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Chat activity' }).getAttribute('aria-expanded')).toBe('true');
-    expect(write).not.toHaveBeenCalled();
+    expect(snapshots).toEqual([]);
     expect(mocks.dismiss).not.toHaveBeenCalled();
     expect(characterDb.updateSettings).not.toHaveBeenCalled();
   },

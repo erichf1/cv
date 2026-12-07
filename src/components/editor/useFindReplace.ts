@@ -27,12 +27,13 @@ function selectionTextForFind(): string {
 }
 
 /** Open state, Ctrl/Cmd+Shift+F, and the Undo toast for a workspace's Find & Replace modal. */
-export function useFindReplace() {
+export function useFindReplace(enabled = true) {
   const [isOpen, setIsOpen] = useState(false);
   const [prefill, setPrefill] = useState<FindReplacePrefill | null>(null);
   const dismissToastRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     const handleShortcut = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== 'f') return;
@@ -46,7 +47,7 @@ export function useFindReplace() {
     // Capture phase: the editor's own Mod-f binding would otherwise also open its find bar.
     document.addEventListener('keydown', handleShortcut, true);
     return () => document.removeEventListener('keydown', handleShortcut, true);
-  }, []);
+  }, [enabled]);
 
   // Undo writes through the workspace, so its toast must not outlive it.
   useEffect(() => () => dismissToastRef.current?.(), []);

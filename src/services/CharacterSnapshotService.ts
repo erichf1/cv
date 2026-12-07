@@ -3,6 +3,7 @@
  * @module services/CharacterSnapshotService
  */
 
+import Dexie from 'dexie';
 import type {
   Character,
   CharacterBook,
@@ -255,7 +256,8 @@ class CharacterSnapshotService {
   async openWithBaseline(character: Character): Promise<Character> {
     let candidate = character;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const prepared = await this.prepareSnapshot(candidate, 'open');
+      const snapshot = this.prepareSnapshot(candidate, 'open');
+      const prepared = await (Dexie.currentTransaction ? Dexie.waitFor(snapshot) : snapshot);
       const result = await characterDb.transaction('rw',
         [characterDb.characters, characterDb.snapshots, characterDb.snapshotIndex, characterDb.storedImages], async () => {
           const live = await characterDb.getCharacter(character.id);

@@ -16,13 +16,16 @@ import { agentSessionService, type ChatWorkspaceIntent } from './agent';
 import type { ChatRun } from './db/chatRunTypes';
 import { ChatActivity } from './components/chat/ChatActivity';
 import { blockStrayFileDrop } from './utils/strayFileDrop';
+import { translateDocument } from './i18n/translateDocument';
+import { showEphemeralToast } from './utils/ephemeralToast';
+import { beginChatEditorOpen, ChatEditorHandoffSuperseded } from './utils/chatSessionFlush';
 
 function AppContent({ chatIntent, onMobileAgentOpenChange }: {
   chatIntent: (ChatWorkspaceIntent & { ownerType: ChatRun['ownerType'] }) | undefined;
   onMobileAgentOpenChange: (open: boolean) => void;
 }): React.ReactNode {
-  const { isCharacterOpen, openCharacter, closeCharacter } = useCharacterContext();
-  const { isLorebookOpen, openLorebook, closeLorebook } = useLorebookContext();
+  const { isCharacterOpen, openCharacter } = useCharacterContext();
+  const { isLorebookOpen, openLorebook } = useLorebookContext();
   const [isReady, setIsReady] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
   const [isInitialTutorial, setIsInitialTutorial] = useState(false);
@@ -46,18 +49,22 @@ function AppContent({ chatIntent, onMobileAgentOpenChange }: {
     const params = new URLSearchParams(queryString);
     const charId = params.get('char');
     const lorebookId = params.get('lorebook');
-    if (charId) {
-      closeLorebook();
-      void openCharacter(charId);
-      const newHash = hash.slice(0, queryIndex);
-      window.history.replaceState({}, document.title, window.location.pathname + newHash);
-    } else if (lorebookId) {
-      closeCharacter();
-      void openLorebook(lorebookId);
+    const open = charId ? openCharacter(charId) : lorebookId ? openLorebook(lorebookId) : undefined;
+    if (open) {
+      void open.then(opened => {
+        if (opened === false) throw new Error('Could not open character');
+      }).catch(error => {
+        if (error instanceof ChatEditorHandoffSuperseded) return;
+        showEphemeralToast({
+          type: 'error',
+          title: translateDocument(charId ? 'Could not open character' : 'Could not open lorebook'),
+          message: error instanceof Error ? translateDocument(error.message) : undefined,
+        });
+      });
       const newHash = hash.slice(0, queryIndex);
       window.history.replaceState({}, document.title, window.location.pathname + newHash);
     }
-  }, [openCharacter, openLorebook, closeCharacter, closeLorebook]);
+  }, [openCharacter, openLorebook]);
 
   const handleTutorialComplete = useCallback(() => {
     setShowTutorial(false);
@@ -96,16 +103,25 @@ function AppRoutes() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { currentCharacter, openCharacter } = useCharacterContext();
+  const characterId = currentCharacter?.id;
+  const characterCreatedAt = currentCharacter?.createdAt;
   const { currentLorebook, openLorebook } = useLorebookContext();
+  const lorebookId = currentLorebook?.id;
+  const lorebookCreatedAt = currentLorebook?.createdAt;
   const [mobileAgentOpen, setMobileAgentOpen] = useState(false);
   const [intent, setIntent] = useState<(ChatWorkspaceIntent & { ownerType: ChatRun['ownerType'] })>();
 
   const openChat = useCallback(async (run: ChatRun) => {
-    if (run.ownerType === 'character' && currentCharacter?.id !== run.ownerId) {
-      if (!await openCharacter(run.ownerId)) throw new Error('Could not open character');
-    } else if (run.ownerType === 'lorebook' && currentLorebook?.id !== run.ownerId) {
-      await openLorebook(run.ownerId);
+    const ownerCreatedAt = run.ownerBase?.createdAt;
+    const request = beginChatEditorOpen();
+    if (run.ownerType === 'character' && (characterId !== run.ownerId
+      || (ownerCreatedAt && characterCreatedAt !== ownerCreatedAt))) {
+      if (!await openCharacter(run.ownerId, { request, createdAt: ownerCreatedAt })) throw new Error('Could not open character');
+    } else if (run.ownerType === 'lorebook' && (lorebookId !== run.ownerId
+      || (ownerCreatedAt && lorebookCreatedAt !== ownerCreatedAt))) {
+      await openLorebook(run.ownerId, { request, createdAt: ownerCreatedAt });
     }
+    request.assertCurrent();
     setIntent({
       ownerType: run.ownerType,
       ownerId: run.ownerId,
@@ -116,7 +132,7 @@ function AppRoutes() {
       },
     });
     if (pathname !== '/') await navigate('/');
-  }, [currentCharacter?.id, currentLorebook?.id, navigate, openCharacter, openLorebook, pathname]);
+  }, [characterId, characterCreatedAt, lorebookId, lorebookCreatedAt, navigate, openCharacter, openLorebook, pathname]);
 
   return (
     <>

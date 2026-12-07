@@ -62,6 +62,7 @@ beforeEach(() => {
   vi.spyOn(characterDb, 'updateSettings').mockResolvedValue(settings);
   vi.spyOn(characterDb, 'updateLastOpened').mockResolvedValue('2026-01-02');
   vi.spyOn(characterDb, 'getCharacter').mockResolvedValue(character);
+  vi.spyOn(characterDb, 'getCharacterLorebookAttachments').mockResolvedValue(undefined);
   vi.spyOn(characterDb, 'transaction').mockImplementation((...args: unknown[]) =>
     Dexie.Promise.resolve((args.at(-1) as () => Promise<unknown>)()));
   mocks.dismiss.mockClear();

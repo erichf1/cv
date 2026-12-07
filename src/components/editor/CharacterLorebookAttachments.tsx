@@ -15,6 +15,7 @@ import {
   cloneBookForEmbed,
   EmbeddedBookDecisionExpired,
   lorebookAttachmentService,
+  runLinkedLorebookTransaction,
   type EmbeddedBookReplacementDecision,
   type EmbeddedDraftBase,
   type ResolvedLorebookAttachment,
@@ -24,6 +25,8 @@ import { flushLorebookDraft } from './lorebook/draftFlush';
 import { FieldInfoTip } from './lorebook/FieldInfoTip';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { beginChatEditorOpen, ChatEditorHandoffSuperseded } from '../../utils/chatSessionFlush';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import type { LorebookAttachmentControls } from './lorebook/types';
 import { useLocale } from '../../i18n';
 
@@ -221,11 +224,6 @@ export function LorebookAttachmentProvider({
     await flushPendingSaves();
   }, [flushPendingSaves]);
 
-  const flushEmbeddedDraft = useCallback(async () => {
-    await flushEditorSaves();
-    await lorebookAttachmentService.resumeVaultCopyToCard(characterId);
-  }, [characterId, flushEditorSaves]);
-
   const runRetriableOperation = useCallback(async function run<T>(
     title: string, operation: () => Promise<T>, onSuccess?: (result: T) => Promise<void>,
   ): Promise<void> {
@@ -234,7 +232,7 @@ export function LorebookAttachmentProvider({
     try {
       result = await operation();
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || error instanceof ChatEditorHandoffSuperseded) return;
       if (error instanceof EmbeddedBookDecisionExpired) {
         showEphemeralToast({ type: 'error', title: t(title), message: t(error.message) });
         await Promise.allSettled([reload(), refreshLorebooks()]);
@@ -333,25 +331,29 @@ export function LorebookAttachmentProvider({
     const selected = attached?.attachment;
     if (!selected || busy) return;
     setBusy(true);
+    let expected: EmbeddedBookReplacementDecision | undefined;
     try {
-      await flushEmbeddedDraft();
-      if (!mountedRef.current) return;
-      const { decision } = await lorebookAttachmentService.getEmbeddedBookReplacementTarget(
-        characterId, selected, undefined, currentCharacter?.createdAt,
-      );
       await runRetriableOperation('Could not detach lorebook', async () => {
-        await lorebookAttachmentService.detach(characterId, decision);
+        await flushEditorSaves();
+        if (!mountedRef.current) return;
+        const conflicts = await runLinkedLorebookTransaction(async () => {
+          if (expected) await lorebookAttachmentService.readEmbeddedDecision(expected);
+          else ({ decision: expected } = await lorebookAttachmentService.getEmbeddedBookReplacementTarget(
+            characterId, selected, undefined, currentCharacter?.createdAt,
+          ));
+          const prepared = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
+            createdAt: expected.createdAt, attachment: selected,
+          });
+          await lorebookAttachmentService.detach(characterId, prepared.decision);
+          return prepared.conflicts;
+        });
+        showLinkedLorebookConflicts(conflicts, t);
         await Promise.allSettled([reload()]);
       });
-    } catch (error) {
-      showEphemeralToast({ type: 'error', title: t('Could not detach lorebook'), message: error instanceof Error ? t(error.message) : undefined });
-      if (error instanceof EmbeddedBookDecisionExpired && mountedRef.current) {
-        await reload().catch(err => console.error('Could not refresh the attached lorebook:', err));
-      }
     } finally {
       if (mountedRef.current) setBusy(false);
     }
-  }, [attached, busy, characterId, currentCharacter?.createdAt, flushEmbeddedDraft, reload, runRetriableOperation, t]);
+  }, [attached, busy, characterId, currentCharacter?.createdAt, flushEditorSaves, reload, runRetriableOperation, t]);
 
   const pushEmbeddedAndOpen = useCallback(
     async (lorebookId: string) => {
@@ -361,6 +363,7 @@ export function LorebookAttachmentProvider({
       const selected = attached.attachment;
       let decision: EmbeddedBookReplacementDecision | undefined;
       await runRetriableOperation('Could not open vault lorebook', async () => {
+        const request = beginChatEditorOpen();
         if (!decision) {
           await flushEditorSaves();
           if (!mountedRef.current) return;
@@ -368,7 +371,7 @@ export function LorebookAttachmentProvider({
             characterId, selected, lorebookId, currentCharacter?.createdAt,
           ));
         }
-        if (mountedRef.current) await openLorebook(lorebookId, { linkedDecision: decision, reconcile: true });
+        if (mountedRef.current) await openLorebook(lorebookId, { linkedDecision: decision, reconcile: true, request });
       });
     },
     [attached?.attachment, characterId, currentCharacter?.createdAt, flushEditorSaves, openLorebook, runRetriableOperation],
@@ -416,11 +419,11 @@ export function LorebookAttachmentProvider({
 
     setBusy(true);
     try {
-      await flushEmbeddedDraft();
+      await flushEditorSaves();
       if (!mountedRef.current) return;
-      const { book, decision } = await lorebookAttachmentService.getEmbeddedBookReplacementTarget(
-        characterId, attached?.attachment ?? null, undefined, currentCharacter?.createdAt,
-      );
+      const { book, decision } = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
+        createdAt: currentCharacter?.createdAt, attachment: attached?.attachment ?? null,
+      });
       if (!mountedRef.current) return;
       if (!sameLorebookAttachment(attached?.attachment ?? null, decision.attachment)) {
         throw new EmbeddedBookDecisionExpired('The lorebook attachment changed. Try again.');
@@ -450,7 +453,7 @@ export function LorebookAttachmentProvider({
     busy,
     attached,
     pushEmbeddedAndOpen,
-    flushEmbeddedDraft,
+    flushEditorSaves,
     createAndOpenLinkedLorebook,
     characterId,
     currentCharacter?.createdAt,

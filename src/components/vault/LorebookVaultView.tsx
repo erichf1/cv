@@ -18,9 +18,10 @@ import { useCharacterContext, useLorebookContext } from '../../context';
 import {
   EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision, type VaultBookRevision,
 } from '../../services/LorebookAttachmentService';
-import { releaseChatEditors } from '../../utils/chatSessionFlush';
+import { beginChatEditorOpen, ChatEditorHandoffSuperseded, releaseChatEditors } from '../../utils/chatSessionFlush';
 import { captureListLorebook, prepareVaultDeletion, type VaultDeletionDecision } from '../../hooks/useLorebook';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useLocale } from '../../i18n';
 
@@ -153,16 +154,12 @@ export function LorebookVaultView({
     return result;
   }, [linksByBook, charactersById]);
 
-  const handleOpen = async (id: string) => {
-    // openLorebook drops any open character payload (exclusive workspace)
-    await openLorebook(id);
-  };
-
   const runOperation = async (title: string, operation: () => Promise<void>) => {
     setFailedOperation(null);
     try {
       await operation();
     } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
       const message = error instanceof Error ? t(error.message) : t('Please try again.');
       showEphemeralToast({ type: 'error', title: t(title), message });
       if (!(error instanceof EmbeddedBookDecisionExpired)) {
@@ -171,26 +168,40 @@ export function LorebookVaultView({
     }
   };
 
+  const handleOpen = ({ id, createdAt, updatedAt }: LorebookListItem) => {
+    let selectedCreatedAt = createdAt;
+    return runOperation('Could not open lorebook', async () => {
+      const request = beginChatEditorOpen();
+      // Older list rows have only a saved revision. Resolve their incarnation once for Retry.
+      selectedCreatedAt ??= (await lorebookAttachmentService.readVaultDecision(id, { updatedAt })).createdAt;
+      await openLorebook(id, { createdAt: selectedCreatedAt, request });
+    });
+  };
+
   const reviewLinkedCopies = (id: string, linkedDecision: EmbeddedBookReplacementDecision) =>
     runOperation('Could not open linked lorebook', async () => {
+      const request = beginChatEditorOpen();
       await releaseChatEditors();
-      await openLorebook(id, { linkedDecision });
+      await openLorebook(id, { linkedDecision, request });
     });
 
   const openLinkedCharacter = (book: LorebookListItem, characterId: string) => {
+    const selected = charactersById.get(characterId);
     let expected: EmbeddedBookReplacementDecision | undefined;
     return runOperation('Could not open linked character', async () => {
+      const request = beginChatEditorOpen();
+      if (!selected) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
+      await releaseChatEditors();
+      request.assertCurrent();
       if (!expected) {
-        const vault = await captureListLorebook(book.id, book.createdAt);
-        const selected = charactersById.get(characterId);
-        const { decision } = await lorebookAttachmentService.prepareCharacterDecision(characterId, selected?.createdAt);
-        if (decision.attachment?.lorebookId !== vault.id || decision.attachedVault?.createdAt !== vault.createdAt
-          || decision.attachedVault.updatedAt !== vault.updatedAt) {
-          throw new EmbeddedBookDecisionExpired('The linked lorebook changed. Try again.');
-        }
+        const { decision, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
+          createdAt: selected.createdAt,
+          vault: { id: book.id, ...(book.createdAt ? { createdAt: book.createdAt } : { updatedAt: book.updatedAt }) },
+        });
         expected = decision;
+        showLinkedLorebookConflicts(conflicts, t);
       }
-      await openCharacter(characterId, expected);
+      await openCharacter(characterId, { linkedDecision: expected, request });
     });
   };
 
@@ -292,7 +303,7 @@ export function LorebookVaultView({
             >
               <button
                 type="button"
-                onClick={() => void handleOpen(item.id)}
+                onClick={() => void handleOpen(item)}
                 className="min-w-0 flex-1 text-left"
               >
                 <div className="mb-2 flex items-start gap-3">

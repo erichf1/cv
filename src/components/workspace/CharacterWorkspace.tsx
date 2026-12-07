@@ -16,7 +16,7 @@ import { formatDownloadFilename } from '../../utils/downloadFilename';
 import { isImeComposing } from '../../utils/imeComposing';
 import { generateThumbnail } from '../../utils/thumbnail';
 import { SectionEditor } from '../editor/SectionEditor';
-import { completeChatEditorHandoff, registerChatEditor } from '../../utils/chatSessionFlush';
+import { ChatEditorHandoffSuperseded, completeChatEditorHandoff, registerChatEditor } from '../../utils/chatSessionFlush';
 import { flushLorebookDraft } from '../editor/lorebook/draftFlush';
 import { ContextPanel } from '../ai/ContextPanel';
 import { AIChatPanel } from '../ai/AIChatPanel';
@@ -39,6 +39,7 @@ import { checkCardForExport, type ExportCheckFinding } from '../../services/expo
 import { translateDocument } from '../../i18n/translateDocument';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import {
   ArrowLeft,
   Check,
@@ -545,27 +546,23 @@ function CharacterHeader({
 
   const handleExport = async (format: ExportFormat, confirmation?: NonNullable<typeof exportCheck>) => {
     try {
-      if (!confirmation) {
-        flushLorebookDraft();
-        await flushPendingSaves();
-      }
-      const prepared = confirmation
-        ? await lorebookAttachmentService.readEmbeddedDecision(confirmation.decision)
-        : await lorebookAttachmentService.prepareCharacterDecision(currentCharacter.id, currentCharacter.createdAt);
-      const character = prepared.card;
+      flushLorebookDraft();
+      await flushPendingSaves();
+      const { card: character, decision, conflicts } = confirmation
+        ? { ...(await lorebookAttachmentService.readEmbeddedDecision(confirmation.decision)), decision: confirmation.decision, conflicts: [] }
+        : await lorebookAttachmentService.prepareCharacterDecision(currentCharacter.id, { createdAt: currentCharacter.createdAt });
+      showLinkedLorebookConflicts(conflicts, t);
       if (confirmation && character.updatedAt !== confirmation.updatedAt) {
         throw new EmbeddedBookDecisionExpired('The character changed. Check it again before exporting.');
       }
-      if (!confirmation && checkBeforeExport && 'decision' in prepared) {
+      if (!confirmation && checkBeforeExport) {
         const findings = checkCardForExport(character.data.spec, character.data.characterBook, translateDocument);
         if (findings.length > 0) {
-          setExportCheck({ format, name: character.name, findings, decision: prepared.decision, updatedAt: character.updatedAt });
+          setExportCheck({ format, name: character.name, findings, decision, updatedAt: character.updatedAt });
           return;
         }
       }
-      const result = format === 'png'
-        ? await characterExportService.exportAsPNG(character)
-        : await characterExportService.exportAsJSON(character);
+      const result = await characterExportService.exportPreparedCard(format, character, decision);
       if (!result.success || !result.blob) throw new Error(result.error || 'Failed to export character.');
       const filename = result.filename || formatDownloadFilename(character.name, `.${format}`, 'character');
       downloadBlob(result.blob, filename);
@@ -1247,6 +1244,7 @@ function CharacterWorkspaceInner({
         if (workspaceRef.current?.dataset.characterWorkspace === closingId) closeCharacter();
       });
     } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
       if (error instanceof EmbeddedDraftConflict) {
         setActiveSection('lorebook');
         return;

@@ -715,8 +715,9 @@ function LorebookEditorInner({
     persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
   }, [entries, bookName, bookDescription, buildUpdatedLorebook, persistLorebook]);
 
+  const canExport = entries.length > 0 || !!(vaultDraft && onExport);
   const handleExport = useCallback(() => {
-    if (entries.length === 0) return;
+    if (!canExport) return;
     if (onExport) {
       void onExport();
       return;
@@ -726,7 +727,7 @@ function LorebookEditorInner({
     const blob = new Blob([JSON.stringify(exportData)], { type: 'application/json' });
     const name = bookName.trim() ? bookName : `${characterName || 'character'}'s Lorebook`;
     downloadBlob(blob, formatDownloadFilename(name, '.json', 'lorebook'));
-  }, [draftLorebook, bookName, characterName, entries.length, onExport]);
+  }, [draftLorebook, bookName, characterName, canExport, onExport]);
 
   const usageColorClass =
     contextSummary.status === 'good'
@@ -1074,7 +1075,7 @@ function LorebookEditorInner({
             <button
               type="button"
               onClick={handleExport}
-              disabled={entries.length === 0}
+              disabled={!canExport}
               className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-2 text-sm font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 touch-manipulation"
               title={t('Export lorebook to JSON file')}
             >

@@ -30,7 +30,7 @@ import { ChatModeSwitch } from '../ai/ChatModeSwitch';
 import { usePersistedPanelWidth } from '../ai/hooks/usePersistedPanelWidth';
 import { LinkedCharactersMenu } from './LinkedCharactersMenu';
 import { characterDb } from '../../db';
-import { completeChatEditorHandoff, registerChatEditor } from '../../utils/chatSessionFlush';
+import { beginChatEditorOpen, ChatEditorHandoffSuperseded, completeChatEditorHandoff, registerChatEditor } from '../../utils/chatSessionFlush';
 import { flushLorebookDraft } from '../editor/lorebook/draftFlush';
 import type { VaultKeyDraft } from '../editor/lorebook/types';
 import { estimateEntryTokens } from '../editor/lorebook/utils';
@@ -66,12 +66,14 @@ import {
   captureVaultRevision, EmbeddedBookDecisionExpired, lorebookAttachmentService, runLinkedLorebookTransaction,
   sameVaultBookRevision, validateVaultSource, VaultBookChanged,
   type DeferredLorebookCopy, type EmbeddedBookReplacementDecision, type VaultBookEdit, type VaultBookRevision,
+  type LinkedCharacter,
 } from '../../services/LorebookAttachmentService';
 import { diffEmbeddedBook, EntryConfirmationExpired } from '../../services/embeddedBookEdits';
 import { lorebookService } from '../../services/LorebookService';
 import { lorebookSnapshotService, type VaultBookReplacementDecision } from '../../services/LorebookSnapshotService';
 import { downloadBlob } from '../../utils/downloadBlob';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import { useLocale } from '../../i18n';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 
@@ -85,6 +87,7 @@ const HEADER_ACTION_CLASS =
 const REQUIRED_FIND_TARGETS = ['book:name'];
 
 type RetriableBookEdit = Exclude<VaultBookEdit, { keys: unknown }>;
+type LinkedCharacterSelection = Pick<LinkedCharacter, 'id' | 'createdAt' | 'attachment'>;
 
 interface RetainedBookWrite {
   edit: RetriableBookEdit;
@@ -128,13 +131,20 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [replaceAttempt, setReplaceAttempt] = useState<{ decision: VaultBookReplacementDecision; error?: string } | null>(null);
+  const replacingDecisionRef = useRef<VaultBookReplacementDecision | null>(null);
+  const replacementCommitsRef = useRef(new Map<VaultBookReplacementDecision, Promise<void>>());
   const pendingReplacementRef = useRef(pendingReplacement);
   pendingReplacementRef.current = pendingReplacement;
   const activeReplaceAttempt = replaceAttempt?.decision === pendingReplacement ? replaceAttempt : null;
   const isReplacingFromEmbedded = !!activeReplaceAttempt && activeReplaceAttempt.error === undefined;
   const [linkedOpenFailure, setLinkedOpenFailure] = useState<{
-    characterId: string; decision: EmbeddedBookReplacementDecision; message: string;
+    owner: Pick<VaultLorebook, 'id' | 'createdAt'>;
+    selection: LinkedCharacterSelection;
+    decision?: EmbeddedBookReplacementDecision;
+    message: string;
   } | null>(null);
+  const activeLinkedOpenFailure = linkedOpenFailure && linkedOpenFailure.owner.id === currentLorebook?.id
+    && linkedOpenFailure.owner.createdAt === currentLorebook.createdAt ? linkedOpenFailure : null;
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [keyReview, setKeyReview] = useState<VaultKeyDraft[]>([]);
   const keyReviewRef = useRef(keyReview);
@@ -159,7 +169,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   }, [isMobileAgentOpen, onMobileAgentOpenChange]);
 
   const agentRunning = useAgentActivity('lorebook', currentLorebook?.id);
-  const findReplace = useFindReplace();
+  const findReplace = useFindReplace(!isReplacingFromEmbedded);
   const [lorebookFocusEntry, setLorebookFocusEntry] = useState<{ id: number; nonce: number; focusEditor?: boolean } | null>(
     null,
   );
@@ -516,8 +526,19 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
     updateBodyConflicts(bodyConflictsRef.current.filter(candidate => candidate !== conflict));
   }, [updateBodyConflicts]);
 
+  const waitForReplacementCommit = useCallback(async ({ id, createdAt }: Pick<VaultBookRevision, 'id' | 'createdAt'>) => {
+    for (;;) {
+      const current = [...replacementCommitsRef.current].find(([{ vault }]) => vault.id === id && vault.createdAt === createdAt);
+      if (!current) return;
+      await current[1];
+    }
+  }, []);
+
   const handleVaultBookEdit = useCallback(async (edit: VaultBookEdit, drafts?: VaultKeyDraft[]) => {
     try {
+      if (replacementCommitsRef.current.size) {
+        await waitForReplacementCommit('keys' in edit ? edit.keys[0].revision : edit.revision);
+      }
       if ('label' in edit || ('change' in edit && !edit.change.generatedKeys)) {
         return await saveRetriableEdit(edit);
       }
@@ -533,7 +554,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         showSaveError(error);
       }
     }
-  }, [saveRetriableEdit, saveBookEdit, showSaveError, updateBodyConflicts, updateKeyReview]);
+  }, [saveRetriableEdit, saveBookEdit, showSaveError, updateBodyConflicts, updateKeyReview, waitForReplacementCommit]);
 
   const getAgentBook = useCallback((): CharacterBook => {
     return currentLorebookRef.current?.book ?? createEmptyCharacterBook();
@@ -607,13 +628,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   }, [isCurrentVault, localDraftError, saveTitleDraft]);
 
   const reportLinkedConflicts = useCallback((conflicts: readonly string[]) => {
-    if (!conflicts.length) return;
-    showEphemeralToast({
-      type: 'info',
-      title: t('Linked lorebook sync is pending'),
-      message: t('One or more linked characters have different embedded lorebooks. Their edits were preserved.'),
-      durationMs: 6000,
-    });
+    showLinkedLorebookConflicts(conflicts, t);
   }, [t]);
 
   const withPreparedVault = useCallback(async <T,>(operation: (book: VaultLorebook) => T | Promise<T>) => {
@@ -690,8 +705,11 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   }, [localDraftError]);
   const handleExportLorebook = useCallback(async () => {
     try {
-      const prepared = await withPreparedVault(book => lorebookService.exportToSTBlob(book));
-      if (prepared) downloadBlob(prepared.value.blob, prepared.value.filename);
+      const prepared = await withPreparedVault(book =>
+        book.book.entries.length ? lorebookService.exportToSTBlob(book) : null);
+      if (!prepared) return;
+      if (!prepared.value) throw new Error('This lorebook has no entries to export.');
+      downloadBlob(prepared.value.blob, prepared.value.filename);
     } catch (error) {
       showEphemeralToast({
         type: 'error',
@@ -702,13 +720,20 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   }, [t, withPreparedVault]);
   const handleReplaceFromEmbedded = useCallback(async () => {
     const decision = pendingReplacement;
-    if (!decision || decision.vault.id !== lorebookId || isReplacingFromEmbedded) return;
+    if (!decision || decision.vault.id !== lorebookId || replacingDecisionRef.current === decision) return;
     const attempt = { decision };
+    replacingDecisionRef.current = decision;
     setReplaceAttempt(attempt);
+    let releaseCommit: (() => void) | undefined;
     try {
       const saved = await flushLocalLorebook();
       if (pendingReplacementRef.current !== decision) return;
       if (!saved) throw new EmbeddedBookDecisionExpired('The vault lorebook changed. Try again.');
+      // Keep late editor callbacks out of the committing revision. Earlier writes must settle first.
+      replacementCommitsRef.current.set(decision, new Promise<void>(resolve => { releaseCommit = resolve; }));
+      await vaultSaveQueue.current;
+      const retained = localDraftError(decision.vault);
+      if (retained) throw retained;
       await validateVaultSource(decision.vault, saved);
       const { conflicts } = await lorebookSnapshotService.replaceEmbeddedInVault(decision);
       dismissReplacement(decision);
@@ -724,9 +749,12 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         message: error instanceof Error ? t(error.message) : t('Could not copy the lorebook.'),
       });
     } finally {
+      replacementCommitsRef.current.delete(decision);
+      releaseCommit?.();
+      if (replacingDecisionRef.current === decision) replacingDecisionRef.current = null;
       setReplaceAttempt(current => current === attempt ? null : current);
     }
-  }, [dismissReplacement, flushLocalLorebook, isReplacingFromEmbedded, localDraftError, lorebookId,
+  }, [dismissReplacement, flushLocalLorebook, localDraftError, lorebookId,
     pendingReplacement, reportLinkedConflicts, t]);
 
   useEffect(() => {
@@ -737,7 +765,10 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
       await flushPendingLorebook();
       if (hasUnresolvedDrafts(lorebookId)) throw new Error('Review the unsaved lorebook edits before continuing.');
     };
-    const unregister = registerChatEditor('lorebook', lorebookId, flushEditor, () => workspaceRef.current);
+    const flushLocalEditor = async () => {
+      if (!released && currentLorebookIdRef.current === lorebookId) await flushLocalLorebook();
+    };
+    const unregister = registerChatEditor('lorebook', lorebookId, flushEditor, () => workspaceRef.current, flushLocalEditor);
     return () => {
       released = true;
       if (currentLorebookIdRef.current === lorebookId) void flushLocalLorebook().catch(console.error);
@@ -785,6 +816,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
       const { vault: selected, book: previousBook } = before;
       const replacement = after.book;
       try {
+        await waitForReplacementCommit(selected);
         const applied = await withPreparedVault(async latest => {
           await validateVaultSource(selected, latest, true);
           if (!sameFindReplaceCard({ book: latest.book }, before)) return;
@@ -795,6 +827,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         if (!saved) return false;
         showReplacedToast(summary, async () => {
           try {
+            await waitForReplacementCommit(saved);
             const undone = await withPreparedVault(async current => {
               await validateVaultSource(captureVaultRevision(saved), current, true);
               return saveFindReplaceBook(current, previousBook, invertBodyChanges(previousBook, bodyChanges));
@@ -812,7 +845,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         return false;
       }
     },
-    [saveFindReplaceBook, showReplacedToast, showSaveError, withPreparedVault],
+    [saveFindReplaceBook, showReplacedToast, showSaveError, waitForReplacementCommit, withPreparedVault],
   );
 
   const openFindReplaceTarget = useCallback((targetId: string) => {
@@ -827,38 +860,46 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         if (currentLorebookIdRef.current === closingId) closeLorebook();
       });
     } catch (error) {
-      if (!hasUnresolvedDrafts(id)) showSaveError(error);
+      if (!(error instanceof ChatEditorHandoffSuperseded) && !hasUnresolvedDrafts(id)) showSaveError(error);
     }
   }, [closeLorebook, hasUnresolvedDrafts, showSaveError]);
 
   const handleOpenLinkedCharacter = useCallback(
-    async (characterId: string, expected?: EmbeddedBookReplacementDecision) => {
-      const id = currentLorebookIdRef.current;
+    async (selection: LinkedCharacterSelection, expected?: EmbeddedBookReplacementDecision) => {
+      const owner = currentLorebookRef.current;
+      if (!owner) return;
+      const request = beginChatEditorOpen();
       setLinkedOpenFailure(null);
       let decision = expected;
       try {
         if (!decision) {
           const prepared = await withPreparedVault(async vault => {
-            const { decision: linked } = await lorebookAttachmentService.prepareCharacterDecision(characterId);
-            if (linked.attachment?.lorebookId !== vault.id || linked.attachedVault?.createdAt !== vault.createdAt
-              || linked.attachedVault.updatedAt !== vault.updatedAt) {
-              throw new EmbeddedBookDecisionExpired('The linked lorebook changed. Open it again to review the current copies.');
-            }
+            request.assertCurrent();
+            const { decision: linked } = await lorebookAttachmentService.prepareCharacterDecision(selection.id, {
+              ...selection, vault: captureVaultRevision(vault),
+            });
+            request.assertCurrent();
             return linked;
           });
           if (!prepared) return;
           decision = prepared.value;
         }
-        await openCharacter(characterId, decision);
+        if (isCurrentVault(owner)) await openCharacter(selection.id, { linkedDecision: decision, request });
       } catch (error) {
-        if (decision && !(error instanceof EmbeddedBookDecisionExpired)) {
-          setLinkedOpenFailure({ characterId, decision, message: error instanceof Error ? error.message : 'Please try again.' });
-        } else if (!hasUnresolvedDrafts(id)) {
+        if (error instanceof ChatEditorHandoffSuperseded || !isCurrentVault(owner) || hasUnresolvedDrafts(owner.id)) return;
+        if (!(error instanceof EmbeddedBookDecisionExpired)) {
+          setLinkedOpenFailure({
+            owner: { id: owner.id, createdAt: owner.createdAt },
+            selection,
+            decision,
+            message: error instanceof Error ? error.message : 'Please try again.',
+          });
+        } else {
           showSaveError(error);
         }
       }
     },
-    [hasUnresolvedDrafts, openCharacter, showSaveError, withPreparedVault],
+    [hasUnresolvedDrafts, isCurrentVault, openCharacter, showSaveError, withPreparedVault],
   );
 
   const toggleChat = () => setIsChatOpen((open) => !open);
@@ -899,7 +940,9 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
               <input
                 type="text"
                 value={titleDraft}
+                disabled={isReplacingFromEmbedded}
                 onChange={(e) => {
+                  if (replacingDecisionRef.current && replacingDecisionRef.current === pendingReplacementRef.current) return;
                   if (!titleDirtyRef.current) titleBaseRef.current = currentLorebook;
                   titleDirtyRef.current = true;
                   titleDraftRef.current = e.target.value;
@@ -930,7 +973,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1 md:gap-2">
+        <div inert={isReplacingFromEmbedded} className="flex shrink-0 items-center gap-0.5 sm:gap-1 md:gap-2">
           {isMobile ? (
             <button
               type="button"
@@ -998,8 +1041,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
           <button
             type="button"
             onClick={() => void handleExportLorebook()}
-            disabled={entryCount === 0}
-            className={`${HEADER_ACTION_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
+            className={HEADER_ACTION_CLASS}
             title={t('Export SillyTavern JSON')}
           >
             <Download className="w-4 h-4" />
@@ -1063,13 +1105,15 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         </div>
       )}
       <ConfirmDialog
-        open={linkedOpenFailure !== null}
+        open={activeLinkedOpenFailure !== null}
         title={t('Could not open linked character')}
-        message={linkedOpenFailure?.message ?? ''}
+        message={activeLinkedOpenFailure?.message ?? ''}
         confirmLabel={t('Retry')}
         cancelLabel={t('Discard')}
         onConfirm={() => {
-          if (linkedOpenFailure) void handleOpenLinkedCharacter(linkedOpenFailure.characterId, linkedOpenFailure.decision);
+          if (activeLinkedOpenFailure) {
+            void handleOpenLinkedCharacter(activeLinkedOpenFailure.selection, activeLinkedOpenFailure.decision);
+          }
         }}
         onCancel={() => setLinkedOpenFailure(null)}
       />
@@ -1084,7 +1128,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
       )}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <main inert={isReplacingFromEmbedded} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <LorebookEditor
             lorebook={currentLorebook.book}
             vaultDraft={{ revision: currentLorebook, onSave: handleVaultBookEdit, bodyConflicts, dismissBodyConflict }}

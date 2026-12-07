@@ -564,6 +564,8 @@ export const workspaceMessages = {
   "Could not replace vault lorebook": "보관함 로어북을 교체하지 못했습니다",
   "Could not save lorebook": "로어북을 저장하지 못했습니다",
   "Could not export lorebook": "로어북을 내보내지 못했습니다",
+  "This lorebook has no entries to export.": "이 로어북에는 내보낼 항목이 없습니다.",
+  "Could not open lorebook": "로어북을 열지 못했습니다",
   "Could not recover linked lorebook changes. Retry export to try again.": "연결된 로어북 변경 사항을 복구하지 못했습니다. 다시 내보내 주세요.",
   "Could not open linked lorebook": "연결된 로어북을 열지 못했습니다",
   "Failed to copy lorebook": "로어북을 복제하지 못했습니다",

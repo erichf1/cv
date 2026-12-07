@@ -15,7 +15,8 @@ import { LorebookVaultView } from './LorebookVaultView';
 import { CharacterSettingsPanel } from '../settings/CharacterSettingsPanel';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
 import { useLocale } from '../../i18n';
-import { releaseChatEditors } from '../../utils/chatSessionFlush';
+import { ChatEditorHandoffSuperseded, releaseChatEditors } from '../../utils/chatSessionFlush';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import {
   EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision,
 } from '../../services/LorebookAttachmentService';
@@ -43,8 +44,22 @@ export function CharacterSelectionView({
     useLorebookContext();
 
   const handleOpenCharacter = async (id: string) => {
-    // openCharacter drops any open lorebook payload (exclusive workspace)
-    await openCharacter(id);
+    const selected = characterListItems.find(item => item.id === id);
+    if (!selected) return;
+    const open = async () => {
+      try {
+        if (await openCharacter(id, { createdAt: selected.createdAt })) return;
+        showEphemeralToast({ type: 'error', title: t('Could not open character'),
+          action: { label: t('Retry'), onClick: () => void open() } });
+      } catch (error) {
+        if (error instanceof ChatEditorHandoffSuperseded) return;
+        showEphemeralToast({
+          type: 'error', title: t('Could not open character'),
+          message: error instanceof Error ? t(error.message) : undefined,
+        });
+      }
+    };
+    await open();
   };
 
   const [vaultTab, setVaultTab] = useState<VaultTab>(() => {
@@ -131,7 +146,10 @@ export function CharacterSelectionView({
     confirmBusyRef.current = true;
     try {
       await releaseChatEditors();
-      const { decision, card } = await lorebookAttachmentService.prepareCharacterDecision(id, selected.createdAt);
+      const { decision, card, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(id, {
+        createdAt: selected.createdAt,
+      });
+      showLinkedLorebookConflicts(conflicts, t);
       setCopyConfirm({ id, name: card.name, updatedAt: card.updatedAt, decision });
     } catch (error) {
       showEphemeralToast({ type: 'error', title: t('Failed to copy character'),
@@ -145,6 +163,7 @@ export function CharacterSelectionView({
     if (!copyConfirm || confirmBusyRef.current) return;
     confirmBusyRef.current = true;
     try {
+      await releaseChatEditors();
       await duplicateCharacter(copyConfirm.id, `${copyConfirm.name} (Copy)`, copyConfirm.decision, copyConfirm.updatedAt);
       setCopyConfirm(null);
     } catch (error) {
@@ -382,7 +401,10 @@ export function CharacterSelectionView({
               onOpen={(id) => void handleOpenCharacter(id)}
               onDuplicate={(id) => void prepareCopy(id)}
               onDelete={(id, name) => setDeleteConfirm({ id, name })}
-              onExport={(id, format) => io.handleCardExport(id, format)}
+              onExport={async (id, format) => {
+                const selected = characterListItems.find(item => item.id === id);
+                if (selected) await io.handleCardExport(id, format, selected.createdAt);
+              }}
               onTagClick={library.setSearchQuery}
               onToggleFavorite={(id, favorite) => void setCharacterFavorite(id, favorite).catch(() => undefined)}
               exportingCardId={io.exportingCardId}

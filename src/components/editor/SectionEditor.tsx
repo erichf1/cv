@@ -25,12 +25,13 @@ import type { ToolbarActionConfig } from '../../editor/extensions';
 import { estimateTokens } from '../../services/AIService';
 import {
   captureEmbeddedDraftBase, EmbeddedBookDecisionExpired, EmbeddedDraftConflict, lorebookAttachmentService, mergeLorebookEntries,
-  type EmbeddedDraftBase,
+  runLinkedLorebookTransaction, type EmbeddedDraftBase,
 } from '../../services/LorebookAttachmentService';
 import { EntryConfirmationExpired } from '../../services/embeddedBookEdits';
 import { isImeComposing } from '../../utils/imeComposing';
 import { formatBytes, measureCreatorNotes } from '../../utils/creatorNotesSize';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import { json } from '@codemirror/lang-json';
 import type { Extension } from '@codemirror/state';
 import { useLocale } from '../../i18n';
@@ -360,11 +361,17 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     try {
       flushLorebookDraft();
       const saved = await flushPendingSaves();
-      const book = saved?.data.characterBook;
-      if (!saved || !book?.entries.length) return;
-      const name = book.name?.trim() || `${saved.name}'s Lorebook`;
-      const blob = new Blob([JSON.stringify(convertToSTLorebook(book))], { type: 'application/json' });
-      downloadBlob(blob, formatDownloadFilename(name, '.json', 'lorebook'));
+      if (!saved) return;
+      const result = await runLinkedLorebookTransaction(async () => {
+        const { book, name, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(saved.id, { createdAt: saved.createdAt });
+        const download = book?.entries.length ? {
+          blob: new Blob([JSON.stringify(convertToSTLorebook(book))], { type: 'application/json' }),
+          filename: formatDownloadFilename(book.name?.trim() || `${name}'s Lorebook`, '.json', 'lorebook'),
+        } : null;
+        return { download, conflicts };
+      });
+      showLinkedLorebookConflicts(result.conflicts, t);
+      if (result.download) downloadBlob(result.download.blob, result.download.filename);
     } catch (error) {
       showEphemeralToast({
         type: 'error', title: t('Could not export lorebook'),
@@ -652,10 +659,11 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
         if (latest?.id !== currentCharacter.id || latest.createdAt !== currentCharacter.createdAt) {
           throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
         }
-        const { book, decision } = await lorebookAttachmentService.prepareCharacterDecision(latest.id, latest.createdAt);
+        const { book, decision, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(latest.id, { createdAt: latest.createdAt });
         if (!book || decision.createdAt !== currentCharacter.createdAt) {
           throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
         }
+        showLinkedLorebookConflicts(conflicts, t);
         return { characterId: latest.id, revision: decision, book, attachment: decision.attachment, unlink: decision };
       } catch (error) {
         reportLorebookSaveError(error);

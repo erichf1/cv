@@ -20,6 +20,7 @@ import type { CardExportFormat, VaultTab } from './types';
 import { downloadBlob } from '../../utils/downloadBlob';
 import { releaseChatEditors } from '../../utils/chatSessionFlush';
 import { stableSerialize } from '../../utils/snapshotCompare';
+import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 
 interface UseVaultIOOptions {
   characterCount: number;
@@ -364,32 +365,29 @@ export function useVaultIO({
   };
 
   const handleCardExport = useCallback(
-    async (id: string, format: CardExportFormat, confirmed?: NonNullable<typeof cardExportCheck>) => {
+    async (id: string, format: CardExportFormat, createdAt: string, confirmed?: NonNullable<typeof cardExportCheck>) => {
       if (exportingCardId) return;
       setExportingCardId(id);
       try {
-        if (!confirmed) await releaseChatEditors();
-        const prepared = confirmed
-          ? await lorebookAttachmentService.readEmbeddedDecision(confirmed.decision)
-          : await lorebookAttachmentService.prepareCharacterDecision(id);
-        const character = prepared.card;
+        await releaseChatEditors();
+        const { card: character, decision, conflicts } = confirmed
+          ? { ...(await lorebookAttachmentService.readEmbeddedDecision(confirmed.decision)), decision: confirmed.decision, conflicts: [] }
+          : await lorebookAttachmentService.prepareCharacterDecision(id, { createdAt });
+        showLinkedLorebookConflicts(conflicts);
         if (confirmed && character.updatedAt !== confirmed.updatedAt) {
           throw new EmbeddedBookDecisionExpired('The character changed. Check it again before exporting.');
         }
 
-        if (checkBeforeExport && !confirmed && 'decision' in prepared) {
+        if (checkBeforeExport && !confirmed) {
           const findings = checkCardForExport(character.data.spec, character.data.characterBook, translateDocument);
           if (findings.length > 0) {
             setCardExportCheck({ id, name: character.name, format, findings,
-              decision: prepared.decision, updatedAt: character.updatedAt });
+              decision, updatedAt: character.updatedAt });
             return;
           }
         }
 
-        const result =
-          format === 'png'
-            ? await characterExportService.exportAsPNG(character)
-            : await characterExportService.exportAsJSON(character);
+        const result = await characterExportService.exportPreparedCard(format, character, decision);
 
         if (result.success && result.blob && result.filename) {
           if (confirmed) setCardExportCheck(null);
@@ -421,7 +419,7 @@ export function useVaultIO({
   const confirmCardExport = () => {
     if (!cardExportCheck) return;
     const { id, format } = cardExportCheck;
-    void handleCardExport(id, format, cardExportCheck);
+    void handleCardExport(id, format, cardExportCheck.decision.createdAt, cardExportCheck);
   };
 
   const isImportableDrag = (e: React.DragEvent) => {

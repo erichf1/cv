@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  cancelChatOwner, completeChatEditorHandoff, flushChatOwner, registerChatEditor, registerChatOwnerCancellation, releaseChatEditors,
+  beginChatEditorOpen, cancelChatOwner, ChatEditorHandoffSuperseded, completeChatEditorHandoff, flushChatOwner,
+  registerChatEditor, registerChatOwnerCancellation, releaseChatEditors,
 } from '../../src/utils/chatSessionFlush';
 
 describe('chat editor bridge', () => {
@@ -53,5 +54,31 @@ describe('chat editor bridge', () => {
     expect(flush).toHaveBeenCalledOnce();
     expect(commit).toHaveBeenCalledWith('opened');
     expect(root.hasAttribute('inert')).toBe(false);
+  });
+
+  it('locks the editor for the local flush without consuming separately queued deliveries', async () => {
+    const root = document.createElement('div');
+    const full = vi.fn();
+    const local = vi.fn(() => expect(root.hasAttribute('inert')).toBe(true));
+    unregisters.push(registerChatEditor('lorebook', 'id', full, () => root, local));
+    const prepare = vi.fn(async () => root.hasAttribute('inert'));
+    expect(await completeChatEditorHandoff(prepare, vi.fn(), { flush: 'local' })).toBe(true);
+    expect(local).toHaveBeenCalledOnce();
+    expect(full).not.toHaveBeenCalled();
+  });
+
+  it('rejects a superseded request before flushing or writing', async () => {
+    const earlier = beginChatEditorOpen();
+    const later = beginChatEditorOpen();
+    const flush = vi.fn();
+    unregisters.push(registerChatEditor('lorebook', 'id', flush));
+    const prepare = vi.fn(async () => true);
+    const publish = vi.fn();
+    await expect(completeChatEditorHandoff(prepare, publish, { request: earlier })).rejects.toBeInstanceOf(ChatEditorHandoffSuperseded);
+    expect(flush).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    await expect(completeChatEditorHandoff(prepare, publish, { request: later })).resolves.toBe(true);
+    expect(publish).toHaveBeenCalledOnce();
   });
 });

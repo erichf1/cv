@@ -4,13 +4,36 @@ import type { ChatOwnerType } from '../db/characterTypes';
 type Flush = () => void | Promise<void>;
 type Cancel = (type: ChatOwnerType, id: string) => Promise<void>;
 
-const editors = new Map<string, { flush: Flush; root?: () => HTMLElement | null }>();
+export interface ChatEditorOpenRequest {
+  assertCurrent(): void;
+}
+
+export class ChatEditorHandoffSuperseded extends Error {
+  constructor() {
+    super('A newer workspace request superseded this open.');
+  }
+}
+
+const editors = new Map<string, { flush: Flush; root?: () => HTMLElement | null; flushLocal?: Flush }>();
 let handoffQueue: Promise<unknown> = Promise.resolve();
+let latestOpenRequest: ChatEditorOpenRequest | undefined;
 let cancel: Cancel | undefined;
 
-export function registerChatEditor(type: ChatOwnerType, id: string, flush: Flush, root?: () => HTMLElement | null): () => void {
+export function beginChatEditorOpen(): ChatEditorOpenRequest {
+  const request = {
+    assertCurrent() {
+      if (latestOpenRequest !== request) throw new ChatEditorHandoffSuperseded();
+    },
+  };
+  latestOpenRequest = request;
+  return request;
+}
+
+export function registerChatEditor(
+  type: ChatOwnerType, id: string, flush: Flush, root?: () => HTMLElement | null, flushLocal?: Flush,
+): () => void {
   const key = `${type}:${id}`;
-  const editor = { flush, root };
+  const editor = { flush, root, flushLocal };
   editors.set(key, editor);
   return () => {
     if (editors.get(key) === editor) editors.delete(key);
@@ -21,14 +44,17 @@ export async function flushChatOwner(type: ChatOwnerType, id: string): Promise<v
   await editors.get(`${type}:${id}`)?.flush();
 }
 
-export async function releaseChatEditors(): Promise<void> {
-  await Promise.all([...editors.values()].map(({ flush }) => flush()));
+export async function releaseChatEditors(mode: 'all' | 'local' = 'all'): Promise<void> {
+  await Promise.all([...editors.values()].map(({ flush, flushLocal }) => (mode === 'local' && flushLocal ? flushLocal : flush)()));
 }
 
 export function completeChatEditorHandoff<T>(
-  prepare: () => Promise<T>, commit: (prepared: T) => void, flush = true,
+  prepare: () => Promise<T>,
+  commit: (prepared: T) => void,
+  { request = beginChatEditorOpen(), flush = 'all' }: { request?: ChatEditorOpenRequest; flush?: 'all' | 'local' } = {},
 ): Promise<T> {
   const handoff = handoffQueue.then(async () => {
+    request.assertCurrent();
     const roots = new Set<HTMLElement>();
     for (const editor of editors.values()) {
       const root = editor.root?.();
@@ -37,10 +63,15 @@ export function completeChatEditorHandoff<T>(
       roots.add(root);
     }
     try {
-      if (flush) await releaseChatEditors();
+      await releaseChatEditors(flush);
+      request.assertCurrent();
       const prepared = await prepare();
+      request.assertCurrent();
       flushSync(() => commit(prepared));
       return prepared;
+    } catch (error) {
+      request.assertCurrent();
+      throw error;
     } finally {
       for (const root of roots) root.removeAttribute('inert');
     }

@@ -4,7 +4,7 @@
 
 import React, { createContext, type ReactNode } from 'react';
 import { useLorebook, type LorebookOperations, type LorebookOpenOptions } from '../hooks/useLorebook';
-import type { DeferredLorebookCopy, EmbeddedBookReplacementDecision, VaultBookEdit } from '../services/LorebookAttachmentService';
+import type { DeferredLorebookCopy, VaultBookEdit } from '../services/LorebookAttachmentService';
 import type { VaultBookReplacementDecision } from '../services/LorebookSnapshotService';
 import type {
   CreateVaultLorebookInput,
@@ -21,7 +21,7 @@ interface LorebookContextValue {
   isLoading: boolean;
   error: Error | null;
   createLorebook: (input: CreateVaultLorebookInput) => Promise<VaultLorebook>;
-  createAndOpenLinkedLorebook: (decision: EmbeddedBookReplacementDecision) => Promise<void>;
+  createAndOpenLinkedLorebook: LorebookOperations['createAndOpenLinkedLorebook'];
   openLorebook: (id: string, options?: LorebookOpenOptions) => Promise<void>;
   dismissReplacement: LorebookOperations['dismissReplacement'];
   closeLorebook: () => void;

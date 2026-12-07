@@ -13,6 +13,7 @@ import type {
   VaultLorebook,
 } from '../db/characterTypes';
 import { lorebookService } from './LorebookService';
+import { EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision } from './LorebookAttachmentService';
 import { entryToCardBookEntry } from './LorebookConverter';
 import { readCardV3Extras } from './cardV3Extras';
 import { convertImageToPng, hasPngSignature } from '../utils/pngImage';
@@ -39,6 +40,21 @@ export interface FullBackupManifest {
  * Character Export Service
  */
 export class CharacterExportService {
+  async exportPreparedCard(
+    format: 'png' | 'json',
+    character: Character,
+    decision: EmbeddedBookReplacementDecision,
+  ): Promise<ExportCharacterResult> {
+    const result = format === 'png' ? await this.exportAsPNG(character) : await this.exportAsJSON(character);
+    if (!result.success) return result;
+    // Encoding can await image conversion. Confirm the capture before releasing the download.
+    const { card } = await lorebookAttachmentService.readEmbeddedDecision(decision);
+    if (card.id !== character.id || card.updatedAt !== character.updatedAt) {
+      throw new EmbeddedBookDecisionExpired('The character changed. Check it again before exporting.');
+    }
+    return result;
+  }
+
   /**
    * Export character as JSON file (V3 format by default)
    */

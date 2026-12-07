@@ -11,7 +11,7 @@ import { useLocale } from '../../i18n';
 
 interface LinkedCharactersMenuProps {
   lorebookId: string;
-  onOpenCharacter: (characterId: string) => void | Promise<void>;
+  onOpenCharacter: (character: LinkedCharacter) => void | Promise<void>;
 }
 
 export function LinkedCharactersMenu({
@@ -145,12 +145,12 @@ export function LinkedCharactersMenu({
     void loadList();
   };
 
-  const handleOpenCharacter = async (characterId: string) => {
+  const handleOpenCharacter = async (character: LinkedCharacter) => {
     if (openingId) return;
-    setOpeningId(characterId);
+    setOpeningId(character.id);
     try {
       // openCharacter drops the lorebook workspace; avoid setState after unmount.
-      await onOpenCharacter(characterId);
+      await onOpenCharacter(character);
       if (!mountedRef.current) return;
       closeMenu();
     } catch {
@@ -219,7 +219,7 @@ export function LinkedCharactersMenu({
                       type="button"
                       role="menuitem"
                       disabled={openingId !== null}
-                      onClick={() => void handleOpenCharacter(character.id)}
+                      onClick={() => void handleOpenCharacter(character)}
                       className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-hover disabled:cursor-wait disabled:opacity-60"
                     >
                       <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full border border-border bg-muted">
