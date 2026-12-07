@@ -3,6 +3,7 @@ import { Book, Coffee, Upload, User, X } from 'lucide-react';
 import { useCharacterContext, useLorebookContext } from '../../context';
 import { PromoBanner } from '../PromoBanner';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
+import { CreatedCharacterOpenError } from '../../hooks/useCharacter';
 import { DEFAULT_EXPORT_CHECKLIST } from '../../db/characterTypes';
 import type { ConfirmTarget, VaultTab } from './types';
 import { useVaultLibrary } from './useVaultLibrary';
@@ -191,6 +192,16 @@ export function CharacterSelectionView({
       setIsCreating(false);
     } catch (error) {
       if (error instanceof ChatEditorHandoffSuperseded) return;
+      if (error instanceof CreatedCharacterOpenError) {
+        const { id, createdAt } = error.selection;
+        setNewItemName('');
+        setIsCreating(false);
+        showEphemeralToast({
+          type: 'error', title: t(error.message), durationMs: 10000,
+          action: { label: t('Retry'), onClick: () => void handleOpenCharacter(id, createdAt) },
+        });
+        return;
+      }
       showEphemeralToast({
         type: 'error',
         title: vaultTab === 'lorebooks' ? t('Failed to create lorebook') : t('Failed to create character'),

@@ -1708,21 +1708,12 @@ export class CharacterDatabase extends Dexie {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }
 
-  /**
-   * Reverse index: lorebookId → characterIds (attachment rows only; no thumbnails).
-   * Used by the vault list to join against the in-memory character list index.
-   */
-  async getLinkedCharacterIdsByLorebook(): Promise<Record<string, string[]>> {
+  async getLinkedCharacterAttachments() {
     const rows = await this.characterLorebookAttachments.toArray();
-    const result: Record<string, string[]> = {};
-    for (const row of rows) {
-      for (const lorebookId of row.lorebookIds) {
-        const list = result[lorebookId];
-        if (list) list.push(row.characterId);
-        else result[lorebookId] = [row.characterId];
-      }
-    }
-    return result;
+    return rows.flatMap(row => {
+      const attachment = lorebookAttachmentIdentity(row);
+      return attachment ? [{ characterId: row.characterId, attachment }] : [];
+    });
   }
 
   /**

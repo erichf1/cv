@@ -61,6 +61,15 @@ interface CharacterOpenOptions {
   onSelect?: (createdAt: string) => void;
 }
 
+export class CreatedCharacterOpenError extends Error {
+  readonly selection: Pick<Character, 'id' | 'createdAt'>;
+
+  constructor(character: Character, cause: unknown) {
+    super('Could not open character', { cause });
+    this.selection = { id: character.id, createdAt: character.createdAt };
+  }
+}
+
 export interface CharacterOperations {
   createCharacter: (input: CreateCharacterInput, options?: { open?: boolean }) => Promise<Character>;
   openCharacter: (characterId: string, options?: CharacterOpenOptions) => Promise<boolean>;
@@ -171,24 +180,20 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
     const request = beginChatEditorOpen();
     let created: Character | undefined;
     try {
-      const { character } = await completeChatEditorHandoff(async () => {
+      const { character } = await completeChatEditorHandoff(async acceptOpen => {
         const saved = await characterDb.createCharacter(input);
         created = saved;
-        try {
-          return await characterDb.transaction('rw', [characterDb.characters, characterDb.characterListIndex, characterDb.settings], async () => {
-            request.assertCurrent();
+        return acceptOpen(
+          write => characterDb.transaction('rw', [characterDb.characters, characterDb.characterListIndex, characterDb.settings], write),
+          async () => {
             const lastOpenedAt = await characterDb.updateLastOpened(saved.id);
             request.assertCurrent();
             const preferences = settingsRef.current
               ? await characterDb.updateSettings({ lastActiveCharacterId: saved.id })
               : null;
-            request.assertCurrent();
             return { character: { ...saved, lastOpenedAt }, preferences };
-          });
-        } catch {
-          request.assertCurrent();
-          return { character: saved, preferences: null };
-        }
+          },
+        );
       }, ({ character: opened, preferences }) => {
         dropOpenLorebookPayload();
         setCharacters([opened]);
@@ -198,9 +203,10 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       }, { request });
       return character;
     } catch (error) {
-      if (!created || !(error instanceof ChatEditorHandoffSuperseded)) throw error;
+      if (!created) throw error;
       updateLibrary(created);
-      return created;
+      if (error instanceof ChatEditorHandoffSuperseded || !request.isCurrent()) return created;
+      throw new CreatedCharacterOpenError(created, error);
     }
   }, [setCharacterListItems]);
 
@@ -235,23 +241,24 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
         onSelect?.(createdAt);
       }
 
-      const { conflicts } = await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
-        const { card, conflicts } = linkedDecision
-          ? { ...(await lorebookAttachmentService.readEmbeddedDecision(linkedDecision)), conflicts: [] }
-          : await lorebookAttachmentService.prepareCharacterDecision(characterId, { createdAt });
-        if (card.id !== characterId) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
-        request.assertCurrent();
-        const lastOpenedAt = await characterDb.updateLastOpened(characterId);
-        request.assertCurrent();
-        if (card.data.extensions?.[IMPORTED_CHARACTER_FLAG] === true) {
-          await characterSnapshotService.openWithBaseline(card);
-        }
-        request.assertCurrent();
-        const saved = await characterDb.recordLastActiveCharacter(card);
-        if (!saved) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
-        request.assertCurrent();
-        return { saved, lastOpenedAt, conflicts };
-      }, [characterDb.snapshots, characterDb.snapshotIndex, characterDb.storedImages]),
+      const { conflicts } = await completeChatEditorHandoff(acceptOpen => acceptOpen(
+        write => runLinkedLorebookTransaction(write, [characterDb.snapshots, characterDb.snapshotIndex, characterDb.storedImages]),
+        async () => {
+          const { card, conflicts } = linkedDecision
+            ? { ...(await lorebookAttachmentService.readEmbeddedDecision(linkedDecision)), conflicts: [] }
+            : await lorebookAttachmentService.prepareCharacterDecision(characterId, { createdAt });
+          if (card.id !== characterId) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
+          request.assertCurrent();
+          const lastOpenedAt = await characterDb.updateLastOpened(characterId);
+          request.assertCurrent();
+          if (card.data.extensions?.[IMPORTED_CHARACTER_FLAG] === true) {
+            await characterSnapshotService.openWithBaseline(card);
+          }
+          request.assertCurrent();
+          const saved = await characterDb.recordLastActiveCharacter(card);
+          if (!saved) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
+          return { saved, lastOpenedAt, conflicts };
+        }),
       ({ saved, lastOpenedAt }) => showOpenedCharacter(saved, lastOpenedAt),
       { request, flush: linkedDecision ? 'local' : 'all' });
       showLinkedLorebookConflicts(conflicts);

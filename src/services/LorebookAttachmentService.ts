@@ -1048,9 +1048,8 @@ export class LorebookAttachmentService {
     return characterDb.countCharactersLinkedToLorebook(lorebookId);
   }
 
-  /** All lorebook → character id links (no thumbnails). */
-  async listLinkedCharacterIdsByLorebook(): Promise<Record<string, string[]>> {
-    return characterDb.getLinkedCharacterIdsByLorebook();
+  async listLinkedCharacterAttachments() {
+    return characterDb.getLinkedCharacterAttachments();
   }
 
   async saveCharacterForLinkedSync(characterId: string, input: UpdateCharacterInput, draft?: EmbeddedDraftBase, createdAt?: string) {

@@ -13,7 +13,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { CharacterListItem, LorebookListItem } from '../../db/characterTypes';
+import type { CharacterListItem, LorebookAttachmentIdentity, LorebookListItem } from '../../db/characterTypes';
 import { useCharacterContext, useLorebookContext } from '../../context';
 import {
   EmbeddedBookDecisionExpired, lorebookAttachmentService, vaultListSelectionRevision, type EmbeddedBookReplacementDecision, type VaultBookRevision,
@@ -24,6 +24,12 @@ import { showEphemeralToast } from '../../utils/ephemeralToast';
 import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useLocale } from '../../i18n';
+import { useLibraryList } from '../../hooks/useLibraryList';
+
+type LinkedTileCharacter = CharacterListItem & { attachment: LorebookAttachmentIdentity };
+
+const readLinkedCharacters = () => lorebookAttachmentService.listLinkedCharacterAttachments();
+const reportLinkLoadError = (error: Error) => console.error('Failed to load lorebook links:', error);
 
 function formatRelative(iso?: string): string {
   if (!iso) return '—';
@@ -44,8 +50,8 @@ function LinkedCharactersOnCard({
   characters,
   onOpenCharacter,
 }: {
-  characters: CharacterListItem[];
-  onOpenCharacter: (characterId: string) => void;
+  characters: LinkedTileCharacter[];
+  onOpenCharacter: (character: LinkedTileCharacter) => void;
 }): React.ReactElement | null {
   const { t } = useLocale();
   if (characters.length === 0) return null;
@@ -68,7 +74,7 @@ function LinkedCharactersOnCard({
             title={t('Open {value1}', { value1: character.name || 'character' })}
             onClick={(event) => {
               event.stopPropagation();
-              onOpenCharacter(character.id);
+              onOpenCharacter(character);
             }}
             className="relative h-6 w-6 overflow-hidden rounded-full border border-surface bg-muted ring-1 ring-border transition-transform hover:z-10 hover:scale-110"
           >
@@ -117,22 +123,11 @@ export function LorebookVaultView({
   } = useLorebookContext();
   const { characterListItems, openCharacter } = useCharacterContext();
 
-  const [linksByBook, setLinksByBook] = useState<Record<string, string[]>>({});
+  const [links, refreshLinks] = useLibraryList(readLinkedCharacters, reportLinkLoadError, 'Failed to load lorebook links');
   const [pendingDelete, setPendingDelete] = useState<VaultDeletionDecision | null>(null);
   const [failedOperation, setFailedOperation] = useState<{ title: string; message: string; retry: () => void } | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void lorebookAttachmentService.listLinkedCharacterIdsByLorebook().then((map) => {
-      if (!cancelled) setLinksByBook(map);
-    }).catch((err) => {
-      console.error('Failed to load lorebook links:', err);
-      if (!cancelled) setLinksByBook({});
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [lorebookListItems]);
+  useEffect(() => { void refreshLinks(); }, [lorebookListItems, refreshLinks]);
 
   const charactersById = useMemo(() => {
     const map = new Map<string, CharacterListItem>();
@@ -143,16 +138,20 @@ export function LorebookVaultView({
   }, [characterListItems]);
 
   const linkedByBook = useMemo(() => {
-    const result = new Map<string, CharacterListItem[]>();
-    for (const [lorebookId, characterIds] of Object.entries(linksByBook)) {
-      const linked = characterIds
-        .map((id) => charactersById.get(id))
-        .filter((item): item is CharacterListItem => item != null)
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-      if (linked.length > 0) result.set(lorebookId, linked);
+    const result = new Map<string, LinkedTileCharacter[]>();
+    for (const { characterId, attachment } of links) {
+      const character = charactersById.get(characterId);
+      if (!character) continue;
+      const linked = { ...character, attachment };
+      const list = result.get(attachment.lorebookId);
+      if (list) list.push(linked);
+      else result.set(attachment.lorebookId, [linked]);
+    }
+    for (const list of result.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     }
     return result;
-  }, [linksByBook, charactersById]);
+  }, [links, charactersById]);
 
   const runOperation = async (title: string, operation: () => Promise<void>) => {
     setFailedOperation(null);
@@ -197,16 +196,15 @@ export function LorebookVaultView({
     }
   };
 
-  const openLinkedCharacter = (book: LorebookListItem, characterId: string) => {
-    const selected = charactersById.get(characterId);
+  const openLinkedCharacter = (book: LorebookListItem, selected: LinkedTileCharacter) => {
+    const { id: characterId, createdAt, attachment } = selected;
     let expected: EmbeddedBookReplacementDecision | undefined;
     return runOperation('Could not open linked character', () => runChatEditorOpen(async request => {
-      if (!selected) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
       await releaseChatEditors();
       request.assertCurrent();
       if (!expected) {
         const { decision, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
-          createdAt: selected.createdAt,
+          createdAt, attachment,
           vault: { id: book.id, ...vaultListSelectionRevision(book) },
         });
         request.assertCurrent();
@@ -341,7 +339,7 @@ export function LorebookVaultView({
               </button>
               <LinkedCharactersOnCard
                 characters={linkedByBook.get(item.id) ?? []}
-                onOpenCharacter={(characterId) => void openLinkedCharacter(item, characterId)}
+                onOpenCharacter={(character) => void openLinkedCharacter(item, character)}
               />
               <div className="mt-3 flex items-center gap-1 border-t border-border pt-3">
                 <button

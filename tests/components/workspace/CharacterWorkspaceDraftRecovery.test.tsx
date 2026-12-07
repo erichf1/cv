@@ -164,7 +164,10 @@ async function mountCard(linked = false, includeSecondBook = false, extraCards: 
   });
   vi.spyOn(characterDb.lorebookListIndex, 'put').mockImplementation(row => Dexie.Promise.resolve(row.id));
   vi.spyOn(characterDb,'getCharacterIdsLinkedToLorebook').mockImplementation(async id=>linked&&id===vault.id?[stored.id]:[]);
-  vi.spyOn(characterDb,'getLinkedCharacterIdsByLorebook').mockResolvedValue(linked?{[vault.id]:[stored.id]}:{});
+  vi.spyOn(characterDb, 'getLinkedCharacterAttachments').mockImplementation(async () => {
+    const attachment = lorebookAttachmentIdentity(link);
+    return linked && attachment ? [{ characterId: stored.id, attachment }] : [];
+  });
   vi.spyOn(characterDb,'getCharacterListItemsLinkedToLorebook').mockImplementation(async ()=>linked?[toCharacterListItem(stored)]:[]);
   vi.mocked(characterDb.getCharacterLorebookAttachments).mockImplementation(async id=>linked&&id===stored.id?structuredClone(link):undefined);
   vi.spyOn(characterDb.characterLorebookAttachments, 'put').mockImplementation(row => {
@@ -2845,8 +2848,11 @@ it.each(['first attempt', 'Retry'] as const)('Detach recovers a stored linked-sy
   const original = vault().book.entries[0].content;
   const body = 'Card editor body saved before delivery fail';
   const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;
-  act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } }));
-  await screen.findByRole('button', { name: 'Retry linked sync' }, { timeout: 10000 });
+  await act(async () => {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } });
+    await expect(flushChatOwner('character', character.id)).rejects.toThrow('One-time linked vault write failure');
+  });
+  expect(screen.getByRole('button', { name: 'Retry linked sync' })).toBeTruthy();
   expect(read().data.characterBook!.entries[0].content).toBe(body);
   expect(vault().book.entries[0].content).toBe(original);
   expect(link().pendingEmbeddedSync).toBeDefined();
@@ -3299,5 +3305,469 @@ it('a vault direct-link Retry keeps the captured incarnation and other parameter
     expect(window.location.hash).toBe('#/?keep=vault');
   } finally {
     window.history.replaceState({}, '', savedURL);
+  }
+});
+
+function observeLibraryPublications() {
+  const emitters = new Set<() => Promise<void>>();
+  vi.mocked(observeDexie).mockImplementation((query: () => unknown) => ({
+    subscribe: ({ next }: { next: (value: unknown) => void }) => {
+      const emit = async () => next(await query());
+      emitters.add(emit);
+      return { unsubscribe: () => emitters.delete(emit) };
+    },
+  }) as unknown as ReturnType<typeof observeDexie>);
+  return () => act(async () => { await Promise.all([...emitters].map(emit => emit())); });
+}
+
+async function mountLegacyVaultRow() {
+  const publish = observeLibraryPublications();
+  const state = await mountCard(true, true);
+  const list = vi.mocked(characterDb.getAllLorebookListItems).getMockImplementation()!;
+  vi.mocked(characterDb.getAllLorebookListItems).mockImplementation(async () =>
+    (await list()).map(item => ({ ...item, createdAt: undefined })));
+  await publish();
+  const snapshotService = (await import('../../../src/services/LorebookSnapshotService')).lorebookSnapshotService;
+  vi.spyOn(snapshotService, 'openWithBaseline').mockImplementation(async book => book);
+  await press(screen.getByTitle('Back to characters'));
+  await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+  const tile = (await screen.findByRole('heading', { name: state.vault().name })).closest('article')!;
+  const cardShortcut = await within(tile).findByTitle('Open Other card');
+  return {
+    ...state, cardShortcut, publish,
+    cardStamp: vi.mocked(characterDb.updateLastOpened).mockClear(),
+  };
+}
+
+it.each(['unchanged', 'replacement attachment', 'replacement vault'] as const)(
+  'a vault tile opens only the relationship selected by its avatar (%s)', async timing => {
+    const { cardShortcut, vault, link, cardStamp, publish } = await mountLegacyVaultRow();
+    const oldLink = link();
+    const prepare = lorebookAttachmentService.prepareCharacterDecision.bind(lorebookAttachmentService);
+    const recovery = vi.spyOn(lorebookAttachmentService, 'prepareVaultSource');
+    vi.spyOn(lorebookAttachmentService, 'prepareCharacterDecision').mockImplementationOnce(async (...args) => {
+      if (timing === 'replacement attachment') {
+        await characterDb.characterLorebookAttachments.put({
+          ...oldLink, attachmentId: 'reattachment', updatedAt: '2026-10-20T12:00:00.000Z',
+        });
+      }
+      if (timing === 'replacement vault') {
+        await characterDb.lorebooks.put({ ...vault(), createdAt: 'replacement', updatedAt: 'replacement' });
+      }
+      return prepare(...args);
+    });
+    vi.mocked(showEphemeralToast).mockClear();
+    await press(cardShortcut);
+    if (timing === 'unchanged') {
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+      expect(cardStamp).toHaveBeenCalledExactlyOnceWith(character.id);
+      expect(recovery).toHaveBeenCalledOnce();
+    } else {
+      expect(cardStamp).not.toHaveBeenCalled();
+      expect(recovery).not.toHaveBeenCalled();
+      expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+      expect(showEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'error', title: 'Could not open linked character',
+      }));
+    }
+    expect(link().attachmentId).toBe(timing === 'replacement attachment' ? 'reattachment' : oldLink.attachmentId);
+    if (timing === 'replacement attachment') {
+      await publish();
+      await press(await screen.findByTitle('Open Other card'));
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+      expect(cardStamp).toHaveBeenCalledExactlyOnceWith(character.id);
+    }
+  },
+);
+
+it.each([
+  ['lorebook', 'before acceptance'], ['lorebook', 'transaction completion'], ['lorebook', 'failed commit'],
+  ['character', 'before acceptance'], ['character', 'transaction completion'], ['character', 'failed commit'],
+  ['linked lorebook', 'transaction completion'], ['linked character', 'transaction completion'],
+] as const)('publishes a %s in the order its opening transaction was accepted (%s)', async (owner, timing) => {
+  mocks.rows = [{ ...mocks.row, ownerType: 'lorebook', ownerId: 'second-book', ownerName: 'Second book' }];
+  const { read, vault, second } = await mountCard(true, true);
+  if (owner !== 'linked lorebook') await press(screen.getByTitle('Back to characters'));
+  if (owner === 'lorebook' || owner === 'linked character') {
+    await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+  }
+
+  const gate = hold();
+  const openingCharacter = owner.endsWith('character');
+  const firstId = openingCharacter ? character.id : vault().id;
+  const firstName = openingCharacter ? character.name : vault().name;
+  const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+  const { characterSnapshotService } = await import('../../../src/services/CharacterSnapshotService');
+  const persistedBaselines: string[] = [];
+  let stagedBaseline: string | undefined;
+  vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => {
+    stagedBaseline = book.id;
+    return book;
+  });
+  vi.spyOn(characterSnapshotService, 'openWithBaseline').mockImplementation(async card => {
+    stagedBaseline = card.id;
+    return card;
+  });
+  if (openingCharacter) {
+    const card = read();
+    await characterDb.characters.put({ ...card, data: {
+      ...card.data, extensions: { ...card.data.extensions, character_vault_imported: true },
+    } });
+  }
+  const persisted: string[] = [];
+  let staged: string | undefined;
+  let waiting = false;
+  let ownerVisibleAtNextWrite: string | undefined;
+  const stageOpening = async (id: string) => {
+    if (id === firstId && timing === 'before acceptance') {
+      waiting = true;
+      await gate.gate;
+    }
+    if (id === second.id) {
+      const field = openingCharacter
+        ? screen.queryByPlaceholderText<HTMLInputElement>('Character name')
+        : screen.queryByRole<HTMLInputElement>('textbox', { name: 'Lorebook name' });
+      ownerVisibleAtNextWrite = field?.value;
+    }
+    staged = id;
+    return 'opened';
+  };
+  vi.mocked(characterDb.updateLastOpened).mockImplementation(stageOpening);
+  vi.spyOn(characterDb, 'updateLorebookLastOpened').mockImplementation(stageOpening);
+
+  const transaction = vi.mocked(characterDb.transaction).getMockImplementation() as (...args: unknown[]) => Dexie.Promise<unknown>;
+  let outerWrite = false;
+  vi.mocked(characterDb.transaction).mockImplementation((...args: unknown[]) => {
+    const tables = args[1];
+    if (outerWrite || !Array.isArray(tables) || !tables.includes(characterDb.chatRuns)) return transaction(...args);
+    const write = args.at(-1) as () => Promise<unknown>;
+    outerWrite = true;
+    return transaction(...args.slice(0, -1), async () => {
+      const result = await write().catch(error => {
+        staged = undefined;
+        stagedBaseline = undefined;
+        throw error;
+      });
+      if (timing !== 'before acceptance' && staged === firstId && !waiting) {
+        waiting = true;
+        await gate.gate;
+        if (timing === 'failed commit') {
+          staged = undefined;
+          stagedBaseline = undefined;
+          throw new Error('Opening transaction did not commit');
+        }
+      }
+      if (staged) persisted.push(staged);
+      if (stagedBaseline) persistedBaselines.push(stagedBaseline);
+      staged = undefined;
+      stagedBaseline = undefined;
+      return result;
+    }).finally(() => { outerWrite = false; });
+  });
+
+  try {
+    if (owner === 'linked lorebook') {
+      await press(screen.getAllByRole('button', { name: 'Lorebook' })[0]);
+      await press((await screen.findAllByRole('button', { name: 'Attached: Embedded' }))[0]);
+      await press(screen.getByRole('button', { name: 'Open in vault' }));
+    } else if (owner === 'linked character') {
+      await press(await screen.findByTitle('Open Other card'));
+    } else {
+      await press(await screen.findByRole('heading', { name: firstName }));
+    }
+    await waitFor(() => expect(waiting).toBe(true));
+    expect(persisted).toEqual([]);
+    expect(persistedBaselines).toEqual([]);
+    await press(screen.getByRole('button', { name: 'Chat activity' }));
+    await press(within(screen.getByRole('region', { name: 'Chat activity' }))
+      .getByRole('button', { name: /Second book · Orion/ }));
+  } finally {
+    await act(async () => gate.release());
+  }
+
+  expect(await screen.findByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+  if (timing === 'transaction completion') {
+    expect(persisted).toEqual([firstId, second.id]);
+    expect(persistedBaselines).toEqual([firstId, second.id]);
+    expect(ownerVisibleAtNextWrite).toBe(firstName);
+  } else {
+    expect(persisted).toEqual([second.id]);
+    expect(persistedBaselines).toEqual([second.id]);
+    expect(ownerVisibleAtNextWrite).toBeUndefined();
+  }
+  expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(mocks.rows[0]);
+});
+
+it.each([
+  ['character', 'before acceptance'], ['character', 'completion'], ['character', 'failed commit'],
+  ['lorebook', 'before acceptance'], ['lorebook', 'completion'], ['lorebook', 'failed commit'],
+  ['character', 'current failed commit'], ['lorebook', 'current failed commit'],
+] as const)('the mounted %s while a direct link is held (%s)', async (visibleOwner, timing) => {
+  const previousURL = window.location.href;
+  window.history.replaceState({}, '', '/#/');
+  const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+  const { characterSnapshotService } = await import('../../../src/services/CharacterSnapshotService');
+  const completions = hold();
+  const entered = hold();
+  let begun = false;
+  const records: string[] = [];
+  const snapshotRows: string[] = [];
+  let staged: string | undefined;
+  let stagedBaseline: string | undefined;
+  const latestRun: ChatRun = visibleOwner === 'character'
+    ? { ...mocks.row, ownerBase: { createdAt: character.createdAt, updatedAt: character.updatedAt } }
+    : { ...mocks.row, ownerType: 'lorebook', ownerId: 'vault-book', ownerName: 'Embedded' };
+  mocks.rows = [latestRun];
+  let targetName: string;
+  let targetId: string;
+  let currentName: string;
+  let currentEditor: () => HTMLInputElement | null;
+  let targetEditor: () => HTMLInputElement | null;
+  const charEditor = () => screen.queryByPlaceholderText<HTMLInputElement>('Character name');
+  const bookEditor = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Lorebook name' });
+  try {
+    const state = await mountCard(true, true, [], { router: 'hash' });
+    vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+    const vaultStamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+    if (visibleOwner === 'lorebook') {
+      await press(screen.getByTitle('Back to characters'));
+      await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+      await press(await screen.findByRole('heading', { name: state.vault().name }));
+      expect(bookEditor()?.value).toBe(state.vault().name);
+      const live = state.read();
+      await characterDb.characters.put({ ...live, data: { ...live.data, extensions: { character_vault_imported: true } } });
+      targetId = character.id;
+      targetName = character.name;
+      currentName = state.vault().name;
+      currentEditor = bookEditor;
+      targetEditor = charEditor;
+    } else {
+      targetId = state.second.id;
+      targetName = state.second.name;
+      currentName = character.name;
+      currentEditor = charEditor;
+      targetEditor = bookEditor;
+    }
+    const holdBeforeAcceptance = async () => {
+      if (!begun && timing === 'before acceptance') {
+        expect(staged).toBe(targetId);
+        expect(stagedBaseline).toBe(targetId);
+        begun = true;
+        entered.release();
+        await completions.gate;
+      }
+    };
+    const stage = async (id: string) => {
+      staged = id;
+      if (visibleOwner === 'character' && id === targetId) await holdBeforeAcceptance();
+      return 'opened';
+    };
+    if (visibleOwner === 'lorebook') {
+      const record = characterDb.recordLastActiveCharacter.bind(characterDb);
+      vi.spyOn(characterDb, 'recordLastActiveCharacter').mockImplementation(async card => {
+        const saved = await record(card);
+        if (card.id === targetId) await holdBeforeAcceptance();
+        return saved;
+      });
+    }
+    vi.mocked(characterDb.updateLastOpened).mockClear().mockImplementation(stage);
+    vaultStamp.mockClear().mockImplementation(stage);
+    vi.spyOn(characterSnapshotService, 'openWithBaseline').mockImplementation(async card => {
+      stagedBaseline = card.id;
+      return card;
+    });
+    vi.mocked(lorebookSnapshotService.openWithBaseline).mockImplementation(async book => {
+      stagedBaseline = book.id;
+      return book;
+    });
+    const transaction = vi.mocked(characterDb.transaction).getMockImplementation() as (...args: unknown[]) => Dexie.Promise<unknown>;
+    let active = false;
+    vi.mocked(characterDb.transaction).mockImplementation((...args: unknown[]) => {
+      if (active || !Array.isArray(args[1]) || !args[1].includes(characterDb.chatRuns)) return transaction(...args);
+      const write = args.at(-1) as () => Promise<unknown>;
+      active = true;
+      return transaction(...args.slice(0, -1), async () => {
+        try {
+          const result = await write();
+          if (!begun && staged === targetId) {
+            begun = true;
+            entered.release();
+            await completions.gate;
+            if (timing.endsWith('failed commit')) throw new Error('Commit failed');
+          }
+          if (staged) records.push(staged);
+          if (stagedBaseline) snapshotRows.push(stagedBaseline);
+          return result;
+        } finally {
+          staged = undefined;
+          stagedBaseline = undefined;
+        }
+      }).finally(() => { active = false; });
+    });
+    vi.mocked(showEphemeralToast).mockClear();
+    try {
+      await act(async () => {
+        window.location.hash = `/?${visibleOwner === 'character' ? 'lorebook' : 'char'}=${targetId}&keep=yes`;
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      await entered.gate;
+      expect(currentEditor()?.value).toBe(currentName);
+      expect(records).toEqual([]);
+      expect(snapshotRows).toEqual([]);
+      expect(window.location.hash).toBe('#/?keep=yes');
+      if (timing !== 'current failed commit') {
+        await press(screen.getByRole('button', { name: 'Chat activity' }));
+        await press(within(screen.getByRole('region', { name: 'Chat activity' }))
+          .getByRole('button', { name: new RegExp(`${latestRun.ownerName} · Orion`) }));
+        expect(mocks.dismiss).not.toHaveBeenCalled();
+      }
+    } finally {
+      await act(async () => completions.release());
+    }
+    if (timing === 'current failed commit') {
+      expect(currentEditor()?.value).toBe(currentName);
+      expect(records).toEqual([]);
+      expect(snapshotRows).toEqual([]);
+      expect(mocks.dismiss).not.toHaveBeenCalled();
+      const toast = vi.mocked(showEphemeralToast).mock.lastCall?.[0];
+      expect(toast).toMatchObject({
+        title: visibleOwner === 'character' ? 'Could not open lorebook' : 'Could not open character',
+        type: 'error', action: { label: 'Retry' },
+      });
+      await act(async () => { toast?.action?.onClick(); });
+      await waitFor(() => expect(targetEditor()?.value).toBe(targetName));
+      expect(records).toEqual([targetId]);
+      expect(snapshotRows).toEqual([targetId]);
+      return;
+    }
+    await waitFor(() => expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(latestRun));
+    expect(currentEditor()?.value).toBe(currentName);
+    expect(targetEditor()).toBeNull();
+    expect(records).toEqual(timing === 'completion' ? [targetId, latestRun.ownerId] : []);
+    const expectedBaselines = timing === 'completion'
+      ? visibleOwner === 'lorebook' ? [targetId, latestRun.ownerId] : [targetId]
+      : [];
+    expect(snapshotRows).toEqual(expectedBaselines);
+    expect(showEphemeralToast).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+  } finally {
+    window.history.replaceState({}, '', previousURL);
+  }
+});
+
+it.each([
+  ['character', 'rejected'], ['character', 'replacement before Retry'],
+  ['character', 'superseded rejection'], ['lorebook', 'rejected'],
+  ['character', 'committed before Activity'], ['lorebook', 'committed before Activity'],
+] as const)('%s Create while its opening transaction is held (%s)', async (owner, result) => {
+  const laterActivity = result === 'committed before Activity' || result === 'superseded rejection';
+  if (laterActivity) mocks.rows = [mocks.row];
+  const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+  await mountCard(true);
+  await press(screen.getByTitle('Back to characters'));
+  if (owner === 'lorebook') await press(screen.getByRole('button', { name: /^Lorebooks/ }));
+  let created: Character = {
+    ...character, id: 'new-card', name: 'New owner',
+    data: { spec: { ...emptyCharacterSpec(), name: 'New owner' } },
+  };
+  const lookup = vi.mocked(characterDb.getCharacter).getMockImplementation()!;
+  vi.mocked(characterDb.getCharacter).mockImplementation(async id => id === created.id ? created : lookup(id));
+  const createdBook: VaultLorebook = {
+    id: 'new-book', name: 'New owner', book: createEmptyCharacterBook('New owner'),
+    tags: [], version: 1, createdAt: 'new', updatedAt: 'new', lastOpenedAt: 'new',
+  };
+  const createCard = vi.spyOn(characterDb, 'createCharacter').mockResolvedValue(created);
+  const createVault = vi.spyOn(characterDb, 'createLorebook').mockResolvedValue(createdBook);
+  const getBook = vi.mocked(characterDb.getLorebook).getMockImplementation()!;
+  vi.mocked(characterDb.getLorebook).mockImplementation(async id => id === createdBook.id ? createdBook : getBook(id));
+  const snapshots = vi.spyOn(lorebookSnapshotService, 'createFromLorebook').mockResolvedValue({} as Awaited<ReturnType<typeof lorebookSnapshotService.createFromLorebook>>);
+  let visibleAtNextStamp: string | undefined;
+  vi.mocked(characterDb.updateLastOpened).mockClear().mockImplementation(async id => {
+    if (id === character.id) {
+      visibleAtNextStamp = owner === 'character'
+        ? screen.queryByPlaceholderText<HTMLInputElement>('Character name')?.value
+        : screen.queryByRole<HTMLInputElement>('textbox', { name: 'Lorebook name' })?.value;
+    }
+    return 'opened';
+  });
+  vi.mocked(showEphemeralToast).mockClear();
+  const transaction = vi.mocked(characterDb.transaction).getMockImplementation() as (...args: unknown[]) => Dexie.Promise<unknown>;
+  const entered = hold();
+  const release = hold();
+  let injected = false;
+  let openingCommitted = false;
+  vi.mocked(characterDb.transaction).mockImplementation((...args: unknown[]) => {
+    if (injected || !Array.isArray(args[1]) || !args[1].includes(characterDb.settings)
+      || (owner === 'lorebook') !== args[1].includes(characterDb.chatRuns)) return transaction(...args);
+    const write = args.at(-1) as () => Promise<unknown>;
+    return transaction(...args.slice(0, -1), async () => {
+      const prepared = await write();
+      injected = true;
+      entered.release();
+      await release.gate;
+      if (result !== 'committed before Activity') throw new Error('Opening storage commit rejected');
+      openingCommitted = true;
+      return prepared;
+    });
+  });
+  try {
+    await press(screen.getAllByRole('button', { name: owner === 'character' ? 'Create' : 'New Lorebook' })[0]);
+    const title = screen.getByPlaceholderText(owner === 'character' ? 'Character name...' : 'Lorebook name...');
+    fireEvent.change(title, { target: { value: 'New owner' } });
+    await act(async () => fireEvent.submit(title.closest('form')!));
+    await entered.gate;
+    expect(injected).toBe(true);
+    expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Lorebook name' })).toBeNull();
+    if (laterActivity) {
+      await press(screen.getByRole('button', { name: 'Chat activity' }));
+      await press(within(screen.getByRole('region', { name: 'Chat activity' })).getByRole('button', { name: /Other card · Orion/ }));
+      expect(mocks.dismiss).not.toHaveBeenCalled();
+    }
+  } finally {
+    await act(async () => release.release());
+  }
+  if (result === 'committed before Activity') {
+    expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+    expect(visibleAtNextStamp).toBe('New owner');
+    expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(mocks.row);
+    expect(openingCommitted).toBe(true);
+    if (owner === 'lorebook') expect(snapshots).toHaveBeenCalledOnce();
+    return;
+  }
+  expect(openingCommitted).toBe(false);
+  if (owner === 'character') {
+    expect(createCard).toHaveBeenCalledOnce();
+    expect(vi.mocked(characterDb.updateLastOpened)).toHaveBeenCalledWith(created.id);
+    if (result === 'superseded rejection') {
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+      expect(showEphemeralToast).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+      expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(mocks.row);
+      await press(screen.getByTitle('Back to characters'));
+      expect(await screen.findByRole('heading', { name: created.name })).toBeTruthy();
+      return;
+    }
+    expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+    expect(await screen.findByRole('heading', { name: created.name })).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Character name...')).toBeNull();
+    const toast = vi.mocked(showEphemeralToast).mock.lastCall?.[0];
+    expect(toast).toMatchObject({ title: 'Could not open character', type: 'error', action: { label: 'Retry' } });
+    if (result === 'replacement before Retry') created = { ...created, createdAt: 'replaced' };
+    await act(async () => { toast?.action?.onClick(); });
+    expect(createCard).toHaveBeenCalledOnce();
+    if (result === 'replacement before Retry') {
+      expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+      expect(vi.mocked(characterDb.updateLastOpened)).toHaveBeenCalledExactlyOnceWith(created.id);
+      expect(vi.mocked(showEphemeralToast).mock.lastCall?.[0].action).toBeUndefined();
+    } else {
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', created.name);
+      expect(vi.mocked(characterDb.updateLastOpened).mock.calls).toEqual([[created.id], [created.id]]);
+    }
+  } else {
+    expect(createVault).toHaveBeenCalledOnce();
+    expect(snapshots).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('textbox', { name: 'Lorebook name' })).toBeNull();
+    expect(showEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Failed to create lorebook', type: 'error', message: 'Please try again.',
+    }));
   }
 });

@@ -152,12 +152,11 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
     const request = beginChatEditorOpen();
     let created: VaultLorebook | undefined;
     try {
-      const { opened } = await completeChatEditorHandoff(async () => {
-        created = await runLinkedLorebookTransaction(async () => {
+      const { opened } = await completeChatEditorHandoff(async acceptOpen => {
+        created = await acceptOpen(runLinkedLorebookTransaction, async () => {
           const book = await lorebookService.create(input);
           request.assertCurrent();
           await lorebookSnapshotService.createFromLorebook(book, 'open');
-          request.assertCurrent();
           return book;
         });
         return { opened: created };
@@ -174,8 +173,7 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
   const createAndOpenLinkedLorebook = useCallback(async (
     decision: EmbeddedBookReplacementDecision, request = beginChatEditorOpen(),
   ) => {
-    await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
-      request.assertCurrent();
+    await completeChatEditorHandoff(acceptOpen => acceptOpen(runLinkedLorebookTransaction, async () => {
       const created = await lorebookAttachmentService.createAndAttachFromEmbedded(decision);
       return { opened: await openPreparedLorebook(created, request) };
     }), showOpenedLorebook, { flush: 'local', request });
@@ -188,7 +186,7 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
       request.assertCurrent();
       if (options && 'linkedDecision' in options) {
         const { linkedDecision, reconcile } = options;
-        const { conflicts } = await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
+        const { conflicts } = await completeChatEditorHandoff(acceptOpen => acceptOpen(runLinkedLorebookTransaction, async () => {
           const { card, vault } = await lorebookAttachmentService.readEmbeddedDecision(linkedDecision);
           if (!vault || vault.id !== id || linkedDecision.attachment?.lorebookId !== id) {
             throw new EmbeddedBookDecisionExpired('The linked lorebook changed. Open it again to review the current copies.');
@@ -201,7 +199,6 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
           const decision = reconcile
             ? pushed?.replacement
             : await lorebookSnapshotService.getEmbeddedReplacementDecision(id, card.id);
-          request.assertCurrent();
           return { opened, decision, conflicts: prepared.conflicts };
         }), showOpenedLorebook, { flush: 'local', request });
         if (conflicts.size) showEphemeralToast({
@@ -217,7 +214,7 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
       const selected = await lorebookAttachmentService.readVaultDecision(id, options);
       request.assertCurrent();
       options?.onSelect?.(selected.createdAt);
-      await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => ({
+      await completeChatEditorHandoff(acceptOpen => acceptOpen(runLinkedLorebookTransaction, async () => ({
         opened: await openPreparedLorebook(
           await lorebookAttachmentService.readVaultDecision(id, { createdAt: selected.createdAt }), request,
         ),

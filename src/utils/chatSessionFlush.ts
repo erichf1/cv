@@ -3,6 +3,7 @@ import type { ChatOwnerType } from '../db/characterTypes';
 
 type Flush = () => void | Promise<void>;
 type Cancel = (type: ChatOwnerType, id: string) => Promise<void>;
+type AcceptOpen = <T>(transaction: (prepare: () => Promise<T>) => Promise<T>, prepare: () => Promise<T>) => Promise<T>;
 
 export interface ChatEditorOpenRequest {
   isCurrent(): boolean;
@@ -64,13 +65,23 @@ export async function releaseChatEditors(mode: 'all' | 'local' = 'all'): Promise
   await Promise.all([...editors.values()].map(({ flush, flushLocal }) => (mode === 'local' && flushLocal ? flushLocal : flush)()));
 }
 
+export function enqueueChatEditorHandoff<T>(
+  request: ChatEditorOpenRequest, operation: () => T | Promise<T>,
+): Promise<T> {
+  const handoff = handoffQueue.then(() => {
+    request.assertCurrent();
+    return operation();
+  });
+  handoffQueue = handoff.catch(() => undefined);
+  return handoff;
+}
+
 export function completeChatEditorHandoff<T>(
-  prepare: () => Promise<T>,
+  prepare: (acceptOpen: AcceptOpen) => Promise<T>,
   commit: (prepared: T) => void,
   { request = beginChatEditorOpen(), flush = 'all' }: { request?: ChatEditorOpenRequest; flush?: 'all' | 'local' } = {},
 ): Promise<T> {
-  const handoff = handoffQueue.then(async () => {
-    request.assertCurrent();
+  return enqueueChatEditorHandoff(request, async () => {
     const roots = new Set<HTMLElement>();
     for (const editor of editors.values()) {
       const root = editor.root?.();
@@ -78,11 +89,23 @@ export function completeChatEditorHandoff<T>(
       root.setAttribute('inert', '');
       roots.add(root);
     }
+    let accepted = false;
+    const acceptOpen: AcceptOpen = async (transaction, write) => {
+      const prepared = await transaction(async () => {
+        request.assertCurrent();
+        const value = await write();
+        // Passing this check reserves publication if the transaction commits.
+        request.assertCurrent();
+        return value;
+      });
+      accepted = true;
+      return prepared;
+    };
     try {
       await releaseChatEditors(flush);
       request.assertCurrent();
-      const prepared = await prepare();
-      request.assertCurrent();
+      const prepared = await prepare(acceptOpen);
+      if (!accepted) request.assertCurrent();
       flushSync(() => commit(prepared));
       return prepared;
     } catch (error) {
@@ -92,8 +115,6 @@ export function completeChatEditorHandoff<T>(
       for (const root of roots) root.removeAttribute('inert');
     }
   });
-  handoffQueue = handoff.catch(() => undefined);
-  return handoff;
 }
 
 export function registerChatOwnerCancellation(handler: Cancel): void {

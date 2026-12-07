@@ -19,7 +19,7 @@ import { blockStrayFileDrop } from './utils/strayFileDrop';
 import { translateDocument } from './i18n/translateDocument';
 import { showEphemeralToast } from './utils/ephemeralToast';
 import {
-  beginChatEditorOpen, ChatEditorHandoffSuperseded, invalidateChatEditorOpens,
+  beginChatEditorOpen, ChatEditorHandoffSuperseded, enqueueChatEditorHandoff, invalidateChatEditorOpens,
   type ChatEditorOpenRequest,
 } from './utils/chatSessionFlush';
 import { EmbeddedBookDecisionExpired } from './services/LorebookAttachmentService';
@@ -86,13 +86,12 @@ function AppContent({ chatIntent, onMobileAgentOpenChange }: {
 function AppRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { pathname } = location;
   const { currentCharacter, openCharacter } = useCharacterContext();
-  const characterId = currentCharacter?.id;
-  const characterCreatedAt = currentCharacter?.createdAt;
   const { currentLorebook, openLorebook } = useLorebookContext();
-  const lorebookId = currentLorebook?.id;
-  const lorebookCreatedAt = currentLorebook?.createdAt;
+  const owners = useRef({ character: currentCharacter, lorebook: currentLorebook });
+  useLayoutEffect(() => {
+    owners.current = { character: currentCharacter, lorebook: currentLorebook };
+  }, [currentCharacter, currentLorebook]);
   const [mobileAgentOpen, setMobileAgentOpen] = useState(false);
   const [intent, setIntent] = useState<(ChatWorkspaceIntent & { ownerType: ChatRun['ownerType'] })>();
 
@@ -174,12 +173,17 @@ function AppRoutes() {
   const openChat = useCallback(async (run: ChatRun) => {
     const ownerCreatedAt = run.ownerBase?.createdAt;
     const request = beginChatEditorOpen();
-    if (run.ownerType === 'character' && (characterId !== run.ownerId
-      || (ownerCreatedAt && characterCreatedAt !== ownerCreatedAt))) {
-      if (!await openCharacter(run.ownerId, { request, createdAt: ownerCreatedAt })) throw new Error('Could not open character');
-    } else if (run.ownerType === 'lorebook' && (lorebookId !== run.ownerId
-      || (ownerCreatedAt && lorebookCreatedAt !== ownerCreatedAt))) {
-      await openLorebook(run.ownerId, { request, createdAt: ownerCreatedAt });
+    const alreadyOpen = await enqueueChatEditorHandoff(request, () => {
+      const owner = owners.current[run.ownerType];
+      return owner?.id === run.ownerId && (!ownerCreatedAt || owner.createdAt === ownerCreatedAt);
+    });
+    request.assertCurrent();
+    if (!alreadyOpen) {
+      if (run.ownerType === 'character') {
+        if (!await openCharacter(run.ownerId, { request, createdAt: ownerCreatedAt })) throw new Error('Could not open character');
+      } else {
+        await openLorebook(run.ownerId, { request, createdAt: ownerCreatedAt });
+      }
     }
     request.assertCurrent();
     setIntent({
@@ -191,8 +195,8 @@ function AppRoutes() {
         void agentSessionService.dismiss(run).catch(console.error);
       },
     });
-    if (pathname !== '/') await navigate('/');
-  }, [characterId, characterCreatedAt, lorebookId, lorebookCreatedAt, navigate, openCharacter, openLorebook, pathname]);
+    if (committedLocation.current?.pathname !== '/') await navigate('/');
+  }, [navigate, openCharacter, openLorebook]);
 
   return (
     <>
