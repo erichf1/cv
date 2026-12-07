@@ -105,7 +105,7 @@ Click **Options** to cover the content editor. **Done** or **Escape** closes it.
 | **Non-recursable** | Other entries cannot unlock this one via recursive scanning |
 | **Prevent further recursion** | When this activates, it will not unlock further entries |
 | **Delay until recursion** | Only activates on recursive passes, not the first chat scan |
-| **Internal notes** | Optional notes (stored as the entry name field; not ST memo). Not included in standalone lorebook JSON, so they are lost on re-import. In card exports they fill the title if the entry has no title. |
+| **Internal notes** | CharacterVault includes these notes in the entry name metadata when exporting lorebook JSON and restores them on import. SillyTavern uses a separate memo and inserts the entry body when the entry activates. In card exports, these notes fill the title if the entry has no title. |
 
 SillyTavern positions such as Author's Note top/bottom and outlet show here as Before or After Character. They are kept on export unless you change **Position**.
 

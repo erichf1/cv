@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CharacterBook, VaultLorebook } from '../../src/db/characterTypes';
+import type { CharacterBook, CharacterLorebookAttachments, VaultLorebook } from '../../src/db/characterTypes';
 
 const {
   updateLorebook,
@@ -9,6 +9,9 @@ const {
   setCharacterLorebookAttachments,
   createLorebook,
   getLorebook,
+  getCharacter,
+  getChatRun,
+  putAttachment,
 } = vi.hoisted(() => ({
   updateLorebook: vi.fn(),
   getCharacterIdsLinkedToLorebook: vi.fn(),
@@ -17,10 +20,14 @@ const {
   setCharacterLorebookAttachments: vi.fn(),
   createLorebook: vi.fn(),
   getLorebook: vi.fn(),
+  getCharacter: vi.fn(),
+  getChatRun: vi.fn(),
+  putAttachment: vi.fn(),
 }));
 
 vi.mock('../../src/db/CharacterDatabase', () => ({
   characterDb: {
+    transaction: async (_mode: string, _tables: unknown, run: () => Promise<unknown>) => run(),
     updateLorebook,
     getCharacterIdsLinkedToLorebook,
     updateCharacterEmbeddedBook,
@@ -28,6 +35,9 @@ vi.mock('../../src/db/CharacterDatabase', () => ({
     setCharacterLorebookAttachments,
     createLorebook,
     getLorebook,
+    getCharacter,
+    characterLorebookAttachments: { put: putAttachment },
+    chatRuns: { get: getChatRun },
   },
 }));
 
@@ -36,6 +46,7 @@ import {
   cloneEmbeddedBook,
   lorebookAttachmentService,
   mergeLorebookEntries,
+  type SavedEmbeddedSync,
 } from '../../src/services/LorebookAttachmentService';
 
 function makeEntry(id: number, content: string) {
@@ -153,6 +164,7 @@ describe('mergeLorebookEntries', () => {
 
 describe('LorebookAttachmentService.writeEmbeddedToVault', () => {
   beforeEach(() => {
+    getLorebook.mockResolvedValue(makeVaultBook());
     updateLorebook.mockReset();
     getCharacterIdsLinkedToLorebook.mockReset();
     updateCharacterEmbeddedBook.mockReset();
@@ -207,7 +219,9 @@ describe('LorebookAttachmentService.writeEmbeddedToVault', () => {
     expect(embedded.entries[0].content).toBe('original');
   });
 
-  it('pushes the updated vault book to every linked character', async () => {
+  it('pushes the updated vault book to every synchronized linked character', async () => {
+    getCharacter.mockResolvedValue({ createdAt: 'created', data: { characterBook: makeVaultBook().book } });
+    getCharacterLorebookAttachments.mockImplementation(async (characterId: string) => ({ characterId, lorebookIds: ['vault-1'] }));
     getCharacterIdsLinkedToLorebook.mockResolvedValue(['char-a', 'char-b']);
 
     await lorebookAttachmentService.writeEmbeddedToVault(
@@ -234,6 +248,11 @@ describe('LorebookAttachmentService.writeEmbeddedToVault', () => {
 
 describe('LorebookAttachmentService.writeVaultToLinkedCharacters', () => {
   beforeEach(() => {
+    getLorebook.mockResolvedValue(makeVaultBook());
+    getCharacter.mockResolvedValue({ createdAt: 'created', data: { characterBook: undefined } });
+    getCharacterLorebookAttachments.mockImplementation(async (id: string) => ({
+      characterId: id, lorebookIds: ['vault-1'], updatedAt: 'linked',
+    }));
     getCharacterIdsLinkedToLorebook.mockReset();
     updateCharacterEmbeddedBook.mockReset();
     updateCharacterEmbeddedBook.mockResolvedValue(true);
@@ -269,8 +288,47 @@ describe('LorebookAttachmentService.writeVaultToLinkedCharacters', () => {
     expect(updateCharacterEmbeddedBook).not.toHaveBeenCalled();
   });
 
+  it('skips a scheduled propagation when the source vault revision has advanced', async () => {
+    getCharacterIdsLinkedToLorebook.mockResolvedValue(['char-a']);
+    getLorebook.mockResolvedValue(makeVaultBook({ updatedAt: '2021-01-01T00:00:00.000Z' }));
+
+    await expect(lorebookAttachmentService.writeVaultToLinkedCharacters('vault-1', makeVaultBook())).resolves.toBe(0);
+    expect(updateCharacterEmbeddedBook).not.toHaveBeenCalled();
+  });
+
+  it('copies to a staged destination that restored the synchronized content at a later revision', async () => {
+    const previous = makeVaultBook();
+    const saved = makeVaultBook({
+      updatedAt: '2021-01-01T00:00:00.000Z',
+      book: { ...previous.book, entries: [makeEntry(0, 'New vault content')] },
+    });
+    getLorebook.mockResolvedValue(previous);
+    updateLorebook.mockResolvedValue(saved);
+    getCharacterIdsLinkedToLorebook.mockResolvedValue(['edited', 'unchanged']);
+    const attachments = new Map<string, CharacterLorebookAttachments>();
+    getCharacterLorebookAttachments.mockImplementation(async (id: string) => attachments.get(id)
+      ?? { characterId: id, lorebookIds: ['vault-1'], updatedAt: 'linked' });
+    putAttachment.mockImplementation(async (row: CharacterLorebookAttachments) => attachments.set(row.characterId, row));
+    getCharacter.mockImplementation(async () => ({
+      createdAt: 'created', embeddedBookRevision: 1, data: { characterBook: cloneBookForEmbed(previous) },
+    }));
+    const copy = await lorebookAttachmentService.stageVaultCopy(previous.id, { book: saved.book });
+    getLorebook.mockResolvedValue(saved);
+    getCharacter.mockImplementation(async (id: string) => ({
+      createdAt: 'created', embeddedBookRevision: id === 'edited' ? 3 : 1,
+      data: { characterBook: cloneBookForEmbed(previous) },
+    }));
+
+    expect(await lorebookAttachmentService.writeDeferredVaultCopy(copy)).toEqual({ copied: 2, conflicts: [] });
+    expect(updateCharacterEmbeddedBook).toHaveBeenCalledWith('edited', cloneBookForEmbed(saved));
+    expect(updateCharacterEmbeddedBook).toHaveBeenCalledWith('unchanged', cloneBookForEmbed(saved));
+  });
+
   it('does not count characters that disappeared during the write', async () => {
     getCharacterIdsLinkedToLorebook.mockResolvedValue(['gone', 'still-here']);
+    getCharacter.mockImplementation(async (id: string) => id === 'gone' ? undefined : {
+      createdAt: 'created', data: { characterBook: undefined },
+    });
     updateCharacterEmbeddedBook.mockImplementation(async (id: string) => id !== 'gone');
 
     const written = await lorebookAttachmentService.writeVaultToLinkedCharacters(
@@ -285,6 +343,9 @@ describe('LorebookAttachmentService.writeVaultToLinkedCharacters', () => {
 describe('LorebookAttachmentService.syncSavedEmbedded', () => {
   const vault = makeVaultBook();
   const inSync = cloneBookForEmbed(vault);
+  const attachment = { updatedAt: '2020-01-01T00:00:00.000Z' };
+  const revision = { createdAt: 'created', embeddedBookRevision: 1 };
+  const savedSync: SavedEmbeddedSync = { characterId: 'char-1', lorebookId: vault.id, attachment, revision, previousBook: inSync };
   const edited: CharacterBook = {
     ...inSync,
     entries: [makeEntry(0, 'edited on the card')],
@@ -299,9 +360,12 @@ describe('LorebookAttachmentService.syncSavedEmbedded', () => {
     getCharacterLorebookAttachments.mockResolvedValue({
       characterId: 'char-1',
       lorebookIds: ['vault-1'],
-      updatedAt: '2020-01-01T00:00:00.000Z',
+      ...attachment,
     });
     getLorebook.mockResolvedValue(vault);
+    getCharacter.mockImplementation(async (id: string) => ({
+      id, ...revision, data: { characterBook: id === 'char-1' ? edited : inSync },
+    }));
     getCharacterIdsLinkedToLorebook.mockResolvedValue(['char-1', 'char-2']);
     updateCharacterEmbeddedBook.mockResolvedValue(true);
     updateLorebook.mockImplementation(async (id: string, input: { book: CharacterBook; name?: string }) => ({
@@ -312,45 +376,41 @@ describe('LorebookAttachmentService.syncSavedEmbedded', () => {
   });
 
   it('pushes a card edit when the card matched the vault book before the save', async () => {
-    const synced = await lorebookAttachmentService.syncSavedEmbedded('char-1', inSync, edited);
+    const synced = await lorebookAttachmentService.syncSavedEmbedded(savedSync);
 
-    expect(synced).toBe(true);
+    expect(synced).toEqual({ pushedToVault: true });
     const written = (updateLorebook.mock.calls[0] as [string, { book: CharacterBook }])[1].book;
-    expect(written.entries[0].content).toBe('edited on the card');
-    expect(updateCharacterEmbeddedBook).toHaveBeenCalledTimes(1);
-    expect(updateCharacterEmbeddedBook.mock.calls[0][0]).toBe('char-2');
+    expect(written.entries[0]).toMatchObject({ content: 'edited on the card', entryIdentity: expect.any(String) });
+    expect(updateCharacterEmbeddedBook.mock.calls.map(([id, book]) => [id, book.entries])).toEqual([
+      ['char-1', written.entries], ['char-2', written.entries],
+    ]);
   });
 
   it('leaves the vault book alone when the card was not in sync before the save', async () => {
     const ownBook: CharacterBook = { ...inSync, entries: [makeEntry(0, 'card kept its own entries')] };
 
-    const synced = await lorebookAttachmentService.syncSavedEmbedded('char-1', ownBook, edited);
+    const synced = await lorebookAttachmentService.syncSavedEmbedded({ ...savedSync, previousBook: ownBook });
 
-    expect(synced).toBe(false);
+    expect(synced).toEqual({ pushedToVault: false });
     expect(updateLorebook).not.toHaveBeenCalled();
   });
 
-  it('skips saves that did not change the lorebook', async () => {
-    const synced = await lorebookAttachmentService.syncSavedEmbedded(
-      'char-1',
-      inSync,
-      structuredClone(inSync),
-    );
+  it('skips saves without a captured embedded edit', async () => {
+    const synced = await lorebookAttachmentService.syncSavedEmbedded(undefined);
 
-    expect(synced).toBe(false);
+    expect(synced).toEqual({ pushedToVault: false });
     expect(getCharacterLorebookAttachments).not.toHaveBeenCalled();
     expect(updateLorebook).not.toHaveBeenCalled();
   });
 
   it('treats an unnamed card book as matching and keeps the vault name', async () => {
     const unnamed: CharacterBook = { ...inSync, name: '' };
+    const next = { ...edited, name: '' };
+    getCharacter.mockResolvedValueOnce({ ...revision, data: { characterBook: next } });
 
-    const synced = await lorebookAttachmentService.syncSavedEmbedded('char-1', unnamed, {
-      ...edited,
-      name: '',
-    });
+    const synced = await lorebookAttachmentService.syncSavedEmbedded({ ...savedSync, previousBook: unnamed });
 
-    expect(synced).toBe(true);
+    expect(synced).toEqual({ pushedToVault: true });
     const input = (updateLorebook.mock.calls[0] as [string, { book: CharacterBook; name?: string }])[1];
     expect(input.name).toBe('Book name');
   });
@@ -360,6 +420,7 @@ describe('LorebookAttachmentService.createAndAttachFromEmbedded', () => {
   beforeEach(() => {
     createLorebook.mockReset();
     setCharacterLorebookAttachments.mockReset();
+    getCharacterLorebookAttachments.mockReset().mockResolvedValue(undefined);
     createLorebook.mockImplementation(async (input: { name: string; book: CharacterBook }) =>
       makeVaultBook({
         id: 'vault-new',
@@ -375,6 +436,14 @@ describe('LorebookAttachmentService.createAndAttachFromEmbedded', () => {
       }),
     );
   });
+
+  const storeEmbedded = (embedded: CharacterBook) => {
+    getCharacter.mockResolvedValue({
+      id: 'char-1', name: 'Card', createdAt: 'created', embeddedBookRevision: 1,
+      data: { characterBook: embedded },
+    });
+    return lorebookAttachmentService.getEmbeddedBookReplacementTarget('char-1');
+  };
 
   it('creates the vault book then attaches it before returning', async () => {
     const order: string[] = [];
@@ -396,11 +465,8 @@ describe('LorebookAttachmentService.createAndAttachFromEmbedded', () => {
       extensions: {},
     };
 
-    const created = await lorebookAttachmentService.createAndAttachFromEmbedded(
-      'char-1',
-      embedded,
-      'Fallback',
-    );
+    const { decision } = await storeEmbedded(embedded);
+    const created = await lorebookAttachmentService.createAndAttachFromEmbedded(decision);
 
     expect(created.id).toBe('vault-new');
     expect(order).toEqual(['create', 'attach']);
@@ -416,11 +482,22 @@ describe('LorebookAttachmentService.createAndAttachFromEmbedded', () => {
       extensions: {},
     };
 
-    await lorebookAttachmentService.createAndAttachFromEmbedded('char-1', embedded, 'Fallback');
+    const { decision } = await storeEmbedded(embedded);
+    await lorebookAttachmentService.createAndAttachFromEmbedded(decision);
     const written = (createLorebook.mock.calls[0] as [{ book: CharacterBook }])[0].book;
     written.entries[0].content = 'mutated after create';
 
     expect(embedded.entries[0].content).toBe('original');
+  });
+
+  it('preserves a link added after the unlinked decision was captured', async () => {
+    const { decision } = await storeEmbedded(makeVaultBook().book);
+    getCharacterLorebookAttachments.mockResolvedValue({
+      characterId: 'char-1', lorebookIds: ['other'], attachmentId: 'new-link', updatedAt: 'attached',
+    });
+    await expect(lorebookAttachmentService.createAndAttachFromEmbedded(decision)).rejects.toThrow('attachment changed');
+    expect(createLorebook).not.toHaveBeenCalled();
+    expect(setCharacterLorebookAttachments).not.toHaveBeenCalled();
   });
 });
 

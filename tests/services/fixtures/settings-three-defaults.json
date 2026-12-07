@@ -1,0 +1,160 @@
+{
+  "kind": "charactervault-settings",
+  "version": 1,
+  "exportedAt": "2026-01-01T00:00:00.000Z",
+  "includeKeys": false,
+  "settings": {
+    "ai": {
+      "baseUrl": "https://nano-gpt.com/api/v1",
+      "cardTargetLanguage": "en",
+      "apiKey": "",
+      "apiKeysByBaseUrl": {},
+      "modelId": "",
+      "modelIdsByBaseUrl": {},
+      "availableModels": [],
+      "enableStreaming": true,
+      "enableReasoning": true,
+      "showReasoning": true,
+      "reasoningEffort": "medium",
+      "providerByModelId": {},
+      "subscriptionModelsOnly": false,
+      "billingMode": "sub",
+      "enableCacheProviderRouting": false,
+      "customBaseUrlPresets": [],
+      "lastCustomBaseUrl": "",
+      "openRouter": {
+        "providerByModelId": {},
+        "pinnedHostOnly": false,
+        "denyDataCollection": false,
+        "zdrOnly": false,
+        "hideUnknownQuant": false,
+        "freeModelsOnly": false,
+        "exactoForAgent": false
+      }
+    },
+    "sampler": {
+      "temperature": 1,
+      "topP": 1,
+      "contextLength": 8192,
+      "maxTokens": 2048
+    },
+    "prompts": {
+      "expand": "Please expand and elaborate on the following text, adding more detail and depth while maintaining the same style and tone:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the expanded text without any additional commentary.",
+      "rewrite": "Please rewrite the following text to improve clarity, flow, and impact while preserving the original meaning:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the rewritten text without any additional commentary.",
+      "instruct": "Please apply the following instruction to the text below:\n\nInstruction: ${instruction}\n\nText:\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the modified text without any additional commentary.",
+      "shorten": "Please shorten and condense the following text, making it more concise while preserving the key meaning and essential details:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the shortened text without any additional commentary.",
+      "lengthen": "Please lengthen the following text by adding more detail, depth, and elaboration while maintaining the same style and tone:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the lengthened text without any additional commentary.",
+      "vivid": "Please rewrite the following text to make it more vivid and descriptive, adding sensory details, imagery, and evocative language:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the enhanced text without any additional commentary.",
+      "emotion": "Please rewrite the following text to add more emotional depth, feeling, and character voice while preserving the original meaning:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the enhanced text without any additional commentary.",
+      "grammar": "Please fix any grammar, spelling, and punctuation errors in the following text while preserving the original meaning and style:\n\n\"\"\"\n${text}\n\"\"\"\n\nProvide only the corrected text without any additional commentary."
+    },
+    "promptModels": {},
+    "agentModel": null,
+    "toolbar": {
+      "order": [
+        "expand",
+        "rewrite",
+        "instruct",
+        "shorten",
+        "lengthen",
+        "vivid",
+        "emotion",
+        "grammar"
+      ],
+      "customOps": []
+    },
+    "studio": {
+      "enabledFields": {
+        "name": true,
+        "description": true,
+        "first_mes": true,
+        "mes_example": true
+      },
+      "prompts": {
+        "system": "You write character cards for SillyTavern roleplay. Output only the requested field: no preamble, labels, or closing remarks. Call the player {{user}}. Any genre or theme is allowed.",
+        "name": "Name a character for this concept: \"${concept}\"\n\n- If the concept gives a name, use it exactly.\n- Otherwise choose a first name, plus a surname if it fits, that suits the character's culture, era, and setting.\n- Avoid overused names like Elara, Lyra, Seraphina, Kael, or Zephyr, and word-compound names like \"Stormrider\".\n- Output only the name, on one line.",
+        "description": "Write a character description for \"${name}\" based on this concept: \"${concept}\"${styleBlock}\n\nStart with \"# ${name}\", then use \"## \" section headings with \"- \" bullets: 3-6 short, concrete bullets per section. No bold or asterisks.\n\nSections, in this order. Skip any that don't apply:\n## Appearance: age, build, face, clothing\n## Personality: core traits, at least one real flaw, how they act with strangers vs. people they trust\n## Speech: how they talk (vocabulary, rhythm, habits)\n## Likes\n## Dislikes\n## Skills\n## Goals\n## Relationship with {{user}}: only if the concept names one\n## Sexual Kinks: only if the concept is explicitly sexual, and then the character must be an adult with a stated age of 18 or older\n## Background: one short prose paragraph\n\nBe specific, not generic, and keep details consistent. Don't invent a role or history for {{user}}.",
+        "first_mes": "Write ${name}'s opening roleplay message to {{user}}.\n\nConcept: \"${concept}\"\nDescription:\n${description}${styleBlock}\n\n- ${narrationRule}\n- Actions in *asterisks*, dialogue in \"quotes\".\n- 2-4 paragraphs: set the scene, show who ${name} is through what they do and say, and end on something {{user}} can respond to.\n- Never write {{user}}'s actions, words, thoughts, or feelings, and don't assume their gender or appearance.",
+        "mes_example": "Write 3 example exchanges that show how ${name} talks and acts.\n\nConcept: \"${concept}\"\nDescription:\n${description}${firstMessageBlock}${styleBlock}\n\nFormat each exchange exactly like this:\n<START>\n{{user}}: [one line]\n{{char}}: [reply]\n\n- ${narrationRule}\n- Actions in *asterisks*, dialogue in \"quotes\". Each {{char}} reply is 1-2 paragraphs in the same style as the opening message.\n- Show three different moments: everyday, tense or emotional, and one that shows a quirk or skill. Don't repeat the opening message or reuse catchphrases.\n- Write {{char}} instead of the character's name.\n- Never write {{user}}'s actions, words, thoughts, or feelings, and don't assume their gender or appearance."
+      },
+      "tags": {
+        "hideNsfw": false,
+        "hiddenCategories": [],
+        "customTags": {}
+      }
+    },
+    "studioFavorites": [],
+    "ui": {
+      "theme": "dark",
+      "editorFontSize": 16,
+      "sidebarWidth": 280,
+      "showLuckyVortex": true,
+      "markdownImageOpenLinks": true,
+      "defaultChatPanel": "orion",
+      "requireAgentReview": false,
+      "agentKeepEdits": false,
+      "agentSkillsEnabled": true,
+      "creatorNotesRemoteWarning": true,
+      "exportChecklist": true,
+      "roleplayHighlight": {
+        "enabled": true,
+        "dialogue": "#b45309",
+        "narration": "",
+        "action": "#707070"
+      },
+      "macroHighlight": {
+        "char": "",
+        "user": ""
+      },
+      "macroAutoConvert": true,
+      "spellcheck": {
+        "enabled": true,
+        "language": "en",
+        "ignoredWords": [],
+        "customWords": []
+      }
+    },
+    "sectionOrder": [
+      "image",
+      "name",
+      "description",
+      "first_mes",
+      "alternate_greetings",
+      "mes_example",
+      "scenario",
+      "physical_description",
+      "personality",
+      "system_prompt",
+      "post_history_instructions",
+      "lorebook",
+      "creator",
+      "creator_notes",
+      "tags",
+      "character_version",
+      "extensions",
+      "avatar"
+    ],
+    "hiddenSections": [],
+    "contextSectionIds": [],
+    "agentSkills": [
+      {
+        "id": "default-greeting-writer",
+        "name": "Greeting Writer",
+        "description": "Use when writing or revising first_mes or alternate greetings.",
+        "content": "Goal: openings that hand {{user}} a scene to step into.\n\n1. read_field description before writing. Do not contradict it.\n2. Make each greeting a different situation: vary place, time, mood, and how {{char}} and {{user}} meet. Do not reuse the first_mes setup.\n3. Write from {{char}}'s side. Never write {{user}}'s actions, words, thoughts, or feelings.\n4. Use the {{char}} and {{user}} macros where the card already does.\n5. Keep the card's existing format (asterisk actions, quotes, tense, person). Match first_mes if it has a style.\n6. 150 to 400 words unless the user asks otherwise. Open in motion, not with backstory.\n7. End on something {{user}} can answer: a question, an offer, a choice, or a moment that needs a reaction.\n8. Add new alternates with add_greeting. To revise one, read_greeting, then replace_in_greeting or update_greeting."
+      },
+      {
+        "id": "default-lorebook-entries",
+        "name": "Lorebook Entries",
+        "description": "Use when adding lorebook entries or revising their keys or bodies.",
+        "content": "1. One topic per entry: a place, person, faction, item, or custom. Split an entry that covers several.\n2. Check the catalog for an entry on the same topic first; revise it instead of adding a near-duplicate.\n3. Keys: 2 to 5 words a chat would actually say, such as the name, short forms, and plural or possessive forms. Skip common words (the, war, king, magic) that fire on unrelated chat.\n4. Body: plain facts in 50 to 200 words. Lead with what it is, then what matters in play. No story prose and no instructions to the AI.\n5. Do not repeat {{char}}'s core traits in entries; those belong in description.\n6. Name another entry's key words in a body only when the link matters, since that is what drives recursion.\n7. After writing, test_keys with a line or two of sample chat to check that the new keys fire and common words do not."
+      },
+      {
+        "id": "default-cut-ai-slop",
+        "name": "Cut AI Slop",
+        "description": "Use when the user asks to clean up, de-slop, or tighten prose in the card or book.",
+        "content": "Remove stock AI phrasing while keeping meaning, facts, and voice.\n\nLook for:\n- Stock body reactions: shivers down a spine, a breath hitching, a smirk playing on lips, eyes sparkling with mischief, a breath they didn't know they were holding.\n- Filler: \"a mix of\", \"a testament to\", \"can't help but\", \"little did they know\", \"the air thick with\", \"barely above a whisper\".\n- Overused words: tapestry, palpable, unspoken, ministrations, ozone, padded.\n- Stacked adjectives and three-item lists used only for rhythm.\n- Em dashes used as a habit rather than for a real break.\n\nRules:\n1. search for a phrase before editing; edit only the places that use it.\n2. Replace it with a concrete detail that fits the character, or cut it. Do not swap one cliche for another.\n3. Fix small spans with replace_in_field, replace_in_greeting, or replace_in_entry. Do not rewrite whole fields unless the user asks.\n4. Keep {{char}} and {{user}} macros, dialogue meaning, and formatting intact.\n5. Finish with a short list of what you changed and where."
+      }
+    ]
+  }
+}

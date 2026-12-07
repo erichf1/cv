@@ -59,7 +59,7 @@ Standalone books have their own snapshot history (similar to character snapshots
 | :--- | :--- |
 | **Opened** | Baseline when the book is first opened. You can update it in place; you cannot delete it. It stays last in the list. |
 | **Manual** | **Save snapshot** in the Snapshots modal (only if something changed) |
-| **Auto** | Taken before an Agent run, and before **Open in vault** on a character replaces the book's contents |
+| **Auto** | Taken before an Agent writes and when you confirm replacing the vault book from a character |
 | **Find & Replace** | Taken just before a [Find & Replace](#find-replace) changes the book |
 | **Rollback** | After restoring a previous snapshot |
 
@@ -87,20 +87,19 @@ Merging also **unlinks** the book, so the merged lorebook never syncs back into 
 
 ### How they stay in sync
 
-Once linked, the library book and the lorebook on the character are kept together:
+Edits propagate while the character and library book share a verified version. A book can have synchronized characters and characters with independent edits.
 
 | You do this | What happens |
 | :--- | :--- |
-| Edit the lorebook on the character (by hand or with the Agent) | The library book and every other linked character update as the edit saves |
-| Restore a snapshot of the character | The restored lorebook goes to the library book and every other linked character |
-| Click **Open in vault** on the character | The library book updates to match the character, then opens |
-| Edit the book in the Lorebooks workspace | Every linked character’s lorebook updates |
-| Restore a snapshot of the library book | Linked characters get that restored version too |
+| Edit the lorebook on a synchronized character | The library book and other synchronized characters update as the edit saves. |
+| Restore a snapshot of a synchronized character | The restored lorebook can propagate to the library book and other synchronized characters. |
+| Click **Open in vault** on the character | The vault book opens. If the books differ and CharacterVault cannot establish their shared version, choose **Keep vault book** or **Replace vault book**. |
+| Edit or restore the library book | Synchronized characters receive the change. Characters with independent edits keep their own versions. |
 
 Leaving a character or the lorebook workspace (back to the library, **Open in vault**, or opening a linked character) finishes any pending update first.
 
-::: warning A character that does not match the library book
-Edits on the character sync only while its lorebook matches the library book. If you linked a book but skipped the copy, edits stay on that character, and later library edits still replace them. To make this character's lorebook the shared one, click **Open in vault**: it puts the character's lorebook over the library book and every other linked character. An **Auto** snapshot of the library book is saved first, so you can restore it from **Snapshots**. Agent edits on the character always sync.
+::: warning Different versions of a linked book
+If you skipped copying the book when linking it, edits can stay on the character. Use **Open in vault** and choose **Replace vault book** to make that version the shared one. CharacterVault takes an **Auto** snapshot before replacing the vault contents. The Agent review can offer **Apply to this card only** when the linked book needs a separate decision.
 :::
 
 ### Export, detach, and sharing
@@ -112,7 +111,7 @@ Edits on the character sync only while its lorebook matches the library book. If
 
 ### Linked characters (from the book)
 
-In the lorebook workspace, **Linked** lists characters that use this book. Opening one of them saves the book first so the character already has your latest edits.
+In the lorebook workspace, **Linked** lists characters that use this book. Opening a character first saves the book and updates synchronized copies.
 
 ## Import & export formats
 

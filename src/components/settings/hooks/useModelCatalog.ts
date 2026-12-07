@@ -18,6 +18,7 @@ import {
   createProviderSessionId,
   filterOpenRouterModels,
   getKnownZaiModels,
+  getProxyProviderScope,
   isOpenCodeGoBaseUrl,
   isOpenRouterBaseUrl,
   isZaiCodingPlanBaseUrl,
@@ -50,6 +51,13 @@ interface CachedModels {
   models: AIModelInfo[];
   fetchedAt: number;
   subscriptionOnly: boolean;
+  scope?: string;
+}
+
+function catalogScope(ai: AIConfig, url: string, apiKey?: string): string | undefined {
+  return getProxyProviderScope(ai, url, apiKey ?? (normalizeBaseUrl(ai.baseUrl) === url
+    ? ai.apiKey
+    : getStoredApiKey(ai.apiKeysByBaseUrl, url)));
 }
 
 export interface FetchModelsCallOptions {
@@ -64,7 +72,7 @@ interface UseModelCatalogOptions {
   addToast: AddToast;
 }
 
-function withoutKey(record: Record<string, string>, key: string): Record<string, string> {
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record;
   const next = { ...record };
   delete next[key];
@@ -88,10 +96,10 @@ export function useModelCatalog({
   setDraft,
   addToast,
 }: UseModelCatalogOptions) {
-  const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [manualFetch, setManualFetch] = useState<{ url: string; scope?: string } | null>(null);
   const [modelsByBaseUrl, setModelsByBaseUrl] = useState<Record<string, CachedModels>>({});
-  const [modelFetchErrorByBaseUrl, setModelFetchErrorByBaseUrl] = useState<Record<string, string>>({});
-  const [fetchingModelsByBaseUrl, setFetchingModelsByBaseUrl] = useState<Record<string, boolean>>(
+  const [modelFetchErrorByBaseUrl, setModelFetchErrorByBaseUrl] = useState<Record<string, { message: string; scope?: string }>>({});
+  const [fetchingModelsByBaseUrl, setFetchingModelsByBaseUrl] = useState<Record<string, { scope?: string }>>(
     {}
   );
   const [modelProviders, setModelProviders] = useState<ModelProvider[]>([]);
@@ -129,7 +137,7 @@ export function useModelCatalog({
       setFetchingModelsByBaseUrl({});
       setModelProviders([]);
       setSupportsProviderSelection(false);
-      setIsFetchingModels(false);
+      setManualFetch(null);
       setIsFetchingProviders(false);
       setDraft((prev) =>
         prev.ai.availableModels?.length
@@ -151,7 +159,7 @@ export function useModelCatalog({
 
   const isCacheStale = (normalizedUrl: string, subscriptionOnly: boolean): boolean => {
     const cached = modelsByBaseUrlRef.current[normalizedUrl];
-    if (!cached) return true;
+    if (!cached || cached.scope !== catalogScope(draftRef.current.ai, normalizedUrl)) return true;
     if (cached.subscriptionOnly !== subscriptionOnly) return true;
     return Date.now() - cached.fetchedAt > MODEL_CACHE_STALENESS_MS;
   };
@@ -163,19 +171,25 @@ export function useModelCatalog({
       options?: FetchModelsCallOptions
     ): Promise<AIModelInfo[]> => {
       const normalizedUrl = normalizeBaseUrl(baseUrl);
+      const scope = catalogScope(draftRef.current.ai, normalizedUrl, apiKey);
+      const isCurrent = () => scope === catalogScope(draftRef.current.ai, normalizedUrl);
+      const cached = modelsByBaseUrlRef.current[normalizedUrl];
+      const cachedModels = cached?.scope === scope ? cached?.models ?? [] : [];
       const subscriptionOnly =
         options?.subscriptionOnly ?? !!draftRef.current.ai.subscriptionModelsOnly;
       if (!isOpenRef.current || !mountedRef.current) {
-        return modelsByBaseUrlRef.current[normalizedUrl]?.models ?? [];
+        return cachedModels;
       }
-      if (fetchingModelsByBaseUrlRef.current[normalizedUrl]) {
-        return modelsByBaseUrlRef.current[normalizedUrl]?.models ?? [];
+      const fetching = fetchingModelsByBaseUrlRef.current[normalizedUrl];
+      if (fetching && fetching.scope === scope) {
+        return cachedModels;
       }
       const signal = catalogAbortRef.current?.signal;
       if (signal?.aborted) {
-        return modelsByBaseUrlRef.current[normalizedUrl]?.models ?? [];
+        return cachedModels;
       }
-      setFetchingModelsByBaseUrl((prev) => ({ ...prev, [normalizedUrl]: true }));
+      const request = { scope };
+      setFetchingModelsByBaseUrl((prev) => ({ ...prev, [normalizedUrl]: request }));
       try {
         const aiService = new AIService(
           { ...draftRef.current.ai, baseUrl, apiKey, subscriptionModelsOnly: subscriptionOnly },
@@ -189,26 +203,28 @@ export function useModelCatalog({
             sessionId: catalogSessionIdRef.current ??= createProviderSessionId(),
           }),
         });
+        if (!isCurrent()) return [];
         if (mountedRef.current && isOpenRef.current && !signal?.aborted) {
           setModelsByBaseUrl((prev) => ({
             ...prev,
-            [normalizedUrl]: { models, fetchedAt: Date.now(), subscriptionOnly },
+            [normalizedUrl]: { models, fetchedAt: Date.now(), subscriptionOnly, scope },
           }));
           setModelFetchErrorByBaseUrl((prev) => withoutKey(prev, normalizedUrl));
         }
         return models;
       } catch (err) {
         if (isAbortError(err)) {
-          return modelsByBaseUrlRef.current[normalizedUrl]?.models ?? [];
+          return isCurrent() ? cachedModels : [];
         }
-        if (mountedRef.current && isOpenRef.current) {
+        if (mountedRef.current && isOpenRef.current && !signal?.aborted && isCurrent()) {
           const message = err instanceof AIError ? err.message : 'Failed to fetch models';
-          setModelFetchErrorByBaseUrl((prev) => ({ ...prev, [normalizedUrl]: message }));
+          setModelFetchErrorByBaseUrl((prev) => ({ ...prev, [normalizedUrl]: { message, scope } }));
         }
         return [];
       } finally {
         if (mountedRef.current && isOpenRef.current) {
-          setFetchingModelsByBaseUrl((prev) => ({ ...prev, [normalizedUrl]: false }));
+          setFetchingModelsByBaseUrl((prev) => prev[normalizedUrl] === request
+            ? withoutKey(prev, normalizedUrl) : prev);
         }
       }
     },
@@ -219,9 +235,10 @@ export function useModelCatalog({
   fetchModelsForUrlRef.current = fetchModelsForUrl;
 
   const showModelsIfCurrent = useCallback(
-    (normalizedUrl: string, models: AIModelInfo[]) => {
+    (normalizedUrl: string, models: AIModelInfo[], scope?: string) => {
       setDraft((prev) =>
-        normalizeBaseUrl(prev.ai.baseUrl) === normalizedUrl && !getKnownZaiModels(prev.ai)
+        normalizeBaseUrl(prev.ai.baseUrl) === normalizedUrl && !getKnownZaiModels(prev.ai) &&
+          scope === catalogScope(prev.ai, normalizedUrl)
           ? { ...prev, ai: { ...prev.ai, availableModels: models } }
           : prev
       );
@@ -256,18 +273,16 @@ export function useModelCatalog({
             normalizeBaseUrl(draftRef.current.ai.baseUrl) === normalizedUrl &&
             cached
           ) {
-            setDraft((prev) => ({
-              ...prev,
-              ai: { ...prev.ai, availableModels: cached.models },
-            }));
+            showModelsIfCurrent(normalizedUrl, cached.models, cached.scope);
           }
           continue;
         }
 
+        const scope = catalogScope(draftRef.current.ai, normalizedUrl, apiKey);
         fetches.push(
           fetchModelsForUrl(presetUrl, apiKey, { subscriptionOnly }).then((models) => {
             if (!mountedRef.current || !isOpenRef.current) return;
-            showModelsIfCurrent(normalizedUrl, models);
+            showModelsIfCurrent(normalizedUrl, models, scope);
           })
         );
       }
@@ -276,16 +291,15 @@ export function useModelCatalog({
     };
 
     void autoFetch();
-  }, [isOpen, isLoading, fetchModelsForUrl, setDraft, showModelsIfCurrent]);
+  }, [isOpen, isLoading, fetchModelsForUrl, showModelsIfCurrent]);
 
   const fetchModels = useCallback(
     async (options?: FetchModelsCallOptions) => {
-      if (mountedRef.current) setIsFetchingModels(true);
       const fetchedUrl = normalizeBaseUrl(draftRef.current.ai.baseUrl);
-      if (getKnownZaiModels(draftRef.current.ai, fetchedUrl)) {
-        if (mountedRef.current) setIsFetchingModels(false);
-        return;
-      }
+      const scope = catalogScope(draftRef.current.ai, fetchedUrl);
+      if (!mountedRef.current || !isOpenRef.current || getKnownZaiModels(draftRef.current.ai, fetchedUrl)) return;
+      const request = { url: fetchedUrl, scope };
+      setManualFetch(request);
       try {
         const { ai, sampler } = draftRef.current;
         const subscriptionOnly =
@@ -313,21 +327,25 @@ export function useModelCatalog({
             sessionId: catalogSessionIdRef.current ??= createProviderSessionId(),
           }),
         });
-        if (!mountedRef.current || !isOpenRef.current || signal?.aborted) return;
-        showModelsIfCurrent(fetchedUrl, models);
+        if (!mountedRef.current || !isOpenRef.current || signal?.aborted ||
+            scope !== catalogScope(draftRef.current.ai, fetchedUrl)) return;
+        showModelsIfCurrent(fetchedUrl, models, scope);
         setModelsByBaseUrl((prev) => ({
           ...prev,
-          [fetchedUrl]: { models, fetchedAt: Date.now(), subscriptionOnly },
+          [fetchedUrl]: { models, fetchedAt: Date.now(), subscriptionOnly, scope },
         }));
         setModelFetchErrorByBaseUrl((prev) => withoutKey(prev, fetchedUrl));
         addToast('success', t('Fetched {count} models', { count: models.length }));
       } catch (err) {
-        if (!mountedRef.current || !isOpenRef.current || isAbortError(err)) return;
+        if (!mountedRef.current || !isOpenRef.current || isAbortError(err) ||
+            scope !== catalogScope(draftRef.current.ai, fetchedUrl)) return;
         const message = err instanceof AIError ? err.message : 'Failed to fetch models';
-        setModelFetchErrorByBaseUrl((prev) => ({ ...prev, [fetchedUrl]: message }));
+        setModelFetchErrorByBaseUrl((prev) => ({ ...prev, [fetchedUrl]: { message, scope } }));
         addToast('error', message);
       } finally {
-        if (mountedRef.current && isOpenRef.current) setIsFetchingModels(false);
+        if (mountedRef.current && isOpenRef.current) {
+          setManualFetch((prev) => prev === request ? null : prev);
+        }
       }
     },
     [addToast, showModelsIfCurrent]
@@ -430,9 +448,10 @@ export function useModelCatalog({
       if (cachedModels.length === 0) {
         const apiKey = draftRef.current.ai.apiKeysByBaseUrl?.[normalizedUrl];
         if (apiKey && !getKnownZaiModels(draftRef.current.ai, normalizedUrl)) {
+          const scope = catalogScope(draftRef.current.ai, normalizedUrl, apiKey);
           void fetchModelsForUrl(baseUrl, apiKey, { subscriptionOnly }).then((models) => {
             if (!mountedRef.current || !isOpenRef.current) return;
-            showModelsIfCurrent(normalizedUrl, models);
+            showModelsIfCurrent(normalizedUrl, models, scope);
           });
         }
       }
@@ -452,21 +471,15 @@ export function useModelCatalog({
         const prevUrl = normalizeBaseUrl(prev.ai.baseUrl);
         const storedKey = getStoredApiKey(prev.ai.apiKeysByBaseUrl, normalizedUrl);
         const storedModel = getStoredModelId(prev.ai.modelIdsByBaseUrl, normalizedUrl);
-        // Editing a custom URL carries its key and model to the new text. A preset's key never
-        // follows, built-in or saved (nor one left in the field after picking "Custom URL"), so
-        // it can't be sent to another server. Clearing the field moves nothing.
         const editingCustom =
           !!prevUrl &&
           !!normalizedUrl &&
           !isPresetUrl(prevUrl, prev.ai.customBaseUrlPresets) &&
           prevUrl !== normalizedUrl;
-        const moveKey = editingCustom && !storedKey;
         const moveModel = editingCustom && !storedModel;
-        const keepKey = moveKey || !normalizedUrl;
         const keepModel = moveModel || !normalizedUrl;
-        const apiKey = keepKey ? prev.ai.apiKey : storedKey;
+        const apiKey = prevUrl === normalizedUrl ? prev.ai.apiKey : storedKey;
         const modelId = keepModel ? prev.ai.modelId : storedModel;
-        const apiKeysByBaseUrl = prev.ai.apiKeysByBaseUrl ?? {};
         const modelIdsByBaseUrl = prev.ai.modelIdsByBaseUrl ?? {};
 
         return {
@@ -477,9 +490,6 @@ export function useModelCatalog({
             lastCustomBaseUrl: normalizedUrl,
             modelId,
             apiKey,
-            apiKeysByBaseUrl: moveKey
-              ? moveEntry(apiKeysByBaseUrl, prevUrl, normalizedUrl, apiKey)
-              : apiKeysByBaseUrl,
             modelIdsByBaseUrl: moveModel
               ? moveEntry(modelIdsByBaseUrl, prevUrl, normalizedUrl, modelId)
               : modelIdsByBaseUrl,
@@ -491,9 +501,10 @@ export function useModelCatalog({
       if (cachedModels.length === 0 && normalizedUrl) {
         const apiKey = draftRef.current.ai.apiKeysByBaseUrl?.[normalizedUrl];
         if (apiKey && !getKnownZaiModels(draftRef.current.ai, normalizedUrl)) {
+          const scope = catalogScope(draftRef.current.ai, normalizedUrl, apiKey);
           void fetchModelsForUrl(baseUrl, apiKey, { subscriptionOnly }).then((models) => {
             if (!mountedRef.current || !isOpenRef.current) return;
-            showModelsIfCurrent(normalizedUrl, models);
+            showModelsIfCurrent(normalizedUrl, models, scope);
           });
         }
       }
@@ -673,11 +684,6 @@ export function useModelCatalog({
     [setDraft]
   );
 
-  const isFetchingModelsForCurrentUrl =
-    !!fetchingModelsByBaseUrl[normalizeBaseUrl(draft.ai.baseUrl)];
-  const modelFetchErrorForCurrentUrl =
-    modelFetchErrorByBaseUrl[normalizeBaseUrl(draft.ai.baseUrl)] ?? null;
-
   const resetProviderState = useCallback(() => {
     setModelProviders([]);
     setSupportsProviderSelection(false);
@@ -715,47 +721,52 @@ export function useModelCatalog({
   const modelsByBaseUrlList = useMemo<Record<string, AIModelInfo[]>>(
     () => ({
       ...Object.fromEntries(
-        Object.entries(modelsByBaseUrl).map(([url, cache]) => [
-          url,
-          filterModelsForUrl(url, cache.models),
-        ])
+        Object.entries(modelsByBaseUrl)
+          .filter(([url, cache]) => cache.scope === catalogScope(draft.ai, url))
+          .map(([url, cache]) => [url, filterModelsForUrl(url, cache.models)])
       ),
       ...(zaiModels ? { [ZAI_CODING_PLAN_BASE_URL]: zaiModels } : {}),
     }),
-    [modelsByBaseUrl, filterModelsForUrl, zaiModels]
+    [draft.ai, modelsByBaseUrl, filterModelsForUrl, zaiModels]
   );
 
   const isFetchingModelsForUrl = useCallback(
-    (baseUrl: string) =>
-      !(zaiModels && isZaiCodingPlanBaseUrl(baseUrl)) && !!fetchingModelsByBaseUrl[normalizeBaseUrl(baseUrl)],
-    [fetchingModelsByBaseUrl, zaiModels]
+    (baseUrl: string) => {
+      const url = normalizeBaseUrl(baseUrl);
+      const fetching = fetchingModelsByBaseUrl[url];
+      return !(zaiModels && isZaiCodingPlanBaseUrl(url)) && !!fetching && fetching.scope === catalogScope(draft.ai, url);
+    },
+    [draft.ai, fetchingModelsByBaseUrl, zaiModels]
   );
 
   const modelFetchErrorForUrl = useCallback(
-    (baseUrl: string) => zaiModels && isZaiCodingPlanBaseUrl(baseUrl)
-      ? null
-      : modelFetchErrorByBaseUrl[normalizeBaseUrl(baseUrl)] ?? null,
-    [modelFetchErrorByBaseUrl, zaiModels]
+    (baseUrl: string) => {
+      const url = normalizeBaseUrl(baseUrl);
+      const error = modelFetchErrorByBaseUrl[url];
+      return !(zaiModels && isZaiCodingPlanBaseUrl(url)) && error?.scope === catalogScope(draft.ai, url)
+        ? error?.message ?? null : null;
+    },
+    [draft.ai, modelFetchErrorByBaseUrl, zaiModels]
   );
 
   const fetchModelsForUrlPublic = useCallback(
     async (baseUrl: string) => {
       const normalizedUrl = normalizeBaseUrl(baseUrl);
       if (!normalizedUrl || getKnownZaiModels(draftRef.current.ai, normalizedUrl)) return;
-      const apiKey =
-        getStoredApiKey(draftRef.current.ai.apiKeysByBaseUrl, normalizedUrl) ||
-        (normalizeBaseUrl(draftRef.current.ai.baseUrl) === normalizedUrl
-          ? draftRef.current.ai.apiKey
-          : '');
+      const ai = draftRef.current.ai;
+      const apiKey = normalizeBaseUrl(ai.baseUrl) === normalizedUrl
+        ? ai.apiKey
+        : getStoredApiKey(ai.apiKeysByBaseUrl, normalizedUrl);
       await fetchModelsForUrlRef.current(normalizedUrl, apiKey);
     },
     []
   );
 
   return {
-    isFetchingModels,
-    isFetchingModelsForCurrentUrl,
-    modelFetchErrorForCurrentUrl,
+    isFetchingModels: !!manualFetch && manualFetch.url === normalizeBaseUrl(draft.ai.baseUrl) &&
+      manualFetch.scope === catalogScope(draft.ai, manualFetch.url),
+    isFetchingModelsForCurrentUrl: isFetchingModelsForUrl(draft.ai.baseUrl),
+    modelFetchErrorForCurrentUrl: modelFetchErrorForUrl(draft.ai.baseUrl),
     modelsByBaseUrl: modelsByBaseUrlList,
     filterModelsForUrl,
     isFetchingModelsForUrl,

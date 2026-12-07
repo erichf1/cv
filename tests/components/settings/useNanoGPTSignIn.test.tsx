@@ -9,6 +9,7 @@ vi.mock('../../../src/services/providers/NanoGPTAuth', () => ({
   startSignIn: vi.fn(async () => ({ closed: false, close: vi.fn() })),
   exchangeCode: vi.fn(async () => 'sk-new'),
   isOAuthCallbackMessage: (event: MessageEvent) => event.data as { code: string; state: string },
+  isPendingSignInState: () => true,
   cancelPendingSignIn: vi.fn(),
 }));
 

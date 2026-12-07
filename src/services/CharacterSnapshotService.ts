@@ -121,10 +121,7 @@ function getSectionLabel(section: SnapshotDiffEntry['section']): string {
 }
 
 function normalizeLorebook(book: CharacterBook | null | undefined): CharacterBook | null {
-  if (!book || book.entries.length === 0) {
-    return null;
-  }
-  return normalizeCardBook(book);
+  return normalizeCardBook(book ?? undefined) ?? null;
 }
 
 /**
@@ -174,6 +171,11 @@ function getCharacterSectionValue(character: Character, section: SnapshotDiffEnt
   }
 }
 
+function sectionValuesMatch(section: SnapshotDiffEntry['section'], snapshotValue: unknown, currentValue: unknown): boolean {
+  return (section !== 'lorebook' || (snapshotValue === null) === (currentValue === null))
+    && snapshotValuesMatch(snapshotValue, currentValue);
+}
+
 class CharacterSnapshotService {
   buildPayload(character: Character): CharacterSnapshotPayload {
     return {
@@ -187,7 +189,6 @@ class CharacterSnapshotService {
   /**
    * Hash the payload with image bytes excluded; the content-addressed
    * imageHash is folded in instead, so hashing never serializes base64.
-   * Must stay in sync with the v10 re-hash migration in CharacterDatabase.
    */
   async buildPayloadHash(payload: CharacterSnapshotPayload, imageHash: string | null = null): Promise<string> {
     const normalizedPayload: CharacterSnapshotPayload = {
@@ -199,7 +200,8 @@ class CharacterSnapshotService {
         characterBook: normalizeLorebook(payload.data.characterBook ?? null) ?? undefined,
       },
     };
-    const serializedPayload = stableSerialize(normalizedPayload);
+    // Keep the original key order for existing snapshot hashes.
+    const serializedPayload = stableSerialize(normalizedPayload, (left, right) => left.localeCompare(right));
 
     return digestParts(imageHash ? [serializedPayload, ':', imageHash] : [serializedPayload]);
   }
@@ -228,47 +230,47 @@ class CharacterSnapshotService {
     return hashParts([imageData, ':', thumbnailData]);
   }
 
-  async createSnapshot(character: Character, source: SnapshotSource): Promise<CharacterSnapshot | null> {
-    // 'open' snapshots are the original baseline — there should only ever be one per character.
-    // If an 'open' snapshot already exists, skip creation and clean up any legacy duplicates.
-    if (source === 'open') {
-      const existingMetadata = await characterDb.getSnapshotMetadataForCharacter(character.id);
-      const openSnapshots = existingMetadata.filter(m => m.source === 'open');
+  private async keepOpenBaseline(character: Character, preparedImageHash?: string | null): Promise<boolean> {
+    const existingMetadata = await characterDb.getSnapshotMetadataForCharacter(character.id);
+    const openSnapshots = existingMetadata.filter(snapshot => snapshot.source === 'open');
+    const kept = openSnapshots.at(-1);
+    if (!kept) return false;
 
-      if (openSnapshots.length > 0) {
-        // Open snapshots stay newest-first among themselves; keep the oldest (last element).
-        // Use deleteSnapshotById (no per-deletion cleanup) to avoid race conditions from
-        // parallel cleanOrphanedImages calls. Cleanup runs once after all deletions.
-        if (openSnapshots.length > 1) {
-          const oldestId = openSnapshots[openSnapshots.length - 1].id;
-          const toDelete = openSnapshots.filter(m => m.id !== oldestId);
-
-          for (const meta of toDelete) {
-            await characterDb.deleteSnapshotById(meta.id);
-          }
-        }
-
-        // Repair the kept snapshot's image if it was created before content-addressed
-        // storage (v4) and has a null imageHash — the image can't be resolved otherwise.
-        // Note: The original image data is unrecoverable (payload stores empty string),
-        // so we use the current character's image as a fallback. This may cause the diff
-        // to incorrectly show "image changed" if the character's image differs from the
-        // snapshot's original image.
-        const kept = openSnapshots[openSnapshots.length - 1];
-        if (kept.imageHash === null && character.imageData) {
-          const imageHash = await this.computeImageHash(character.imageData, character.thumbnailData);
-          await characterDb.repairSnapshotImage(kept.id, imageHash, character.imageData, character.thumbnailData);
-        }
-
-        // Clean up orphaned images after deletions and repair for memory efficiency.
-        if (openSnapshots.length > 1) {
-          await characterDb.cleanOrphanedImages(character.id);
-        }
-
-        return null;
-      }
+    // Open snapshots are newest-first. Keep the original baseline, including its legacy image repair.
+    for (const snapshot of openSnapshots.slice(0, -1)) await characterDb.deleteSnapshotById(snapshot.id);
+    if (kept.imageHash === null && character.imageData) {
+      const imageHash = preparedImageHash ?? await this.computeImageHash(character.imageData, character.thumbnailData);
+      await characterDb.repairSnapshotImage(kept.id, imageHash, character.imageData, character.thumbnailData);
     }
+    if (openSnapshots.length > 1) await characterDb.cleanOrphanedImages(character.id);
+    return true;
+  }
 
+  async createSnapshot(character: Character, source: SnapshotSource): Promise<CharacterSnapshot | null> {
+    if (source === 'open' && await this.keepOpenBaseline(character)) return null;
+
+    return characterDb.createSnapshot(await this.prepareSnapshot(character, source));
+  }
+
+  async openWithBaseline(character: Character): Promise<Character> {
+    let candidate = character;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const prepared = await this.prepareSnapshot(candidate, 'open');
+      const result = await characterDb.transaction('rw',
+        [characterDb.characters, characterDb.snapshots, characterDb.snapshotIndex, characterDb.storedImages], async () => {
+          const live = await characterDb.getCharacter(character.id);
+          if (!live || live.createdAt !== character.createdAt) throw new Error('Character not found');
+          if (live.updatedAt !== candidate.updatedAt) return { changed: true, live };
+          if (!await this.keepOpenBaseline(live, prepared.imageHash)) await characterDb.createSnapshot(prepared);
+          return { changed: false, live };
+        });
+      if (!result.changed) return result.live;
+      candidate = result.live;
+    }
+    throw new Error('Character changed while opening');
+  }
+
+  async prepareSnapshot(character: Character, source: SnapshotSource) {
     // Build the full payload (with image) for hashing
     const fullPayload: CharacterSnapshotPayload = {
       name: character.name,
@@ -286,13 +288,13 @@ class CharacterSnapshotService {
 
     // Store the payload with image data (the DB will store it in storedImages)
     // The payload will be stripped when stored in the snapshot table
-    return characterDb.createSnapshot({
+    return {
       characterId: character.id,
       source,
       payload: fullPayload,
       payloadHash,
       imageHash,
-    });
+    };
   }
 
   async listSnapshots(characterId: string): Promise<CharacterSnapshot[]> {
@@ -411,7 +413,7 @@ class CharacterSnapshotService {
       return {
         section,
         label: getSectionLabel(section),
-        changed: !snapshotValuesMatch(snapshotValue, currentValue),
+        changed: !sectionValuesMatch(section, snapshotValue, currentValue),
         snapshotValue,
         currentValue,
       };
@@ -428,17 +430,16 @@ class CharacterSnapshotService {
     }
     return DIFFABLE_SECTIONS.some(section =>
       section !== 'image' &&
-      !snapshotValuesMatch(getSectionValue(snapshot.payload, section), getCharacterSectionValue(character, section)),
+      !sectionValuesMatch(section, getSectionValue(snapshot.payload, section), getCharacterSectionValue(character, section)),
     );
   }
 
   /**
-   * Whether a revision differs from the character. A matching payload hash
-   * settles it; otherwise the payload is loaded and compared section by
-   * section, so a revision is never flagged when its diff would be empty.
+   * Whether a revision differs from the character. Legacy hashes omitted
+   * empty books, so a hash for a card without a book also needs a payload check.
    */
   async snapshotHasChanges(metadata: SnapshotMetadata, character: Character, hashes: CharacterHashes): Promise<boolean> {
-    if (metadata.payloadHash === hashes.payloadHash) {
+    if (metadata.payloadHash === hashes.payloadHash && character.data.characterBook) {
       return false;
     }
     const snapshot = await this.loadSnapshotForDiff(metadata.id);
@@ -450,12 +451,13 @@ class CharacterSnapshotService {
     const resolvedImage = await characterDb.resolveSnapshotImage(snapshot.imageHash);
     const imageData = resolvedImage?.imageData ?? currentCharacter.imageData;
     const thumbnailData = resolvedImage?.thumbnailData ?? currentCharacter.thumbnailData;
+    const data = clonePayloadData(snapshot.payload.data);
 
     return {
       name: snapshot.payload.name,
       imageData,
       thumbnailData,
-      data: clonePayloadData(snapshot.payload.data),
+      data: { ...data, characterBook: data.characterBook },
     };
   }
 
@@ -471,8 +473,7 @@ class CharacterSnapshotService {
           kind: 'character',
           input: {
             data: {
-              ...currentCharacter.data,
-              characterBook: normalizeLorebook(clonePayloadData(snapshot.payload.data.characterBook)) ?? undefined,
+              characterBook: normalizeCardBook(clonePayloadData(snapshot.payload.data.characterBook ?? undefined)),
             },
           },
         };
@@ -481,7 +482,6 @@ class CharacterSnapshotService {
           kind: 'character',
           input: {
             data: {
-              ...currentCharacter.data,
               extensions: clonePayloadData(snapshot.payload.data.extensions ?? {}),
             },
           },

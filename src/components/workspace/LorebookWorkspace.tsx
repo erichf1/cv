@@ -3,7 +3,8 @@
  * Layout: entry list (includes AI context toggles) | editor | optional Orion.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lorebookContextChunks } from '../../services/OrionSessionRunner';
 import {
   ArrowLeft,
   Book,
@@ -15,20 +16,23 @@ import {
   PanelRight,
   Settings,
 } from 'lucide-react';
-import { LorebookAgentChat, type AgentToolTarget } from '../../agent';
+import { LorebookAgentChat, useAgentActivity, type AgentToolTarget, type ChatWorkspaceIntent } from '../../agent';
 import { useCharacterContext, useLorebookContext } from '../../context';
 import { LorebookEditor } from '../editor/LorebookEditor';
 import { LorebookHistoryModal } from '../history/LorebookHistoryModal';
 import { FindReplaceModal } from '../editor/FindReplaceModal';
 import { showUndoneToast, showUndoRefusedToast, useFindReplace } from '../editor/useFindReplace';
-import { sameFindReplaceCard, type FindReplaceCard } from '../../services/findReplace';
+import { invertBodyChanges, sameFindReplaceCard, type FindReplaceBodyChanges, type FindReplaceCard } from '../../services/findReplace';
+import { BodyAcceptanceExpired, ManualBodyConflict, retainManualBodyConflict } from '../../services/lorebookBodyChanges';
 import { CharacterSettingsPanel } from '../settings/CharacterSettingsPanel';
 import { AIChatPanel } from '../ai/AIChatPanel';
 import { ChatModeSwitch } from '../ai/ChatModeSwitch';
 import { usePersistedPanelWidth } from '../ai/hooks/usePersistedPanelWidth';
 import { LinkedCharactersMenu } from './LinkedCharactersMenu';
-import { flushChatSessions } from '../../utils/chatSessionFlush';
+import { characterDb } from '../../db';
+import { completeChatEditorHandoff, registerChatEditor } from '../../utils/chatSessionFlush';
 import { flushLorebookDraft } from '../editor/lorebook/draftFlush';
+import type { VaultKeyDraft } from '../editor/lorebook/types';
 import { estimateEntryTokens } from '../editor/lorebook/utils';
 import type {
   CharacterBook,
@@ -58,10 +62,18 @@ import {
   customContextService,
   formatCustomContextChunk,
 } from '../../services/CustomContextService';
-import { lorebookAttachmentService } from '../../services/LorebookAttachmentService';
-import { lorebookSnapshotService } from '../../services/LorebookSnapshotService';
+import {
+  captureVaultRevision, EmbeddedBookDecisionExpired, lorebookAttachmentService, runLinkedLorebookTransaction,
+  sameVaultBookRevision, validateVaultSource, VaultBookChanged,
+  type DeferredLorebookCopy, type EmbeddedBookReplacementDecision, type VaultBookEdit, type VaultBookRevision,
+} from '../../services/LorebookAttachmentService';
+import { diffEmbeddedBook, EntryConfirmationExpired } from '../../services/embeddedBookEdits';
+import { lorebookService } from '../../services/LorebookService';
+import { lorebookSnapshotService, type VaultBookReplacementDecision } from '../../services/LorebookSnapshotService';
+import { downloadBlob } from '../../utils/downloadBlob';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
 import { useLocale } from '../../i18n';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 const LINKED_CHARACTER_SYNC_MS = 400;
 
@@ -72,19 +84,40 @@ const HEADER_ACTION_CLASS =
 
 const REQUIRED_FIND_TARGETS = ['book:name'];
 
+type RetriableBookEdit = Exclude<VaultBookEdit, { keys: unknown }>;
+
+interface RetainedBookWrite {
+  edit: RetriableBookEdit;
+  resolve: (saved: VaultLorebook | undefined) => void;
+  reject: (error: unknown) => void;
+  failure?: unknown;
+}
+
+function bookWriteMatches(write: RetainedBookWrite, owner: VaultLorebook | null): boolean {
+  const { id, createdAt } = write.edit.revision;
+  return !!owner && id === owner.id && createdAt === owner.createdAt;
+}
+
+function cannotRetryBookWrite(error: unknown): boolean {
+  return error instanceof ManualBodyConflict || error instanceof BodyAcceptanceExpired || error instanceof EntryConfirmationExpired || error instanceof VaultBookChanged;
+}
+
 function getIsMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
   return window.matchMedia(`(max-width: ${DESKTOP_MIN_WIDTH_PX - 1}px)`).matches;
 }
 
-export function LorebookWorkspace(): React.ReactElement {
+export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
+  chatIntent?: ChatWorkspaceIntent;
+  onMobileAgentOpenChange?: (open: boolean) => void;
+} = {}): React.ReactElement {
   const { t } = useLocale();
   const {
     currentLorebook,
+    pendingReplacement,
+    dismissReplacement,
     closeLorebook,
-    updateLorebookBook,
     updateLorebook,
-    exportLorebook,
   } = useLorebookContext();
   const { settings, refreshSettings, openCharacter } = useCharacterContext();
 
@@ -94,23 +127,47 @@ export function LorebookWorkspace(): React.ReactElement {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [replaceAttempt, setReplaceAttempt] = useState<{ decision: VaultBookReplacementDecision; error?: string } | null>(null);
+  const pendingReplacementRef = useRef(pendingReplacement);
+  pendingReplacementRef.current = pendingReplacement;
+  const activeReplaceAttempt = replaceAttempt?.decision === pendingReplacement ? replaceAttempt : null;
+  const isReplacingFromEmbedded = !!activeReplaceAttempt && activeReplaceAttempt.error === undefined;
+  const [linkedOpenFailure, setLinkedOpenFailure] = useState<{
+    characterId: string; decision: EmbeddedBookReplacementDecision; message: string;
+  } | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const [keyReview, setKeyReview] = useState<VaultKeyDraft[]>([]);
+  const keyReviewRef = useRef(keyReview);
+  const [bodyConflicts, setBodyConflicts] = useState<ManualBodyConflict[]>([]);
+  const bodyConflictsRef = useRef(bodyConflicts);
+  const [retainedBookWrites, setRetainedBookWrites] = useState<RetainedBookWrite[]>([]);
+  const retainedBookWritesRef = useRef(retainedBookWrites);
   const [titleDraft, setTitleDraft] = useState(currentLorebook?.name ?? '');
   const [isMobile, setIsMobile] = useState(getIsMobileViewport);
   const [isChatOpen, setIsChatOpen] = useState(() => !getIsMobileViewport());
+  const lastMobile = useRef(isMobile);
   const defaultChatPanel = normalizeDefaultChatPanel(settings?.ui?.defaultChatPanel);
   const [agentMode, setAgentMode] = useChatPanelMode(
     defaultChatPanel,
     currentLorebook?.id ?? null,
   );
-  const [agentRunning, setAgentRunning] = useState(false);
+  const isMobileAgentOpen = isMobile && isChatOpen && agentMode;
+  useLayoutEffect(() => {
+    if (!isMobileAgentOpen) return;
+    onMobileAgentOpenChange?.(true);
+    return () => onMobileAgentOpenChange?.(false);
+  }, [isMobileAgentOpen, onMobileAgentOpenChange]);
+
+  const agentRunning = useAgentActivity('lorebook', currentLorebook?.id);
   const findReplace = useFindReplace();
-  const [lorebookFocusEntry, setLorebookFocusEntry] = useState<{ id: number; nonce: number } | null>(
+  const [lorebookFocusEntry, setLorebookFocusEntry] = useState<{ id: number; nonce: number; focusEditor?: boolean } | null>(
     null,
   );
   const openAgentTarget = useCallback((target: AgentToolTarget) => {
     if (target.type !== 'entry') return;
-    setLorebookFocusEntry({ id: target.id, nonce: Date.now() });
-  }, []);
+    if (isMobileAgentOpen) setIsChatOpen(false);
+    setLorebookFocusEntry({ id: target.id, nonce: Date.now(), focusEditor: isMobileAgentOpen });
+  }, [isMobileAgentOpen]);
   const [customContextMeta, setCustomContextMeta] = useState<CustomContextMeta>({
     ...EMPTY_CUSTOM_CONTEXT_META,
   });
@@ -118,8 +175,16 @@ export function LorebookWorkspace(): React.ReactElement {
   const currentLorebookIdRef = useRef<string | null>(currentLorebook?.id ?? null);
   const currentLorebookRef = useRef<VaultLorebook | null>(currentLorebook);
   const titleDraftRef = useRef(titleDraft);
+  const titleDirtyRef = useRef(false);
+  const titleOwnerRef = useRef(currentLorebook?.id);
+  const titleBaseRef = useRef<VaultLorebook | null>(null);
+  const pendingTitleRef = useRef<{ base: VaultLorebook; save: Promise<VaultLorebook> } | null>(null);
   const pendingSaveRef = useRef<Promise<VaultLorebook | null>>(Promise.resolve(null));
   const linkedSyncTimerRef = useRef<number | null>(null);
+  const linkedSyncRef = useRef<DeferredLorebookCopy | null>(null);
+  const [linkedSyncFailure, setLinkedSyncFailure] = useState<{ id: string; error: unknown } | null>(null);
+  const linkedSyncFailureRef = useRef(linkedSyncFailure);
+  const vaultSaveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const linkedSyncPromiseRef = useRef<Promise<void>>(Promise.resolve());
   currentLorebookIdRef.current = currentLorebook?.id ?? null;
   currentLorebookRef.current = currentLorebook;
@@ -136,11 +201,10 @@ export function LorebookWorkspace(): React.ReactElement {
 
   useEffect(() => {
     const mql = window.matchMedia(`(max-width: ${DESKTOP_MIN_WIDTH_PX - 1}px)`);
-    let lastMobile: boolean | null = null;
 
     const apply = (mobile: boolean) => {
-      if (lastMobile === mobile) return;
-      lastMobile = mobile;
+      if (lastMobile.current === mobile) return;
+      lastMobile.current = mobile;
       setIsMobile(mobile);
       // Close on mobile enter; open Orion on desktop enter (user can still hide it)
       setIsChatOpen(!mobile);
@@ -153,7 +217,13 @@ export function LorebookWorkspace(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    setTitleDraft(currentLorebook?.name ?? '');
+    if (titleOwnerRef.current !== currentLorebook?.id) {
+      titleOwnerRef.current = currentLorebook?.id;
+      titleDirtyRef.current = false;
+      titleBaseRef.current = null;
+      pendingTitleRef.current = null;
+    }
+    if (!titleDirtyRef.current) setTitleDraft(currentLorebook?.name ?? '');
   }, [currentLorebook?.id, currentLorebook?.name]);
 
   useEffect(() => {
@@ -234,60 +304,6 @@ export function LorebookWorkspace(): React.ReactElement {
     return entries.reduce((sum, entry) => sum + estimateEntryTokens(entry), 0);
   }, [currentLorebook?.book?.entries]);
 
-  const buildBookContextChunks = useCallback((): string[] => {
-    const book = currentLorebook?.book;
-    if (!book) return [];
-    const chunks: string[] = [];
-    const header = `Standalone Lorebook: ${book.name || currentLorebook?.name || 'World Info'}`;
-    chunks.push(book.description ? `${header}\n${book.description}` : header);
-    for (const entry of book.entries || []) {
-      if (entry.extensions?.context_enabled === false) continue;
-      if (!entry.enabled) continue;
-      const title = entry.comment || entry.name || `Entry ${entry.id}`;
-      const keys = entry.keys?.length ? `Keys: ${entry.keys.join(', ')}\n` : '';
-      const secondary =
-        entry.selective && entry.secondary_keys?.length
-          ? `Secondary keys: ${entry.secondary_keys.join(', ')}\n`
-          : '';
-      chunks.push(`### ${title}\n${keys}${secondary}${entry.content || ''}`);
-    }
-    return chunks;
-  }, [currentLorebook]);
-
-  const resolveBookContextForAI = useCallback(
-    async (): Promise<string[]> => {
-      const chunks = buildBookContextChunks();
-      const lorebookId = currentLorebookIdRef.current;
-      if (!lorebookId) return chunks;
-      try {
-        const customBody = await customContextService.getEnabledContent(lorebookId, 'lorebook');
-        if (customBody) {
-          chunks.push(formatCustomContextChunk(customBody));
-        }
-      } catch (error) {
-        console.error('Failed to load custom context for AI:', error);
-      }
-      return chunks;
-    },
-    [buildBookContextChunks],
-  );
-
-  const getContextContent = useCallback(
-    (sectionIds: CharacterSection[]): Promise<string[]> => {
-      void sectionIds;
-      return resolveBookContextForAI();
-    },
-    [resolveBookContextForAI],
-  );
-
-  const getChatContextContent = useCallback(
-    async (entryIds: string[]): Promise<string[]> => {
-      void entryIds;
-      return resolveBookContextForAI();
-    },
-    [resolveBookContextForAI],
-  );
-
   const setCustomContextEnabled = useCallback(async (enabled: boolean): Promise<void> => {
     const lorebookId = currentLorebookIdRef.current;
     if (!lorebookId) return;
@@ -349,192 +365,454 @@ export function LorebookWorkspace(): React.ReactElement {
     }
   }, []);
 
-  const syncLinkedCharacters = useCallback(async (lorebook: VaultLorebook) => {
+  const syncLinkedCharacters = useCallback(async (retry: boolean, resumeId?: string) => {
+    const pending = linkedSyncRef.current;
+    const id = pending?.lorebook.id ?? resumeId;
+    if (!id || (linkedSyncFailureRef.current && !retry)) return;
     try {
-      await lorebookAttachmentService.writeVaultToLinkedCharacters(lorebook.id, lorebook);
+      const { conflicts } = await runLinkedLorebookTransaction(() =>
+        lorebookAttachmentService.prepareVaultSource(id, undefined, pending ?? undefined));
+      if (linkedSyncRef.current === pending) linkedSyncRef.current = null;
+      linkedSyncFailureRef.current = null;
+      setLinkedSyncFailure(null);
+      if (conflicts.length) {
+        showEphemeralToast({
+          type: 'info',
+          title: 'Linked lorebook sync is pending',
+          message: 'One or more linked characters have different embedded lorebooks. Their edits were preserved.',
+          durationMs: 6000,
+        });
+      }
     } catch (error) {
-      console.error('Failed to sync lorebook to linked characters:', error);
+      const failure = { id, error };
+      linkedSyncFailureRef.current = failure;
+      setLinkedSyncFailure(failure);
     }
   }, []);
 
-  const scheduleLinkedSync = useCallback(
-    (lorebook: VaultLorebook) => {
-      if (linkedSyncTimerRef.current !== null) {
-        window.clearTimeout(linkedSyncTimerRef.current);
-      }
-      linkedSyncTimerRef.current = window.setTimeout(() => {
-        linkedSyncTimerRef.current = null;
-        const run = syncLinkedCharacters(lorebook);
-        linkedSyncPromiseRef.current = run;
-      }, LINKED_CHARACTER_SYNC_MS);
-    },
-    [syncLinkedCharacters],
-  );
+  const flushLinkedSync = useCallback((retry = false, resumeId?: string) => {
+    if (linkedSyncTimerRef.current !== null) window.clearTimeout(linkedSyncTimerRef.current);
+    linkedSyncTimerRef.current = null;
+    linkedSyncPromiseRef.current = linkedSyncPromiseRef.current.then(() => syncLinkedCharacters(retry, resumeId));
+    return linkedSyncPromiseRef.current;
+  }, [syncLinkedCharacters]);
 
-  const flushLinkedSync = useCallback(
-    async (lorebook: VaultLorebook | null) => {
-      if (linkedSyncTimerRef.current !== null) {
-        window.clearTimeout(linkedSyncTimerRef.current);
-        linkedSyncTimerRef.current = null;
-        if (lorebook) {
-          await syncLinkedCharacters(lorebook);
-          return;
-        }
-      }
-      await linkedSyncPromiseRef.current;
-    },
-    [syncLinkedCharacters],
-  );
+  useEffect(() => () => {
+    void vaultSaveQueue.current.then(() => flushLinkedSync());
+  }, [flushLinkedSync]);
 
-  useEffect(() => {
-    return () => {
-      // Leave paths already flushed. Only write here if a debounce is still pending
-      // (workspace dropped without handleClose / handleOpenLinkedCharacter).
-      if (linkedSyncTimerRef.current === null) return;
-      window.clearTimeout(linkedSyncTimerRef.current);
-      linkedSyncTimerRef.current = null;
-      const lorebook = currentLorebookRef.current;
-      if (lorebook) {
-        void lorebookAttachmentService.writeVaultToLinkedCharacters(lorebook.id, lorebook);
+  const writeBookEdit = useCallback(async (edit: VaultBookEdit) => {
+    const id = 'keys' in edit ? edit.keys[0].revision.id : edit.revision.id;
+    if (linkedSyncRef.current && linkedSyncRef.current.lorebook.id !== id) await flushLinkedSync();
+    if (linkedSyncTimerRef.current !== null) window.clearTimeout(linkedSyncTimerRef.current);
+    linkedSyncTimerRef.current = null;
+    await linkedSyncPromiseRef.current;
+    try {
+      const copy = await updateLorebook(id, {}, edit);
+      const pending = linkedSyncRef.current;
+      if (!copy.unchanged && (!pending || !sameVaultBookRevision(pending.lorebook, copy.lorebook))) {
+        linkedSyncRef.current = copy;
       }
-    };
+      if (currentLorebookIdRef.current === id) currentLorebookRef.current = copy.lorebook;
+      return copy.lorebook;
+    } finally {
+      if (linkedSyncRef.current) {
+        linkedSyncTimerRef.current = window.setTimeout(() => { void flushLinkedSync(); }, LINKED_CHARACTER_SYNC_MS);
+      }
+    }
+  }, [flushLinkedSync, updateLorebook]);
+
+  const queueBookWrite = useCallback(<T extends VaultLorebook | undefined>(write: () => Promise<T>) => {
+    setIsSaving(true);
+    const save = vaultSaveQueue.current.then(write);
+    vaultSaveQueue.current = save.catch(() => undefined);
+    const pending = save.then(updated => updated ?? currentLorebookRef.current, () => currentLorebookRef.current);
+    pendingSaveRef.current = pending;
+    void pending.then(() => {
+      if (pendingSaveRef.current === pending) setIsSaving(false);
+    });
+    return save;
   }, []);
 
-  const handleBookChange = useCallback(
-    async (book: CharacterBook) => {
-      const lorebook = currentLorebookRef.current;
-      if (!lorebook) return;
-      setIsSaving(true);
-      const save = (async () => {
-        try {
-          const updated = await updateLorebookBook(lorebook.id, book);
-          if (updated) {
-            scheduleLinkedSync(updated);
-          }
-          return updated;
-        } finally {
-          setIsSaving(false);
+  const saveBookEdit = useCallback((edit: VaultBookEdit) => queueBookWrite(() => writeBookEdit(edit)), [queueBookWrite, writeBookEdit]);
+
+  const updateRetainedBookWrites = useCallback((writes: RetainedBookWrite[]) => {
+    retainedBookWritesRef.current = writes;
+    setRetainedBookWrites(writes);
+  }, []);
+
+  const showSaveError = useCallback((error: unknown) => {
+    showEphemeralToast({
+      type: 'error',
+      title: t('Could not save lorebook'),
+      message: error instanceof Error ? t(error.message) : undefined,
+    });
+  }, [t]);
+
+  const saveRetriableEdit = useCallback((edit: RetriableBookEdit) => new Promise<VaultLorebook | undefined>((resolve, reject) => {
+    const write = { edit, resolve, reject };
+    void queueBookWrite(async () => {
+      const prior = retainedBookWritesRef.current.find(({ edit: saved }) =>
+        saved.revision.id === edit.revision.id && saved.revision.createdAt === edit.revision.createdAt);
+      if (prior) {
+        updateRetainedBookWrites([...retainedBookWritesRef.current, write]);
+        return;
+      }
+      try {
+        const saved = await writeBookEdit(edit);
+        resolve(saved);
+        return saved;
+      } catch (error) {
+        if (cannotRetryBookWrite(error)) {
+          reject(error);
+        } else {
+          updateRetainedBookWrites([...retainedBookWritesRef.current, { ...write, failure: error }]);
+          showSaveError(error);
         }
-      })();
-      pendingSaveRef.current = save.then(
-        (updated) => updated,
-        () => currentLorebookRef.current,
-      );
-      await save;
-    },
-    [updateLorebookBook, scheduleLinkedSync],
-  );
+      }
+    }).catch(reject);
+  }), [queueBookWrite, showSaveError, updateRetainedBookWrites, writeBookEdit]);
+
+  const retryBookWrites = useCallback((owner: VaultLorebook) => queueBookWrite(async () => {
+    let latest: VaultLorebook | undefined;
+    const writes = retainedBookWritesRef.current.filter(write => bookWriteMatches(write, owner));
+    for (const write of writes) {
+      try {
+        latest = await writeBookEdit(write.edit);
+        write.resolve(latest);
+      } catch (error) {
+        if (!cannotRetryBookWrite(error)) {
+          write.failure = error;
+          showSaveError(error);
+          break;
+        }
+        write.reject(error);
+        updateRetainedBookWrites(retainedBookWritesRef.current.filter(pending => pending !== write));
+        break;
+      }
+      updateRetainedBookWrites(retainedBookWritesRef.current.filter(pending => pending !== write));
+    }
+    return latest;
+  }), [queueBookWrite, showSaveError, updateRetainedBookWrites, writeBookEdit]);
+
+  const discardBookWrites = useCallback((owner: VaultLorebook) => queueBookWrite(async () => {
+    const writes = retainedBookWritesRef.current.filter(write => bookWriteMatches(write, owner));
+    updateRetainedBookWrites(retainedBookWritesRef.current.filter(write => !writes.includes(write)));
+    for (const write of writes) write.resolve(undefined);
+    return undefined;
+  }), [queueBookWrite, updateRetainedBookWrites]);
+
+  const updateKeyReview = useCallback((drafts: VaultKeyDraft[]) => {
+    keyReviewRef.current = drafts;
+    setKeyReview(drafts);
+  }, []);
+
+  const updateBodyConflicts = useCallback((conflicts: ManualBodyConflict[]) => {
+    bodyConflictsRef.current = conflicts;
+    setBodyConflicts(conflicts);
+  }, []);
+
+  const dismissBodyConflict = useCallback((conflict: ManualBodyConflict) => {
+    updateBodyConflicts(bodyConflictsRef.current.filter(candidate => candidate !== conflict));
+  }, [updateBodyConflicts]);
+
+  const handleVaultBookEdit = useCallback(async (edit: VaultBookEdit, drafts?: VaultKeyDraft[]) => {
+    try {
+      if ('label' in edit || ('change' in edit && !edit.change.generatedKeys)) {
+        return await saveRetriableEdit(edit);
+      }
+      return await saveBookEdit(edit);
+    } catch (error) {
+      if (error instanceof ManualBodyConflict) {
+        updateBodyConflicts(retainManualBodyConflict(bodyConflictsRef.current, error));
+        throw error;
+      }
+      if (drafts) {
+        updateKeyReview([...keyReviewRef.current, ...drafts]);
+      } else {
+        showSaveError(error);
+      }
+    }
+  }, [saveRetriableEdit, saveBookEdit, showSaveError, updateBodyConflicts, updateKeyReview]);
 
   const getAgentBook = useCallback((): CharacterBook => {
     return currentLorebookRef.current?.book ?? createEmptyCharacterBook();
   }, []);
 
-  const setAgentBook = useCallback(async (
-    build: (latest: CharacterBook) => CharacterBook | null,
-  ) => {
-    flushLorebookDraft();
-    await pendingSaveRef.current;
-    const next = build(currentLorebookRef.current?.book ?? createEmptyCharacterBook());
-    if (next) await handleBookChange(next);
-  }, [handleBookChange]);
-
-  const getAgentCustomContext = useCallback(async (): Promise<string | null> => {
-    const lorebookId = currentLorebookIdRef.current;
-    if (!lorebookId) return null;
-    return customContextService.getEnabledContent(lorebookId, 'lorebook');
-  }, []);
-
-  const flushAgentDraft = useCallback(() => {
-    flushLorebookDraft();
-  }, []);
-
-  const takeAgentSnapshot = useCallback(async () => {
-    await pendingSaveRef.current;
-    const lorebook = currentLorebookRef.current;
-    if (!lorebook) return;
-    await lorebookSnapshotService.createFromLorebook(lorebook, 'auto');
-  }, []);
+  const saveTitleDraft = useCallback(async (lorebook: VaultLorebook): Promise<VaultLorebook> => {
+    const base = titleBaseRef.current;
+    if (!titleDirtyRef.current || !base || base.id !== lorebook.id) return lorebook;
+    const draft = titleDraftRef.current;
+    const name = draft.trim();
+    const rename = name && name !== base.name;
+    const optimistic = rename ? { ...base, name, book: { ...base.book, name } } : base;
+    titleBaseRef.current = optimistic;
+    const finish = (saved: VaultLorebook) => {
+      if (pendingTitleRef.current?.base === optimistic) pendingTitleRef.current = null;
+      if (titleBaseRef.current === optimistic && titleDraftRef.current.trim() === name) {
+        titleDirtyRef.current = false;
+        titleBaseRef.current = null;
+        titleDraftRef.current = saved.name;
+        setTitleDraft(saved.name);
+      }
+      return saved;
+    };
+    if (rename) {
+      const save = handleVaultBookEdit({ revision: base, label: { before: base.name, after: name } }).then(async saved =>
+        finish(saved ?? await characterDb.getLorebook(lorebook.id) ?? lorebook));
+      pendingTitleRef.current = { base: optimistic, save };
+      void save.catch(showSaveError);
+    }
+    const pending = pendingTitleRef.current;
+    if (pending?.base !== optimistic) return finish(lorebook);
+    // The attempt settles immediately; the editor acknowledgement stays pending for Retry or Discard.
+    await vaultSaveQueue.current;
+    const retained = retainedBookWritesRef.current.find(write => bookWriteMatches(write, lorebook));
+    if (retained) throw retained.failure ?? new Error('Review the unsaved lorebook edits before continuing.');
+    return pending.save;
+  }, [handleVaultBookEdit, showSaveError]);
 
   const handleTitleBlur = useCallback(async () => {
     const lorebook = currentLorebookRef.current;
-    if (!lorebook) return;
-    const next = titleDraftRef.current.trim();
-    if (!next || next === lorebook.name) return;
-    const updated = await updateLorebook(lorebook.id, {
-      name: next,
-      book: {
-        ...lorebook.book,
-        name: next,
-      },
-    });
-    currentLorebookRef.current = updated;
-    scheduleLinkedSync(updated);
-  }, [updateLorebook, scheduleLinkedSync]);
+    if (lorebook) await saveTitleDraft(lorebook).catch(() => undefined);
+  }, [saveTitleDraft]);
 
-  const flushPendingLorebook = useCallback(async (): Promise<VaultLorebook | null> => {
+  const isCurrentVault = useCallback(({ id, createdAt }: Pick<VaultLorebook, 'id' | 'createdAt'>) =>
+    currentLorebookRef.current?.id === id && currentLorebookRef.current.createdAt === createdAt, []);
+  const localDraftError = useCallback((owner: VaultBookRevision) => {
+    const matches = (revision: Pick<VaultBookRevision, 'id' | 'createdAt'>) =>
+      revision.id === owner.id && revision.createdAt === owner.createdAt;
+    const retained = retainedBookWritesRef.current.find(({ edit }) => matches(edit.revision));
+    if (retained || keyReviewRef.current.some(({ revision }) => matches(revision))
+      || bodyConflictsRef.current.some(({ revision }) => matches(revision))) {
+      return retained?.failure ?? new Error('Review the unsaved lorebook edits before continuing.');
+    }
+  }, []);
+
+  const flushLocalLorebook = useCallback(async (owner = currentLorebookRef.current): Promise<VaultLorebook | null> => {
+    if (!owner || !isCurrentVault(owner)) return null;
     flushLorebookDraft();
-    const saved = await pendingSaveRef.current;
-    const lorebook = saved ?? currentLorebookRef.current;
-    if (!lorebook) return null;
-    const nextName = titleDraftRef.current.trim();
-    let latest = lorebook;
-    if (nextName && nextName !== lorebook.name) {
-      latest = await updateLorebook(lorebook.id, {
-        name: nextName,
-        book: {
-          ...lorebook.book,
-          name: nextName,
-        },
+    await pendingSaveRef.current;
+    await vaultSaveQueue.current;
+    if (!isCurrentVault(owner)) return null;
+    const beforeTitle = localDraftError(owner);
+    if (beforeTitle) throw beforeTitle;
+    const lorebook = await characterDb.getLorebook(owner.id);
+    if (!isCurrentVault(owner) || lorebook?.createdAt !== owner.createdAt) return null;
+    const saved = await saveTitleDraft(lorebook);
+    if (!isCurrentVault(owner)) return null;
+    const afterTitle = localDraftError(owner);
+    if (afterTitle) throw afterTitle;
+    return saved;
+  }, [isCurrentVault, localDraftError, saveTitleDraft]);
+
+  const reportLinkedConflicts = useCallback((conflicts: readonly string[]) => {
+    if (!conflicts.length) return;
+    showEphemeralToast({
+      type: 'info',
+      title: t('Linked lorebook sync is pending'),
+      message: t('One or more linked characters have different embedded lorebooks. Their edits were preserved.'),
+      durationMs: 6000,
+    });
+  }, [t]);
+
+  const withPreparedVault = useCallback(async <T,>(operation: (book: VaultLorebook) => T | Promise<T>) => {
+    const owner = currentLorebookRef.current;
+    await linkedSyncPromiseRef.current;
+    const saved = await flushLocalLorebook(owner);
+    if (!saved || !isCurrentVault(saved)) return;
+    const failure = linkedSyncFailureRef.current;
+    if (failure?.id === saved.id) throw failure.error;
+    const pendingCopy = linkedSyncRef.current;
+    const outgoing = pendingCopy?.lorebook.id === saved.id && pendingCopy.lorebook.createdAt === saved.createdAt ? pendingCopy : undefined;
+    let recoveryFailed = false;
+    const result = await runLinkedLorebookTransaction(async () => {
+      const { book, conflicts } = await lorebookAttachmentService.prepareVaultSource(saved.id, captureVaultRevision(saved), outgoing).catch(error => {
+        recoveryFailed = true;
+        throw error;
+      });
+      if (!isCurrentVault(book)) throw new EmbeddedBookDecisionExpired('The vault lorebook changed. Try again.');
+      const value = await operation(book);
+      const latest = await characterDb.getLorebook(book.id);
+      return { value, latest, conflicts };
+    }).catch(error => {
+      if (recoveryFailed && outgoing && linkedSyncRef.current === outgoing && !(error instanceof EmbeddedBookDecisionExpired)) {
+        const failure = { id: saved.id, error };
+        linkedSyncFailureRef.current = failure;
+        setLinkedSyncFailure(failure);
+      }
+      throw error;
+    });
+    if (outgoing && linkedSyncRef.current === outgoing) linkedSyncRef.current = null;
+    if (isCurrentVault(saved)) {
+      if (result.latest) currentLorebookRef.current = result.latest;
+      reportLinkedConflicts(result.conflicts);
+    }
+    return result;
+  }, [flushLocalLorebook, isCurrentVault, reportLinkedConflicts]);
+
+  const flushPendingLorebook = useCallback(async () =>
+    (await withPreparedVault(book => book))?.value ?? null, [withPreparedVault]);
+
+  const getContextContent = useCallback(async (sectionIds: CharacterSection[]): Promise<string[]> => {
+    void sectionIds;
+    const prepared = await withPreparedVault(async book => {
+      const chunks = lorebookContextChunks(book);
+      const customBody = await customContextService.getEnabledContent(book.id, 'lorebook').catch(error => {
+        console.error('Failed to load custom context for AI:', error);
+      });
+      if (customBody) chunks.push(formatCustomContextChunk(customBody));
+      return chunks;
+    });
+    return prepared?.value ?? [];
+  }, [withPreparedVault]);
+
+  const lorebookId = currentLorebook?.id;
+  const lorebookCreatedAt = currentLorebook?.createdAt;
+  const recoveredOnOpen = useRef<string | null>(null);
+  useEffect(() => {
+    const owner = lorebookId ? JSON.stringify([lorebookId, lorebookCreatedAt]) : null;
+    if (recoveredOnOpen.current === owner) return;
+    recoveredOnOpen.current = owner;
+    // Linked replacement reviews already recover before opening. Dismissing one does not apply new deliveries.
+    if (lorebookId && pendingReplacement?.vault.id !== lorebookId) void flushLinkedSync(false, lorebookId);
+  }, [flushLinkedSync, lorebookId, lorebookCreatedAt, pendingReplacement?.vault.id]);
+  const displayedKeyReview = keyReview.filter(draft => draft.revision.id === lorebookId);
+  const activeBookWriteFailure = retainedBookWrites.some(write => bookWriteMatches(write, currentLorebook));
+  const unsavedMetadata = retainedBookWrites.some(write => bookWriteMatches(write, currentLorebook) && (
+    'label' in write.edit || write.edit.change.fields.length > 0
+    || write.edit.change.entries.some(row => row.fields.some(field => field.field !== 'content'))
+    || !write.edit.change.entries.some(row => row.fields.some(field => field.field === 'content'))
+  ));
+  const hasUnresolvedDrafts = useCallback((id: string | null) => {
+    const owner = currentLorebookRef.current;
+    return !!id && (linkedSyncFailureRef.current?.id === id || (owner?.id === id && !!localDraftError(owner)));
+  }, [localDraftError]);
+  const handleExportLorebook = useCallback(async () => {
+    try {
+      const prepared = await withPreparedVault(book => lorebookService.exportToSTBlob(book));
+      if (prepared) downloadBlob(prepared.value.blob, prepared.value.filename);
+    } catch (error) {
+      showEphemeralToast({
+        type: 'error',
+        title: t('Could not export lorebook'),
+        message: error instanceof Error ? t(error.message) : undefined,
       });
     }
-    currentLorebookRef.current = latest;
-    await flushLinkedSync(latest);
-    return latest;
-  }, [updateLorebook, flushLinkedSync]);
+  }, [t, withPreparedVault]);
+  const handleReplaceFromEmbedded = useCallback(async () => {
+    const decision = pendingReplacement;
+    if (!decision || decision.vault.id !== lorebookId || isReplacingFromEmbedded) return;
+    const attempt = { decision };
+    setReplaceAttempt(attempt);
+    try {
+      const saved = await flushLocalLorebook();
+      if (pendingReplacementRef.current !== decision) return;
+      if (!saved) throw new EmbeddedBookDecisionExpired('The vault lorebook changed. Try again.');
+      await validateVaultSource(decision.vault, saved);
+      const { conflicts } = await lorebookSnapshotService.replaceEmbeddedInVault(decision);
+      dismissReplacement(decision);
+      if (pendingReplacementRef.current === decision) reportLinkedConflicts(conflicts);
+    } catch (error) {
+      if (pendingReplacementRef.current !== decision) return;
+      if (error instanceof EmbeddedBookDecisionExpired) dismissReplacement(decision);
+      else if (!localDraftError(decision.vault)) setReplaceAttempt(current => current === attempt
+        ? { decision, error: error instanceof Error ? error.message : 'Could not copy the lorebook.' } : current);
+      showEphemeralToast({
+        type: 'error',
+        title: t('Could not replace vault lorebook'),
+        message: error instanceof Error ? t(error.message) : t('Could not copy the lorebook.'),
+      });
+    } finally {
+      setReplaceAttempt(current => current === attempt ? null : current);
+    }
+  }, [dismissReplacement, flushLocalLorebook, isReplacingFromEmbedded, localDraftError, lorebookId,
+    pendingReplacement, reportLinkedConflicts, t]);
+
+  useEffect(() => {
+    if (!lorebookId) return;
+    let released = false;
+    const flushEditor = async () => {
+      if (released || currentLorebookIdRef.current !== lorebookId) return;
+      await flushPendingLorebook();
+      if (hasUnresolvedDrafts(lorebookId)) throw new Error('Review the unsaved lorebook edits before continuing.');
+    };
+    const unregister = registerChatEditor('lorebook', lorebookId, flushEditor, () => workspaceRef.current);
+    return () => {
+      released = true;
+      if (currentLorebookIdRef.current === lorebookId) void flushLocalLorebook().catch(console.error);
+      unregister();
+    };
+  }, [flushLocalLorebook, flushPendingLorebook, hasUnresolvedDrafts, lorebookId]);
+
+  const acknowledgedChatIntent = useRef<ChatWorkspaceIntent | undefined>(undefined);
+  useEffect(() => {
+    if (!chatIntent || chatIntent.ownerId !== lorebookId || acknowledgedChatIntent.current === chatIntent) return;
+    const openAgent = chatIntent.panel === 'agent';
+    if (isChatOpen && agentMode === openAgent) {
+      acknowledgedChatIntent.current = chatIntent;
+      chatIntent.acknowledge();
+      return;
+    }
+    setAgentMode(openAgent);
+    setIsChatOpen(true);
+  }, [agentMode, chatIntent, isChatOpen, lorebookId, setAgentMode]);
 
   const loadFindReplaceBook = useCallback(async (): Promise<FindReplaceCard | null> => {
-    const lorebook = await flushPendingLorebook();
-    return lorebook ? { book: lorebook.book } : null;
-  }, [flushPendingLorebook]);
+    try {
+      const prepared = await withPreparedVault(book => ({ book: book.book, vault: captureVaultRevision(book) }));
+      return prepared?.value ?? null;
+    } catch (error) {
+      showSaveError(error);
+      return null;
+    }
+  }, [showSaveError, withPreparedVault]);
 
-  // The header title and book.name are kept in sync, so a replace in the book name renames the lorebook.
   const saveFindReplaceBook = useCallback(
-    async (lorebook: VaultLorebook, book: CharacterBook): Promise<VaultLorebook> => {
-      const name = book.name?.trim();
-      if (name && name !== lorebook.name) {
-        const updated = await updateLorebook(lorebook.id, { name, book });
-        currentLorebookRef.current = updated;
-        scheduleLinkedSync(updated);
-        return updated;
-      }
-      await handleBookChange(book);
-      return currentLorebookRef.current ?? lorebook;
-    },
-    [updateLorebook, scheduleLinkedSync, handleBookChange],
+    async (lorebook: VaultLorebook, book: CharacterBook, bodyChanges: FindReplaceBodyChanges): Promise<VaultLorebook> => {
+      const change = diffEmbeddedBook(lorebook.book, book, bodyChanges);
+      if (!change) return lorebook;
+      const copy = await lorebookAttachmentService.stageVaultCopy(lorebook.id, {}, { revision: lorebook, change });
+      await lorebookAttachmentService.writeDeferredVaultCopy(copy);
+      return lorebookAttachmentService.readVaultDecision(lorebook.id, { createdAt: lorebook.createdAt });
+    }, [],
   );
 
   const { showReplacedToast } = findReplace;
   const applyFindReplaceResult = useCallback(
-    async (before: FindReplaceCard, after: FindReplaceCard, summary: { count: number; places: number }): Promise<boolean> => {
-      const latest = await flushPendingLorebook();
-      if (!latest || !before.book || !after.book || !sameFindReplaceCard({ book: latest.book }, before)) return false;
-      await lorebookSnapshotService.createFromLorebook(latest, 'replace');
-      const saved = await saveFindReplaceBook(latest, after.book);
-      const savedCard: FindReplaceCard = { book: saved.book };
-      const previousBook = before.book;
-
-      showReplacedToast(summary, async () => {
-        const current = await flushPendingLorebook();
-        if (!current || current.id !== saved.id || !sameFindReplaceCard({ book: current.book }, savedCard)) {
-          showUndoRefusedToast();
-          return;
-        }
-        await saveFindReplaceBook(current, previousBook);
-        showUndoneToast();
-      });
-      return true;
+    async (before: FindReplaceCard, after: FindReplaceCard, summary: { count: number; places: number }, bodyChanges: FindReplaceBodyChanges): Promise<boolean> => {
+      if (!before.vault || !before.book || !after.book) return false;
+      const { vault: selected, book: previousBook } = before;
+      const replacement = after.book;
+      try {
+        const applied = await withPreparedVault(async latest => {
+          await validateVaultSource(selected, latest, true);
+          if (!sameFindReplaceCard({ book: latest.book }, before)) return;
+          await lorebookSnapshotService.createFromLorebook(latest, 'replace');
+          return saveFindReplaceBook(latest, replacement, bodyChanges);
+        });
+        const saved = applied?.value;
+        if (!saved) return false;
+        showReplacedToast(summary, async () => {
+          try {
+            const undone = await withPreparedVault(async current => {
+              await validateVaultSource(captureVaultRevision(saved), current, true);
+              return saveFindReplaceBook(current, previousBook, invertBodyChanges(previousBook, bodyChanges));
+            });
+            if (undone) showUndoneToast();
+            else showUndoRefusedToast();
+          } catch (error) {
+            if (error instanceof EmbeddedBookDecisionExpired) showUndoRefusedToast();
+            else showSaveError(error);
+          }
+        });
+        return true;
+      } catch (error) {
+        if (!(error instanceof EmbeddedBookDecisionExpired)) showSaveError(error);
+        return false;
+      }
     },
-    [flushPendingLorebook, saveFindReplaceBook, showReplacedToast],
+    [saveFindReplaceBook, showReplacedToast, showSaveError, withPreparedVault],
   );
 
   const openFindReplaceTarget = useCallback((targetId: string) => {
@@ -543,24 +821,44 @@ export function LorebookWorkspace(): React.ReactElement {
   }, []);
 
   const handleClose = useCallback(async () => {
+    const id = currentLorebookIdRef.current;
     try {
-      await flushChatSessions();
-      await flushPendingLorebook();
-    } finally {
-      closeLorebook();
+      await completeChatEditorHandoff(async () => id, (closingId) => {
+        if (currentLorebookIdRef.current === closingId) closeLorebook();
+      });
+    } catch (error) {
+      if (!hasUnresolvedDrafts(id)) showSaveError(error);
     }
-  }, [flushPendingLorebook, closeLorebook]);
+  }, [closeLorebook, hasUnresolvedDrafts, showSaveError]);
 
   const handleOpenLinkedCharacter = useCallback(
-    async (characterId: string) => {
+    async (characterId: string, expected?: EmbeddedBookReplacementDecision) => {
+      const id = currentLorebookIdRef.current;
+      setLinkedOpenFailure(null);
+      let decision = expected;
       try {
-        await flushChatSessions();
-        await flushPendingLorebook();
-      } finally {
-        await openCharacter(characterId);
+        if (!decision) {
+          const prepared = await withPreparedVault(async vault => {
+            const { decision: linked } = await lorebookAttachmentService.prepareCharacterDecision(characterId);
+            if (linked.attachment?.lorebookId !== vault.id || linked.attachedVault?.createdAt !== vault.createdAt
+              || linked.attachedVault.updatedAt !== vault.updatedAt) {
+              throw new EmbeddedBookDecisionExpired('The linked lorebook changed. Open it again to review the current copies.');
+            }
+            return linked;
+          });
+          if (!prepared) return;
+          decision = prepared.value;
+        }
+        await openCharacter(characterId, decision);
+      } catch (error) {
+        if (decision && !(error instanceof EmbeddedBookDecisionExpired)) {
+          setLinkedOpenFailure({ characterId, decision, message: error instanceof Error ? error.message : 'Please try again.' });
+        } else if (!hasUnresolvedDrafts(id)) {
+          showSaveError(error);
+        }
       }
     },
-    [flushPendingLorebook, openCharacter],
+    [hasUnresolvedDrafts, openCharacter, showSaveError, withPreparedVault],
   );
 
   const toggleChat = () => setIsChatOpen((open) => !open);
@@ -581,7 +879,7 @@ export function LorebookWorkspace(): React.ReactElement {
   }
 
   return (
-    <div className="h-dvh w-full flex flex-col bg-bg overflow-hidden">
+    <div ref={workspaceRef} className="h-dvh w-full flex flex-col bg-bg overflow-hidden">
       <header className="h-16 flex items-center justify-between px-2 sm:px-4 md:px-6 bg-surface/60 backdrop-blur-xl border-b border-border/60 shrink-0 kb-open:[&:not(:focus-within)]:hidden">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3 md:gap-4">
           <button
@@ -601,7 +899,12 @@ export function LorebookWorkspace(): React.ReactElement {
               <input
                 type="text"
                 value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
+                onChange={(e) => {
+                  if (!titleDirtyRef.current) titleBaseRef.current = currentLorebook;
+                  titleDirtyRef.current = true;
+                  titleDraftRef.current = e.target.value;
+                  setTitleDraft(e.target.value);
+                }}
                 onBlur={() => void handleTitleBlur()}
                 className="w-full max-w-64 truncate bg-transparent font-semibold text-fg text-sm md:text-base outline-none focus:ring-0"
                 aria-label={t('Lorebook name')}
@@ -694,7 +997,7 @@ export function LorebookWorkspace(): React.ReactElement {
           </button>
           <button
             type="button"
-            onClick={() => void exportLorebook(currentLorebook.id)}
+            onClick={() => void handleExportLorebook()}
             disabled={entryCount === 0}
             className={`${HEADER_ACTION_CLASS} disabled:cursor-not-allowed disabled:opacity-50`}
             title={t('Export SillyTavern JSON')}
@@ -704,6 +1007,72 @@ export function LorebookWorkspace(): React.ReactElement {
           </button>
         </div>
       </header>
+
+      {linkedSyncFailure?.id === currentLorebook.id && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
+          <p className="flex-1" role="alert">{t('Could not update linked characters.')}</p>
+          <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => void flushLinkedSync(true, currentLorebook.id)}>
+            {t('Retry linked sync')}
+          </button>
+        </div>
+      )}
+
+      {activeBookWriteFailure && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
+          <p className="flex-1" role="alert">{t(unsavedMetadata ? 'Your lorebook edits are still unsaved.' : 'Your lorebook body edits are still unsaved.')}</p>
+          <button type="button" disabled={isSaving} className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => void retryBookWrites(currentLorebook)}>
+            {t('Retry lorebook save')}
+          </button>
+          <button type="button" disabled={isSaving} className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => void discardBookWrites(currentLorebook)}>
+            {t(unsavedMetadata ? 'Discard unsaved edits' : 'Discard unsaved body edits')}
+          </button>
+        </div>
+      )}
+
+      {displayedKeyReview.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-start gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
+          <div className="min-w-0 flex-1" role="alert">
+            <p>{t('Review the unsaved lorebook keys before continuing.')}</p>
+            <ul className="mt-1 space-y-1">
+              {displayedKeyReview.map(({ entry, field, text }, index) => (
+                <li key={index}>
+                  <span className="font-semibold">{entry.comment || entry.name || t('Entry #{id}', { id: entry.id })} · {t(field === 'keys' ? 'Primary keys' : 'Secondary Keys')}</span>
+                  <p className="whitespace-pre-wrap break-words">{text || t('(empty)')}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => updateKeyReview(keyReviewRef.current.filter(draft => draft.revision.id !== lorebookId))}>
+            {t('Keep saved values')}
+          </button>
+        </div>
+      )}
+
+      {pendingReplacement?.vault.id === currentLorebook.id && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
+          <p className="flex-1">
+            {t('The embedded lorebook differs. Replacing this vault book will overwrite its entries and settings.')}
+          </p>
+          {activeReplaceAttempt?.error && <p role="alert">{t(activeReplaceAttempt.error)}</p>}
+          <button type="button" disabled={isReplacingFromEmbedded} className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => dismissReplacement(pendingReplacement)}>
+            {t(activeReplaceAttempt?.error ? 'Discard' : 'Keep vault book')}
+          </button>
+          <button type="button" disabled={isReplacingFromEmbedded} className="rounded-lg bg-danger px-3 py-1.5 text-white hover:opacity-90" onClick={() => void handleReplaceFromEmbedded()}>
+            {t(activeReplaceAttempt?.error ? 'Retry' : 'Replace vault book')}
+          </button>
+        </div>
+      )}
+      <ConfirmDialog
+        open={linkedOpenFailure !== null}
+        title={t('Could not open linked character')}
+        message={linkedOpenFailure?.message ?? ''}
+        confirmLabel={t('Retry')}
+        cancelLabel={t('Discard')}
+        onConfirm={() => {
+          if (linkedOpenFailure) void handleOpenLinkedCharacter(linkedOpenFailure.characterId, linkedOpenFailure.decision);
+        }}
+        onCancel={() => setLinkedOpenFailure(null)}
+      />
 
       {isMobile && isChatOpen && (
         <button
@@ -718,7 +1087,8 @@ export function LorebookWorkspace(): React.ReactElement {
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <LorebookEditor
             lorebook={currentLorebook.book}
-            onChange={(book) => void handleBookChange(book)}
+            vaultDraft={{ revision: currentLorebook, onSave: handleVaultBookEdit, bodyConflicts, dismissBodyConflict }}
+            onExport={handleExportLorebook}
             setSelectedText={setSelectedText}
             contextSectionIds={['lorebook']}
             aiConfig={aiConfig}
@@ -782,11 +1152,7 @@ export function LorebookWorkspace(): React.ReactElement {
                   samplerSettings={samplerSettings}
                   promptSettings={promptSettings}
                   getBook={getAgentBook}
-                  setBook={setAgentBook}
-                  getCustomContext={getAgentCustomContext}
-                  flushDraft={flushAgentDraft}
-                  takeSnapshot={takeAgentSnapshot}
-                  chatOwnerType="lorebook"
+                  entryIdentityRemaps={currentLorebook.entryIdentityRemaps}
                   chatOwnerId={currentLorebook.id}
                   customContextIncluded={
                     customContextMeta.enabled && customContextMeta.charLength > 0
@@ -796,7 +1162,6 @@ export function LorebookWorkspace(): React.ReactElement {
                   }
                   headerLeading={chatModeSwitch}
                   onClose={() => setIsChatOpen(false)}
-                  onRunningChange={setAgentRunning}
                   onOpenTarget={openAgentTarget}
                   requireReview={requireAgentReview}
                   keepEdits={agentKeepEdits}
@@ -812,7 +1177,6 @@ export function LorebookWorkspace(): React.ReactElement {
                   aiConfig={aiConfig}
                   samplerSettings={samplerSettings}
                   promptSettings={promptSettings}
-                  getContextContent={getChatContextContent}
                   onComplete={() => {}}
                   activeSection="lorebook"
                   onClose={() => setIsChatOpen(false)}
@@ -829,9 +1193,10 @@ export function LorebookWorkspace(): React.ReactElement {
 
       {historyOpen && (
         <LorebookHistoryModal
+          key={JSON.stringify([currentLorebook.id, currentLorebook.createdAt])}
           lorebookId={currentLorebook.id}
           onClose={() => setHistoryOpen(false)}
-          onFlushPending={flushPendingLorebook}
+          withPreparedVault={withPreparedVault}
           onToast={(type, title, message) => {
             showEphemeralToast({ type, title, message, durationMs: 3500 });
           }}

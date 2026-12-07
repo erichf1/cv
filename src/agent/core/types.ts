@@ -77,6 +77,7 @@ export interface RunLoopOptions {
   history?: AgentMessage[];
   onEvent?: (event: AgentEvent) => void;
   onChunk?: (chunk: CompleterChunk) => void;
+  checkpoint?: () => Promise<void>;
   /**
    * Live prompt for the next (or just-updated) completion. Do not retain the array.
    * `toolTokens` is the `toolTokens` option while the host has tools, else 0.

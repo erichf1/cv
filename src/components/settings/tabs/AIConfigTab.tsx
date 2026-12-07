@@ -126,6 +126,7 @@ export const AIConfigTab: React.FC<SettingsTabProps> = ({ draft, setDraft, helpe
   const builtinId = builtinPreset?.id;
   const proxyField = builtinId === 'zai-coding' ? 'zaiCodingPlanProxyUrl'
     : builtinId === 'opencode-go' ? 'openCodeGoProxyUrl' : undefined;
+  const proxyTokenField = builtinId === 'zai-coding' ? 'zaiCodingPlanProxyToken' : 'openCodeGoProxyToken';
   const knownZaiModels = getKnownZaiModels(localAIConfig);
   const goMessages = usesOpenCodeGoMessages(localAIConfig);
   const thinkingMode = goMessages ? getAnthropicThinkingMode(currentModel) : undefined;
@@ -431,26 +432,41 @@ ${preset.modelId ?? ''}`}
           )}
 
           {proxyField && (
-            <label className="block space-y-2 text-sm font-semibold text-fg">
-              <span>{t(builtinId === 'zai-coding' ? 'Trusted Z.ai Coding Plan proxy URL' : 'Trusted Go proxy URL')}</span>
-              <input
-                type="url"
-                value={localAIConfig[proxyField] ?? ''}
-                onChange={(event) => {
-                  const proxyUrl = event.target.value;
-                  setDraft((prev) => ({ ...prev, ai: { ...prev.ai, [proxyField]: proxyUrl } }));
-                }}
-                aria-describedby="provider-proxy-help"
-                {...PASSWORD_MANAGER_IGNORE_PROPS}
-                className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
-                placeholder="https://proxy.example/v1"
-              />
-              <span id="provider-proxy-help" className="block text-xs font-normal text-fg-muted">
-                {t(builtinId === 'zai-coding'
-                  ? 'This proxy receives your Z.ai API key and request content.'
-                  : 'This proxy receives your Go API key and request content.')}
-              </span>
-            </label>
+            <>
+              <label className="block space-y-2 text-sm font-semibold text-fg">
+                <span>{t(builtinId === 'zai-coding' ? 'Trusted Z.ai Coding Plan proxy URL' : 'Trusted Go proxy URL')}</span>
+                <input
+                  type="url"
+                  value={localAIConfig[proxyField] ?? ''}
+                  onChange={(event) => {
+                    const proxyUrl = event.target.value;
+                    setDraft((prev) => ({ ...prev, ai: { ...prev.ai, [proxyField]: proxyUrl } }));
+                  }}
+                  aria-describedby="provider-proxy-help"
+                  {...PASSWORD_MANAGER_IGNORE_PROPS}
+                  className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
+                  placeholder="https://proxy.example/v1"
+                />
+                <span id="provider-proxy-help" className="block text-xs font-normal text-fg-muted">
+                  {t(builtinId === 'zai-coding'
+                    ? 'This proxy receives your Z.ai API key and request content.'
+                    : 'This proxy receives your Go API key and request content.')}
+                </span>
+              </label>
+              <label className="block space-y-2 text-sm font-semibold text-fg">
+                <span>{t('Trusted proxy token')}</span>
+                <SecretInput
+                  value={localAIConfig[proxyTokenField] ?? ''}
+                  disabled={!localAIConfig[proxyField]?.trim()}
+                  maxLength={256}
+                  onChange={(event) => {
+                    const token = event.target.value;
+                    setDraft((prev) => ({ ...prev, ai: { ...prev.ai, [proxyTokenField]: token } }));
+                  }}
+                  className="w-full px-3 py-2.5 border border-border-strong rounded-lg bg-surface text-fg text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
+                />
+              </label>
+            </>
           )}
 
           <div>

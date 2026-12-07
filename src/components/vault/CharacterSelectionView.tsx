@@ -15,6 +15,10 @@ import { LorebookVaultView } from './LorebookVaultView';
 import { CharacterSettingsPanel } from '../settings/CharacterSettingsPanel';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
 import { useLocale } from '../../i18n';
+import { releaseChatEditors } from '../../utils/chatSessionFlush';
+import {
+  EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision,
+} from '../../services/LorebookAttachmentService';
 
 const VAULT_TAB_KEY = 'characterVaultActiveTab';
 
@@ -56,7 +60,9 @@ export function CharacterSelectionView({
   const [newItemName, setNewItemName] = useState('');
   const [lorebookSearch, setLorebookSearch] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState<ConfirmTarget | null>(null);
-  const [copyConfirm, setCopyConfirm] = useState<ConfirmTarget | null>(null);
+  const [copyConfirm, setCopyConfirm] = useState<(ConfirmTarget & {
+    decision: EmbeddedBookReplacementDecision; updatedAt: string;
+  }) | null>(null);
   const confirmBusyRef = useRef(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
@@ -114,6 +120,37 @@ export function CharacterSelectionView({
       await action(target);
     } catch {
       showEphemeralToast({ type: 'error', title: errorTitle, message: t('Please try again.') });
+    } finally {
+      confirmBusyRef.current = false;
+    }
+  };
+
+  const prepareCopy = async (id: string) => {
+    const selected = characterListItems.find(item => item.id === id);
+    if (!selected || confirmBusyRef.current) return;
+    confirmBusyRef.current = true;
+    try {
+      await releaseChatEditors();
+      const { decision, card } = await lorebookAttachmentService.prepareCharacterDecision(id, selected.createdAt);
+      setCopyConfirm({ id, name: card.name, updatedAt: card.updatedAt, decision });
+    } catch (error) {
+      showEphemeralToast({ type: 'error', title: t('Failed to copy character'),
+        message: error instanceof Error ? t(error.message) : t('Please try again.') });
+    } finally {
+      confirmBusyRef.current = false;
+    }
+  };
+
+  const confirmCopy = async () => {
+    if (!copyConfirm || confirmBusyRef.current) return;
+    confirmBusyRef.current = true;
+    try {
+      await duplicateCharacter(copyConfirm.id, `${copyConfirm.name} (Copy)`, copyConfirm.decision, copyConfirm.updatedAt);
+      setCopyConfirm(null);
+    } catch (error) {
+      if (error instanceof EmbeddedBookDecisionExpired) setCopyConfirm(null);
+      showEphemeralToast({ type: 'error', title: t('Failed to copy character'),
+        message: error instanceof Error ? t(error.message) : t('Please try again.') });
     } finally {
       confirmBusyRef.current = false;
     }
@@ -257,12 +294,7 @@ export function CharacterSelectionView({
           }
           onDeleteCancel={() => setDeleteConfirm(null)}
           copyConfirm={copyConfirm}
-          onCopyConfirm={() =>
-            runConfirm(copyConfirm, 'Failed to copy character', async (target) => {
-              await duplicateCharacter(target.id, `${target.name} (Copy)`);
-              setCopyConfirm(null);
-            })
-          }
+          onCopyConfirm={confirmCopy}
           onCopyCancel={() => setCopyConfirm(null)}
           backupConfirmOpen={io.backupConfirmOpen}
           isExportingVault={io.isExportingVault}
@@ -275,6 +307,7 @@ export function CharacterSelectionView({
           restoreProgress={io.restoreProgress}
           restoreResult={io.restoreResult}
           onRestoreConfirm={() => void io.confirmRestore()}
+          onRestoreRetry={() => void io.retryRestoreMetadata()}
           onRestoreCancel={io.cancelRestore}
           onRestoreDismiss={io.dismissRestoreResult}
         />
@@ -347,7 +380,7 @@ export function CharacterSelectionView({
               totalPages={library.totalPages}
               onPageChange={library.setCurrentPage}
               onOpen={(id) => void handleOpenCharacter(id)}
-              onDuplicate={(id, name) => setCopyConfirm({ id, name })}
+              onDuplicate={(id) => void prepareCopy(id)}
               onDelete={(id, name) => setDeleteConfirm({ id, name })}
               onExport={(id, format) => io.handleCardExport(id, format)}
               onTagClick={library.setSearchQuery}

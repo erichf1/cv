@@ -1,3 +1,4 @@
+import type { ChatActionIdentity } from '../../db/chatRunTypes';
 import React, { useCallback, useMemo } from 'react';
 import type { AIChatPanelProps, ChatMessage } from './types';
 import { AIChatView } from './AIChatView';
@@ -34,8 +35,12 @@ export function AIChatPanel({
     streamingContent,
     streamingReasoning,
     handleAsk,
+    actionIdentity,
+    handleRetry,
+    run,
     handleRegenerate,
     handleNewChat,
+    prepareNewChat,
     handleDeleteMessage,
     handleAbort,
     clearError,
@@ -56,14 +61,14 @@ export function AIChatPanel({
     chatPanel,
   });
 
-  const { lastUserIndex, editingId, startEdit, cancelEdit, commitEdit } = useEditLastMessage(
+  const { lastUserIndex, editingId, editingTail, editIsStale, startEdit, cancelEdit, finishEdit } = useEditLastMessage(
     chatHistory,
     handleDeleteMessage,
   );
 
   const handleComposerAsk = useCallback(
-    (question: string) => handleAsk(question, commitEdit),
-    [commitEdit, handleAsk],
+    (question: string, identity?: ChatActionIdentity) => handleAsk(question, finishEdit, editingId, editingTail, identity),
+    [editingId, editingTail, finishEdit, handleAsk],
   );
 
   const showReasoning = aiConfig.showReasoning ?? true;
@@ -79,13 +84,14 @@ export function AIChatPanel({
         onRegenerate={handleRegenerate}
         onDelete={handleDeleteMessage}
         onEdit={index === lastUserIndex ? () => startEdit(message, setComposerText) : undefined}
-        onCancelEdit={message.id === editingId ? () => cancelEdit(setComposerText) : undefined}
+        onCancelEdit={!editIsStale && message.id === editingId ? () => cancelEdit(setComposerText) : undefined}
       />
     ),
     [
       cancelEdit,
       chatHistory.length,
       editingId,
+      editIsStale,
       handleDeleteMessage,
       handleRegenerate,
       isProcessing,
@@ -122,17 +128,32 @@ export function AIChatPanel({
       contextLabels={contextLabels}
       contextEmptyHint="No context pinned. Use the AI Context panel so Orion can see card sections or custom notes."
       headerLeading={headerLeading}
-      headerActions={headerActions}
+      headerActions={
+        <>
+          {headerActions}
+          {(run?.interrupted || run?.status === 'failed') && !isProcessing && (
+            <button type="button" onClick={() => void (run.interrupted ? handleRetry() : handleRegenerate())} className="rounded border border-border px-2 py-1 text-xs">
+              {t('Retry from last user message')}
+            </button>
+          )}
+        </>
+      }
       showReasoning={showReasoning}
       chatHistory={chatHistory}
       isProcessing={isProcessing}
-      error={error}
+      processingIndicator={run?.status === 'queued' || run?.status === 'stopping'
+        ? <p className="py-1 text-xs text-fg-muted">{t(run.status === 'queued' ? 'Queued' : 'Stopping')}</p>
+        : undefined}
+      error={error ?? (run?.interrupted ? 'The request was interrupted.' : run?.status === 'failed' ? run.detail ?? null : null)}
       isStreaming={isStreaming}
       streamingContent={streamingContent}
       streamingReasoning={streamingReasoning}
+      actionIdentity={actionIdentity}
       handleAsk={handleComposerAsk}
+      staleEdit={editIsStale ? { cancel: cancelEdit, keepAsNew: finishEdit } : undefined}
       handleRegenerate={handleRegenerate}
       handleNewChat={handleNewChat}
+      prepareNewChat={prepareNewChat}
       handleDeleteMessage={handleDeleteMessage}
       handleAbort={handleAbort}
       clearError={clearError}

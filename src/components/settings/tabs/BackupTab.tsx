@@ -1,14 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { AlertCircle, Check, Download, Loader2, Upload } from 'lucide-react';
-import { characterSettingsService } from '../../../services/CharacterSettingsService';
 import {
-  applyBackupToDraft,
   buildBackupFilename,
-  buildSettingsBackup,
   downloadSettingsBackup,
   parseSettingsBackup,
 } from '../../../services/SettingsBackupService';
-import { getFavoriteTags } from '../../../pages/ai-creation-studio/tags/tagData';
 import { SettingsCard } from '../components/SettingsCard';
 import { SettingsToggle } from '../components/SettingsToggle';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
@@ -17,27 +13,30 @@ import { useLocale } from '../../../i18n';
 
 type SettingsBackup = ReturnType<typeof parseSettingsBackup>;
 
-function describeBackupDate(backup: SettingsBackup, language: string): string {
-  return Number.isNaN(Date.parse(backup.exportedAt))
+function describeBackupDate(date: string, language: string): string {
+  return Number.isNaN(Date.parse(date))
     ? 'unknown date'
-    : new Date(backup.exportedAt).toLocaleString(language);
+    : new Date(date).toLocaleString(language);
 }
 
-export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) => {
+export const BackupTab: React.FC<SettingsTabProps> = ({ helpers, addToast }) => {
   const { language, t } = useLocale();
   const [includeKeys, setIncludeKeys] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [pendingBackup, setPendingBackup] = useState<SettingsBackup | null>(null);
-  const [appliedNotice, setAppliedNotice] = useState<string | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{ backup: SettingsBackup; revision?: number } | null>(null);
+  const [restoreDate, setRestoreDate] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleExport = async () => {
     setIsExporting(true);
     try {
-      const saved = await characterSettingsService.getSettings();
-      const file = buildSettingsBackup(saved, includeKeys, getFavoriteTags());
+      const file = await helpers?.exportSettingsBackup?.(includeKeys);
+      if (!file) {
+        addToast?.('error', t('Resolve the settings save before exporting.'));
+        return;
+      }
       downloadSettingsBackup(file, buildBackupFilename());
       addToast?.(
         'success',
@@ -55,9 +54,10 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
   const handleFile = async (file: File) => {
     setIsImporting(true);
     setImportError(null);
-    setAppliedNotice(null);
+    setRestoreDate(null);
     try {
-      setPendingBackup(parseSettingsBackup(JSON.parse(await file.text())));
+      const backup = parseSettingsBackup(JSON.parse(await file.text()));
+      setPendingBackup({ backup, revision: helpers?.readAIResetRevision?.() });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not read that backup file.';
       setImportError(message);
@@ -70,10 +70,10 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
 
   const applyPendingBackup = () => {
     if (!pendingBackup) return;
-    const backup = pendingBackup;
+    const { backup, revision } = pendingBackup;
     setPendingBackup(null);
-    setDraft((prev) => applyBackupToDraft(prev, backup));
-    setAppliedNotice(t('Restored settings from the backup of {date}.', { date: t(describeBackupDate(backup, language)) }));
+    helpers?.restoreSettingsBackup?.(backup, revision);
+    setRestoreDate(backup.exportedAt);
   };
 
   return (
@@ -152,10 +152,10 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
           )}
           {t('Choose backup file')}
         </button>
-        {appliedNotice && (
+        {restoreDate && restoreDate === helpers?.restoredBackupDate && (
           <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-success">
             <Check className="h-4 w-4 shrink-0" />
-            {appliedNotice}
+            {t('Restored settings from the backup of {date}.', { date: t(describeBackupDate(restoreDate, language)) })}
           </p>
         )}
         {importError && (
@@ -170,7 +170,7 @@ export const BackupTab: React.FC<SettingsTabProps> = ({ setDraft, addToast }) =>
         title={t('Restore settings from backup?')}
         message={
           pendingBackup
-            ? t('Your current settings will be replaced with the backup from {value1}{value2}. This cannot be undone.', { value1: t(describeBackupDate(pendingBackup, language)), value2: pendingBackup.includeKeys ? t(', including its API keys') : '' })
+            ? t('Your current settings will be replaced with the backup from {value1}{value2}. This cannot be undone.', { value1: t(describeBackupDate(pendingBackup.backup.exportedAt, language)), value2: pendingBackup.backup.includeKeys ? t(', including its API keys') : '' })
             : ''
         }
         confirmLabel={t('Restore')}

@@ -72,9 +72,12 @@ describe('CharacterExportService PNG image formats', () => {
   });
 
   it('embeds into a PNG character image without converting it', async () => {
-    const result = await service.exportAsPNG(makeCharacter(toDataUrl('image/png', minimalPng())));
+    const character = makeCharacter(toDataUrl('image/png', minimalPng()));
+    character.name = '은하 Galaxy 🌌';
+    const result = await service.exportAsPNG(character);
 
     expect(result.success).toBe(true);
+    expect(result.filename).toBe('은하 Galaxy 🌌.png');
     expect(convertImageToPng).not.toHaveBeenCalled();
   });
 });

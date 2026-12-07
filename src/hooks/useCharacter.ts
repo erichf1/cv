@@ -4,7 +4,12 @@
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { liveQuery } from 'dexie';
 import { characterDb, toCharacterListItem } from '../db/CharacterDatabase';
+import {
+  EmbeddedBookDecisionExpired, lorebookAttachmentService, runLinkedLorebookTransaction,
+  type EmbeddedBookReplacementDecision, type EmbeddedDraftBase, type SavedEmbeddedSync,
+} from '../services/LorebookAttachmentService';
 import { characterSnapshotService } from '../services/CharacterSnapshotService';
 import type {
   Character,
@@ -18,7 +23,7 @@ import {
   registerCharacterPayloadDrop,
 } from '../utils/workspaceExclusive';
 import { discardPendingSavesForCharacter } from '../utils/characterPendingSaveDiscard';
-import { flushChatSessions } from '../utils/chatSessionFlush';
+import { cancelChatOwner, completeChatEditorHandoff, releaseChatEditors } from '../utils/chatSessionFlush';
 import {
   dropPendingChatWritesForOwner,
   pendingChatWritesForOwner,
@@ -41,16 +46,23 @@ interface CharacterResult {
 /**
  * Operations type for character actions
  */
-interface CharacterOperations {
+export interface CharacterOperations {
   createCharacter: (input: CreateCharacterInput) => Promise<Character>;
-  openCharacter: (characterId: string) => Promise<void>;
+  openCharacter: (characterId: string, linkedDecision?: EmbeddedBookReplacementDecision) => Promise<boolean>;
   closeCharacter: () => void;
   deleteCharacter: (characterId: string) => Promise<void>;
-  updateCharacter: (characterId: string, input: UpdateCharacterInput) => Promise<Character>;
-  duplicateCharacter: (characterId: string, newName: string) => Promise<Character>;
+  updateCharacter: (
+    characterId: string,
+    input: UpdateCharacterInput,
+    replace?: boolean,
+    queueLinkedSync?: (sync: SavedEmbeddedSync) => void,
+    draft?: EmbeddedDraftBase,
+    ownerCreatedAt?: string,
+  ) => Promise<Character>;
+  duplicateCharacter: (characterId: string, newName: string, decision?: EmbeddedBookReplacementDecision, updatedAt?: string) => Promise<Character>;
   setCharacterFavorite: (characterId: string, favorite: boolean) => Promise<void>;
   refreshCharacters: () => Promise<void>;
-  updateSpecField: (characterId: string, field: keyof Character['data']['spec'], value: string | string[]) => Promise<Character>;
+  updateSpecField: (characterId: string, field: keyof Character['data']['spec'], value: string | string[], createdAt?: string) => Promise<Character>;
   updateSettings: (updates: Partial<Omit<CharacterVaultSettings, 'id'>>) => Promise<void>;
   /** Re-read app settings from IndexedDB into context (e.g. after settings panel save). */
   refreshSettings: () => Promise<void>;
@@ -70,6 +82,27 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const specUpdateSequenceRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    const subscription = liveQuery(() => characterDb.getAllCharacterListItems()).subscribe({
+      next: setCharacterListItems,
+      error: (reason: Error) => setError(reason),
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!currentCharacterId) return;
+    const subscription = liveQuery(() => characterDb.getCharacter(currentCharacterId)).subscribe({
+      next: (updated) => {
+        setCharacters((previous) => previous[0]?.id !== currentCharacterId
+          ? previous : updated ? [updated] : []);
+        if (!updated) setCurrentCharacterId((id) => id === currentCharacterId ? null : id);
+      },
+      error: (reason: Error) => setError(reason),
+    });
+    return () => subscription.unsubscribe();
+  }, [currentCharacterId]);
+
   const currentCharacter = useMemo(
     () => characters.find(character => character.id === currentCharacterId) ?? null,
     [characters, currentCharacterId],
@@ -155,40 +188,51 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
   /**
    * Open a character for editing
    */
-  const openCharacter = useCallback(async (characterId: string): Promise<void> => {
-    try {
-      // Exclusive workspace: drop full lorebook before loading a full card
+  const openCharacter = useCallback(async (characterId: string, linkedDecision?: EmbeddedBookReplacementDecision): Promise<boolean> => {
+    const showOpenedCharacter = (saved: Awaited<ReturnType<typeof characterDb.recordLastActiveCharacter>>, lastOpenedAt: string) => {
+      if (!saved) return;
+      setSettings(saved.settings);
       dropOpenLorebookPayload();
-      const character = await characterDb.getCharacter(characterId);
-      if (character) {
-        // Replace - do not accumulate every previously opened card in heap
-        setCharacters([character]);
-
-        const lastOpenedAt = await characterDb.updateLastOpened(characterId);
-        // Patch one list row - avoid reloading every thumbnail from IndexedDB
-        setCharacterListItems((prev) =>
-          prev.map((item) =>
-            item.id === characterId ? { ...item, lastOpenedAt } : item
-          )
-        );
-
-        if (character.data.extensions?.[IMPORTED_CHARACTER_FLAG] === true) {
-          await characterSnapshotService.createSnapshot(character, 'open').catch(error => {
+      setCharacters([{ ...saved.character, lastOpenedAt }]);
+      setCurrentCharacterId(characterId);
+      setCharacterListItems((prev) =>
+        prev.map((item) => item.id === characterId ? { ...item, lastOpenedAt } : item)
+      );
+    };
+    if (!linkedDecision) await releaseChatEditors();
+    try {
+      if (linkedDecision) {
+        const result = await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
+          const { card } = await lorebookAttachmentService.readEmbeddedDecision(linkedDecision);
+          if (card.id !== characterId) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
+          const lastOpenedAt = await characterDb.updateLastOpened(characterId);
+          return { saved: await characterDb.recordLastActiveCharacter(card), lastOpenedAt };
+        }), ({ saved, lastOpenedAt }) => showOpenedCharacter(saved, lastOpenedAt), false);
+        if (result.saved?.character.data.extensions?.[IMPORTED_CHARACTER_FLAG] === true) {
+          await characterSnapshotService.openWithBaseline(result.saved.character).catch(error => {
             console.error('Failed to create baseline snapshot:', error);
           });
         }
-        setCurrentCharacterId(characterId);
-
-        // Update last active character in settings
-        if (settings) {
-          await characterDb.updateSettings({ lastActiveCharacterId: characterId });
-          setSettings({ ...settings, lastActiveCharacterId: characterId });
-        }
+        return !!result.saved;
       }
+      const character = await characterDb.getCharacter(characterId);
+      if (!character) return false;
+
+      const lastOpenedAt = await characterDb.updateLastOpened(characterId);
+      if (character.data.extensions?.[IMPORTED_CHARACTER_FLAG] === true) {
+        await characterSnapshotService.openWithBaseline(character).catch(error => {
+          console.error('Failed to create baseline snapshot:', error);
+        });
+      }
+      const opened = await completeChatEditorHandoff(() => characterDb.recordLastActiveCharacter(character),
+        saved => showOpenedCharacter(saved, lastOpenedAt));
+      return !!opened;
     } catch (err) {
+      if (linkedDecision) throw err;
       setError(err instanceof Error ? err : new Error('Failed to open character'));
+      return false;
     }
-  }, [settings]);
+  }, []);
 
   /**
    * Close the current character
@@ -206,7 +250,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       for (const key of [...specUpdateSequenceRef.current.keys()]) {
         if (key.startsWith(`${characterId}:`)) specUpdateSequenceRef.current.delete(key);
       }
-      await flushChatSessions().catch(() => undefined);
+      await cancelChatOwner('character', characterId);
       await pendingChatWritesForOwner('character', characterId);
       await characterDb.deleteCharacter(characterId);
       dropPendingChatWritesForOwner('character', characterId);
@@ -231,10 +275,19 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
    */
   const updateCharacter = useCallback(async (
     characterId: string,
-    input: UpdateCharacterInput
+    input: UpdateCharacterInput,
+    replace = false,
+    queueLinkedSync?: (sync: SavedEmbeddedSync) => void,
+    draft?: EmbeddedDraftBase,
+    ownerCreatedAt?: string,
   ): Promise<Character> => {
     try {
-      const updated = await characterDb.updateCharacter(characterId, input);
+      const { saved: updated, sync } = !replace && queueLinkedSync && input.data && 'characterBook' in input.data
+        ? await lorebookAttachmentService.saveCharacterForLinkedSync(characterId, input, draft, ownerCreatedAt)
+        : { saved: replace
+          ? await lorebookAttachmentService.replaceCharacter(characterId, input)
+          : await characterDb.updateCharacter(characterId, input, undefined, ownerCreatedAt) };
+      if (sync) queueLinkedSync?.(sync);
       setCharacters((prev) =>
         prev.map((c) => (c.id === characterId ? updated : c))
       );
@@ -254,14 +307,15 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
   const updateSpecField = useCallback(async (
     characterId: string,
     field: keyof Character['data']['spec'],
-    value: string | string[]
+    value: string | string[],
+    createdAt?: string,
   ): Promise<Character> => {
     const sequenceKey = `${characterId}:${String(field)}`;
     const nextSequence = (specUpdateSequenceRef.current.get(sequenceKey) ?? 0) + 1;
     specUpdateSequenceRef.current.set(sequenceKey, nextSequence);
 
     try {
-      const updated = await characterDb.updateSpecField(characterId, field, value);
+      const updated = await characterDb.updateSpecField(characterId, field, value, createdAt);
       if (specUpdateSequenceRef.current.get(sequenceKey) !== nextSequence) {
         return updated;
       }
@@ -287,10 +341,22 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
    */
   const duplicateCharacter = useCallback(async (
     characterId: string,
-    newName: string
+    newName: string,
+    decision?: EmbeddedBookReplacementDecision,
+    updatedAt?: string,
   ): Promise<Character> => {
     try {
-      const duplicated = await characterDb.duplicateCharacter(characterId, newName);
+      const duplicated = await runLinkedLorebookTransaction(async () => {
+        if (decision) {
+          const { card } = await lorebookAttachmentService.readEmbeddedDecision(decision);
+          if (card.id !== characterId || (updatedAt !== undefined && card.updatedAt !== updatedAt)) {
+            throw new EmbeddedBookDecisionExpired('The character changed. Open Copy again to confirm.');
+          }
+        } else {
+          await lorebookAttachmentService.resumeVaultCopyToCard(characterId);
+        }
+        return characterDb.duplicateCharacter(characterId, newName);
+      });
       // List only — do not pin the full duplicate in memory until the user opens it
       setCharacterListItems((prev) => [toCharacterListItem(duplicated), ...prev]);
       return duplicated;

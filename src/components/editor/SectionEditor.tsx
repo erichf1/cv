@@ -10,6 +10,7 @@ import type { CharacterSection } from '../../db/characterTypes';
 import { CHARACTER_SECTIONS } from '../../db/characterTypes';
 import { GreetingsEditor } from './GreetingsEditor';
 import { LorebookEditor } from './LorebookEditor';
+import { flushLorebookDraft } from './lorebook/draftFlush';
 import { CreatorNotesPreviewModal } from './CreatorNotesPreviewModal';
 import { CreatorNotesPreviewPane } from './CreatorNotesPreviewPane';
 import { DEFAULT_SPLIT_RATIO, useCreatorNotesPreviewPrefs } from './useCreatorNotesPreviewPrefs';
@@ -22,13 +23,21 @@ import { defaultToolbarActions, useAIEditor } from '../../hooks';
 import { creatorNotesExtensions, formatCreatorNotesCssInView } from '../../editor/extensions';
 import type { ToolbarActionConfig } from '../../editor/extensions';
 import { estimateTokens } from '../../services/AIService';
-import { mergeLorebookEntries } from '../../services/LorebookAttachmentService';
+import {
+  captureEmbeddedDraftBase, EmbeddedBookDecisionExpired, EmbeddedDraftConflict, lorebookAttachmentService, mergeLorebookEntries,
+  type EmbeddedDraftBase,
+} from '../../services/LorebookAttachmentService';
+import { EntryConfirmationExpired } from '../../services/embeddedBookEdits';
 import { isImeComposing } from '../../utils/imeComposing';
 import { formatBytes, measureCreatorNotes } from '../../utils/creatorNotesSize';
+import { showEphemeralToast } from '../../utils/ephemeralToast';
 import { json } from '@codemirror/lang-json';
 import type { Extension } from '@codemirror/state';
 import { useLocale } from '../../i18n';
 import { displayTag } from '../../i18n/tagGlossary';
+import { convertToSTLorebook } from '../../services/LorebookConverter';
+import { downloadBlob } from '../../utils/downloadBlob';
+import { formatDownloadFilename } from '../../utils/downloadFilename';
 
 const CREATOR_NOTES_TOOLBAR_ACTIONS: ToolbarActionConfig[] = [
   ...defaultToolbarActions,
@@ -40,9 +49,33 @@ const CREATOR_NOTES_TOOLBAR_ACTIONS: ToolbarActionConfig[] = [
   },
 ];
 
+const lorebookFieldLabels: Partial<Record<string, string>> = {
+  book: 'Lorebook',
+  name: 'Book Name',
+  description: 'Description',
+  scan_depth: 'Scan Depth',
+  token_budget: 'Token Budget',
+  recursive_scanning: 'Recursive scanning',
+  extensions: 'Extensions',
+  entries: 'Entries',
+};
+
+const entryFieldLabels: Partial<Record<string, string>> = {
+  id: 'Entry ID', keys: 'Primary keys', secondary_keys: 'Secondary keys', content: 'Content',
+  comment: 'Entry title', name: 'Internal notes', insertion_order: 'Insertion Order',
+  probability: 'Probability %', position: 'Position', depth: 'Depth', role: 'Role',
+};
+
+function reportLorebookSaveError(error: unknown): void {
+  if (error instanceof EntryConfirmationExpired || error instanceof EmbeddedBookDecisionExpired) {
+    showEphemeralToast({ type: 'error', title: error.message });
+  }
+  else if (!(error instanceof EmbeddedDraftConflict)) console.error('Failed to save the embedded lorebook:', error);
+}
+
 interface SectionEditorProps {
   section: CharacterSection;
-  focusEntry?: { id: number; nonce: number } | null;
+  focusEntry?: { id: number; nonce: number; focusEditor?: boolean } | null;
   /** Select this greeting (0-based) when nonce changes (Agent tool-line navigation). */
   focusGreeting?: { index: number; nonce: number } | null;
 }
@@ -273,9 +306,16 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
   const { t } = useLocale();
   const {
     currentCharacter,
+    lorebookAttachment,
+    embeddedDraftConflict,
+    resolveEmbeddedDraft,
     updateCharacter,
     updateSpecField,
+    specDraftValue,
+    discardedExtensionsRevision,
+    extensionsDraftText,
     flushPendingSaves,
+    replaceEmbeddedLorebook,
     setSelectedText,
     contextSectionIds,
     aiConfig,
@@ -304,12 +344,34 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
   const [liveSplitRatio, setLiveSplitRatio] = React.useState<number | null>(null);
   const splitContainerRef = React.useRef<HTMLDivElement>(null);
   const [extensionsError, setExtensionsError] = React.useState<string | null>(null);
+  const [isResolvingDraft, setIsResolvingDraft] = React.useState(false);
 
   // Get current value based on section
   const currentValue = React.useMemo(() => {
+    if (section === 'extensions' && extensionsDraftText !== undefined) return extensionsDraftText;
+    if (typeof specDraftValue === 'string') return specDraftValue;
     if (!currentCharacter) return '';
     return getSectionValue(currentCharacter, section);
-  }, [currentCharacter, section]);
+  }, [currentCharacter, extensionsDraftText, specDraftValue, section]);
+  const saveSpec = useCallback((field: Parameters<typeof updateSpecField>[0], value: string | string[]) => {
+    void updateSpecField(field, value).catch(() => undefined);
+  }, [updateSpecField]);
+  const exportEmbeddedLorebook = useCallback(async () => {
+    try {
+      flushLorebookDraft();
+      const saved = await flushPendingSaves();
+      const book = saved?.data.characterBook;
+      if (!saved || !book?.entries.length) return;
+      const name = book.name?.trim() || `${saved.name}'s Lorebook`;
+      const blob = new Blob([JSON.stringify(convertToSTLorebook(book))], { type: 'application/json' });
+      downloadBlob(blob, formatDownloadFilename(name, '.json', 'lorebook'));
+    } catch (error) {
+      showEphemeralToast({
+        type: 'error', title: t('Could not export lorebook'),
+        message: error instanceof Error ? t(error.message) : undefined,
+      });
+    }
+  }, [flushPendingSaves, t]);
   const [livePreviewValue, setLivePreviewValue] = React.useState(currentValue);
   const [liveStatsValue, setLiveStatsValue] = React.useState(currentValue);
   const lastSyncedValueRef = React.useRef(currentValue);
@@ -356,12 +418,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
       const trimmed = value.trim();
       if (trimmed === '') {
         setExtensionsError(null);
-        void updateCharacter({
-          data: {
-            ...currentCharacter.data,
-            extensions: {},
-          },
-        });
+        void updateCharacter({ data: { extensions: {} } }, undefined, value).catch(() => undefined);
         return;
       }
       try {
@@ -371,12 +428,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
           return;
         }
         setExtensionsError(null);
-        void updateCharacter({
-          data: {
-            ...currentCharacter.data,
-            extensions: parsed as Record<string, unknown>,
-          },
-        });
+        void updateCharacter({ data: { extensions: parsed as Record<string, unknown> } }, undefined, value).catch(() => undefined);
       } catch (error) {
         setExtensionsError(error instanceof Error ? error.message : 'Invalid JSON.');
       }
@@ -384,14 +436,14 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     }
 
     if (section === 'alternate_greetings') {
-      void updateSpecField(section, value.split('\n---\n').filter(g => g.trim()));
+      saveSpec(section, value.split('\n---\n').filter(g => g.trim()));
     } else if (section === 'tags') {
       // Convert comma-separated string to array, trim whitespace
-      void updateSpecField(section, value.split(',').map(t => t.trim()).filter(t => t));
+      saveSpec(section, value.split(',').map(t => t.trim()).filter(t => t));
     } else {
-      void updateSpecField(section, value);
+      saveSpec(section, value);
     }
-  }, [section, updateSpecField, currentCharacter, updateCharacter]);
+  }, [section, saveSpec, currentCharacter, updateCharacter]);
 
   const handleImmediateChange = useCallback((value: string) => {
     setLiveStatsValue(value);
@@ -427,9 +479,11 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     const label = CHARACTER_SECTIONS.find(s => s.id === section)?.label ?? 'content';
     return t('Write {label}...', { label: t(label).toLowerCase() });
   }, [section, t]);
+  const sectionKey = section === 'extensions' ? `extensions:${discardedExtensionsRevision}` : section;
   const { editorRef, payloadPreviewModal } = useAIEditor({
-    key: section,
-    restoreKey: characterId ? `${characterId}:${section}` : undefined,
+    key: sectionKey,
+    restoreKey: characterId ? `${characterId}:${sectionKey}` : undefined,
+    saveMode: section === 'extensions' ? 'immediate' : undefined,
     toolbarActions: section === 'creator_notes' ? CREATOR_NOTES_TOOLBAR_ACTIONS : undefined,
     value: currentValue,
     placeholder: sectionPlaceholder,
@@ -489,7 +543,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     return (
       <NameFieldEditor
         value={currentValue}
-        onChange={(value) => void updateSpecField('name', value)}
+        onChange={(value) => saveSpec('name', value)}
         label={sectionMeta?.label && t(sectionMeta.label)}
         description={sectionMeta?.description && t(sectionMeta.description)}
       />
@@ -500,7 +554,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     return (
       <NameFieldEditor
         value={currentValue}
-        onChange={(value) => void updateSpecField('creator', value)}
+        onChange={(value) => saveSpec('creator', value)}
         label={sectionMeta?.label && t(sectionMeta.label)}
         description={sectionMeta?.description && t(sectionMeta.description)}
       />
@@ -510,8 +564,8 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
   if (section === 'tags') {
     return (
       <TagsFieldEditor
-        tags={currentCharacter.data.spec.tags ?? []}
-        onChange={(tags) => void updateSpecField('tags', tags)}
+        tags={Array.isArray(specDraftValue) ? specDraftValue : currentCharacter.data.spec.tags ?? []}
+        onChange={(tags) => saveSpec('tags', tags)}
         label={sectionMeta?.label && t(sectionMeta.label)}
         description={sectionMeta?.description && t(sectionMeta.description)}
       />
@@ -562,8 +616,8 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     return (
       <div className="absolute inset-0 h-full w-full animate-fade-in-slow">
         <GreetingsEditor
-          greetings={currentCharacter?.data?.spec?.alternate_greetings || []}
-          onChange={(greetings) => void updateSpecField(section, greetings)}
+          greetings={Array.isArray(specDraftValue) ? specDraftValue : currentCharacter?.data?.spec?.alternate_greetings || []}
+          onChange={(greetings) => saveSpec(section, greetings)}
           initialIndex={characterId ? getLastGreetingIndex(characterId) : 0}
           onSelectedIndexChange={(index) => {
             if (characterId) rememberGreetingIndex(characterId, index);
@@ -590,26 +644,76 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
 
   // Handle lorebook section specially
   if (section === 'lorebook') {
+    const draftBase = currentCharacter && captureEmbeddedDraftBase(currentCharacter, lorebookAttachment);
+    const prepareDeleteEmbeddedLorebook = async (): Promise<EmbeddedDraftBase | null> => {
+      try {
+        flushLorebookDraft();
+        const latest = await flushPendingSaves();
+        if (latest?.id !== currentCharacter.id || latest.createdAt !== currentCharacter.createdAt) {
+          throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
+        }
+        const { book, decision } = await lorebookAttachmentService.prepareCharacterDecision(latest.id, latest.createdAt);
+        if (!book || decision.createdAt !== currentCharacter.createdAt) {
+          throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
+        }
+        return { characterId: latest.id, revision: decision, book, attachment: decision.attachment, unlink: decision };
+      } catch (error) {
+        reportLorebookSaveError(error);
+        return null;
+      }
+    };
+    const resolveDraft = (choice: 'saved' | 'draft') => {
+      flushLorebookDraft();
+      setIsResolvingDraft(true);
+      void resolveEmbeddedDraft(choice).catch(reportLorebookSaveError).finally(() => setIsResolvingDraft(false));
+    };
     return (
       <div className="absolute inset-0 flex h-full w-full flex-col animate-fade-in-slow">
-        <div className="min-h-0 flex-1">
+        {embeddedDraftConflict && (
+          <div className="shrink-0 space-y-2 border-b border-border bg-surface p-3">
+            <p role="alert" className="text-sm text-fg">
+              {t('The saved lorebook changed while you were editing {fields}. Choose which values to keep.', {
+                fields: embeddedDraftConflict.fields.map(field => {
+                  const [, id, entryField] = /^entries\.(-?\d+)(?:\.(.+))?$/.exec(field) ?? [];
+                  if (id === undefined) return t(lorebookFieldLabels[field] ?? field);
+                  const entry = t('Entry #{id}', { id });
+                  return entryField ? `${entry} · ${t(entryFieldLabels[entryField] ?? entryField)}` : entry;
+                }).join(', '),
+              })}
+            </p>
+            {embeddedDraftConflict.review?.manualBodyConflicts?.map(({ row, current, draft }) => (
+              <div key={row.id} className="flex flex-col gap-2">
+                {current && (
+                  <textarea readOnly rows={2} aria-label={t('Saved lorebook body')} value={current.content}
+                    className="w-full rounded-md border border-border bg-surface p-2 text-sm text-fg" />
+                )}
+                <textarea readOnly rows={2} aria-label={t('Unsaved lorebook body')} value={draft}
+                  className="w-full rounded-md border border-border bg-surface p-2 text-sm text-fg" />
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={isResolvingDraft} onClick={() => resolveDraft('saved')} className="rounded-lg border border-border px-3 py-1.5 text-sm text-fg hover:bg-hover">
+                {t('Keep saved values')}
+              </button>
+              {embeddedDraftConflict.draftChoice && (
+                <button type="button" disabled={isResolvingDraft} onClick={() => resolveDraft('draft')} className="rounded-lg bg-accent px-3 py-1.5 text-sm text-accent-fg hover:opacity-90">
+                  {t(embeddedDraftConflict.review?.manualBodyConflicts?.length === 1
+                    && !embeddedDraftConflict.review.manualBodyConflicts[0].current ? 'Restore draft as new entry' : 'Keep draft values')}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <div className="min-h-0 flex-1" inert={!!embeddedDraftConflict}>
           <LorebookEditor
+            key={currentCharacter && `${currentCharacter.id}:${currentCharacter.createdAt}`}
             lorebook={currentCharacter?.data?.characterBook}
-            onChange={(lorebook) => {
-              void updateCharacter({
-                data: {
-                  ...currentCharacter.data,
-                  characterBook: lorebook,
-                },
-              });
-            }}
-            onDelete={() => {
-              void updateCharacter({
-                data: {
-                  ...currentCharacter.data,
-                  characterBook: undefined,
-                },
-              });
+            draftBase={draftBase ?? undefined}
+            onChange={(lorebook, draft) => updateCharacter({ data: { characterBook: lorebook } }, draft).catch(reportLorebookSaveError)}
+            onExport={exportEmbeddedLorebook}
+            deleteDraft={{
+              prepare: prepareDeleteEmbeddedLorebook,
+              save: draft => updateCharacter({ data: { characterBook: undefined } }, draft).catch(reportLorebookSaveError),
             }}
             setSelectedText={setSelectedText}
             contextSectionIds={contextSectionIds}
@@ -631,22 +735,20 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
                 ? {
                     characterId: currentCharacter.id,
                     embeddedBook: currentCharacter.data?.characterBook,
-                    characterName: currentCharacter.name,
-                    onCopyIntoEmbedded: (lorebook, mode) => {
-                      // Runs after a confirm; build on the latest card, not this render's copy.
-                      void (async () => {
-                        const latest = (await flushPendingSaves()) ?? currentCharacter;
-                        const current = latest.data.characterBook;
-                        await updateCharacter({
-                          data: {
-                            ...latest.data,
-                            characterBook:
-                              mode === 'merge' && current
-                                ? mergeLorebookEntries(current, lorebook)
-                                : lorebook,
-                          },
-                        });
-                      })();
+                    onCopyIntoEmbedded: async (lorebook, mode, decision, embedded) => {
+                      if (mode === 'replace') {
+                        await replaceEmbeddedLorebook(decision, lorebook);
+                        return;
+                      }
+                      await updateCharacter({
+                        data: { characterBook: embedded ? mergeLorebookEntries(embedded, lorebook) : lorebook },
+                      }, {
+                        characterId: decision.characterId,
+                        attachment: decision.attachment,
+                        book: embedded,
+                        revision: decision,
+                        unlink: decision,
+                      });
                     },
                   }
                 : undefined

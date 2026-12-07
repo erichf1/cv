@@ -3,6 +3,7 @@
  * @module @services/CharacterSettingsService
  */
 
+import { liveQuery } from 'dexie';
 import type { CharacterVaultSettings } from '../db/characterTypes';
 import type {
   AIConfig,
@@ -33,12 +34,18 @@ import type { CharacterSection } from '../db/characterTypes';
 import { normalizeModelBinding, normalizePromptModelMap } from './resolveOperationConfig';
 import { normalizeEndpointModes } from '../utils/aiBaseUrl';
 import { normalizeCardTargetLanguage } from '../i18n/languages';
+import { normalizeOpenCodeGoProxyUrl } from './providers/OpenCodeGoProvider';
+import { normalizeZaiCodingPlanProxyUrl } from './providers/ZaiCodingPlanProvider';
 
 /** Drop ephemeral UI-only fields so model catalogs never land in IndexedDB. */
 export function persistableAIConfig(aiConfig: AIConfig): AIConfig {
   return {
     ...DEFAULT_SETTINGS.ai,
     ...aiConfig,
+    openCodeGoProxyToken: normalizeOpenCodeGoProxyUrl(aiConfig.openCodeGoProxyUrl)
+      ? aiConfig.openCodeGoProxyToken?.trim() || undefined : undefined,
+    zaiCodingPlanProxyToken: normalizeZaiCodingPlanProxyUrl(aiConfig.zaiCodingPlanProxyUrl)
+      ? aiConfig.zaiCodingPlanProxyToken?.trim() || undefined : undefined,
     cardTargetLanguage: normalizeCardTargetLanguage(aiConfig.cardTargetLanguage),
     ...(aiConfig.endpointModesByBaseUrl && {
       endpointModesByBaseUrl: normalizeEndpointModes(aiConfig.endpointModesByBaseUrl),
@@ -51,6 +58,32 @@ export function persistableAIConfig(aiConfig: AIConfig): AIConfig {
  * Settings Service class for managing application settings in CharacterVault
  */
 export class CharacterSettingsService {
+  runSettingsTransaction<T>(operation: () => Promise<T>): Promise<T> {
+    return characterDb.transaction('rw', characterDb.settings, operation);
+  }
+
+  private updateStoredSettings<T extends CharacterVaultSettings>(update: (current: CharacterVaultSettings) => T): Promise<T> {
+    return this.runSettingsTransaction(async () => {
+      const current = await this.getSettings();
+      const next = update(current);
+      if (next !== current) await characterDb.settings.put(next);
+      return next;
+    });
+  }
+
+  watchAISettings(onChange: (state: { ai: AIConfig; revision: number; restored?: CharacterVaultSettings }) => void): () => void {
+    const subscription = liveQuery(() => characterDb.settings.get('app-settings')).subscribe({
+      next: row => {
+        if (row) onChange({
+          ai: row.ai ?? DEFAULT_SETTINGS.ai, revision: row.aiResetRevision ?? 0,
+          ...(row.settingsRestoreRevision !== undefined && row.settingsRestoreRevision === row.aiResetRevision && { restored: row }),
+        });
+      },
+      error: () => {},
+    });
+    return () => subscription.unsubscribe();
+  }
+
   /**
    * Get all settings
    */
@@ -70,19 +103,14 @@ export class CharacterSettingsService {
       return defaultSettings;
     }
 
-    // Backfill spellcheck defaults for existing users
-    if (!settings.ui?.spellcheck) {
-      settings.ui.spellcheck = { ...DEFAULT_SPELLCHECK_SETTINGS };
-      await characterDb.settings.put(settings);
-    }
-
-    // Backfill Markdown image open-link control default
-    if (settings.ui?.markdownImageOpenLinks === undefined) {
-      settings.ui.markdownImageOpenLinks = DEFAULT_MARKDOWN_IMAGE_OPEN_LINKS;
-      await characterDb.settings.put(settings);
-    }
-
-    return settings;
+    return {
+      ...settings,
+      ui: {
+        ...settings.ui,
+        spellcheck: settings.ui.spellcheck ?? { ...DEFAULT_SPELLCHECK_SETTINGS },
+        markdownImageOpenLinks: settings.ui.markdownImageOpenLinks ?? DEFAULT_MARKDOWN_IMAGE_OPEN_LINKS,
+      },
+    };
   }
 
   /** Whether Markdown image links open on click in editors. */
@@ -93,25 +121,11 @@ export class CharacterSettingsService {
 
   /** Persist the Markdown image click-to-open Studio preference. */
   async saveMarkdownImageOpenLinks(enabled: boolean): Promise<void> {
-    const settings = await this.getSettings();
-    await characterDb.settings.put({
-      ...settings,
-      ui: {
-        ...settings.ui,
-        markdownImageOpenLinks: enabled,
-      },
-    });
+    await this.updateStoredSettings(settings => ({ ...settings, ui: { ...settings.ui, markdownImageOpenLinks: enabled } }));
   }
 
   async saveEditorFontSize(size: number): Promise<void> {
-    const settings = await this.getSettings();
-    await characterDb.settings.put({
-      ...settings,
-      ui: {
-        ...settings.ui,
-        editorFontSize: size,
-      },
-    });
+    await this.updateStoredSettings(settings => ({ ...settings, ui: { ...settings.ui, editorFontSize: size } }));
   }
 
   /** Roleplay prose colors, merged with defaults so all fields exist. */
@@ -122,15 +136,9 @@ export class CharacterSettingsService {
 
   /** Persist roleplay prose colors (merging with existing values). */
   async saveRoleplayHighlight(updates: Partial<RoleplayHighlightSettings>): Promise<void> {
-    const settings = await this.getSettings();
-    const current = normalizeRoleplayHighlight(settings.ui.roleplayHighlight);
-    await characterDb.settings.put({
-      ...settings,
-      ui: {
-        ...settings.ui,
-        roleplayHighlight: normalizeRoleplayHighlight({ ...current, ...updates }),
-      },
-    });
+    await this.updateStoredSettings(settings => ({
+      ...settings, ui: { ...settings.ui, roleplayHighlight: normalizeRoleplayHighlight({ ...settings.ui.roleplayHighlight, ...updates }) },
+    }));
   }
 
   /** Name-macro colors, merged with defaults so all fields exist. */
@@ -141,15 +149,9 @@ export class CharacterSettingsService {
 
   /** Persist name-macro colors (merging with existing values). */
   async saveMacroHighlight(updates: Partial<MacroHighlightSettings>): Promise<void> {
-    const settings = await this.getSettings();
-    const current = normalizeMacroHighlight(settings.ui.macroHighlight);
-    await characterDb.settings.put({
-      ...settings,
-      ui: {
-        ...settings.ui,
-        macroHighlight: normalizeMacroHighlight({ ...current, ...updates }),
-      },
-    });
+    await this.updateStoredSettings(settings => ({
+      ...settings, ui: { ...settings.ui, macroHighlight: normalizeMacroHighlight({ ...settings.ui.macroHighlight, ...updates }) },
+    }));
   }
 
   /**
@@ -167,21 +169,16 @@ export class CharacterSettingsService {
    * Persist spellcheck settings (merging with existing values).
    */
   async saveSpellcheckSettings(updates: Partial<SpellcheckSettings>): Promise<void> {
-    const settings = await this.getSettings();
-    const current = settings.ui.spellcheck ?? { ...DEFAULT_SPELLCHECK_SETTINGS };
-    const next: SpellcheckSettings = {
-      ...DEFAULT_SPELLCHECK_SETTINGS,
-      ...current,
-      ...updates,
-      ignoredWords: updates.ignoredWords ?? current.ignoredWords ?? [],
-      customWords: updates.customWords ?? current.customWords ?? [],
-    };
-    await characterDb.settings.put({
-      ...settings,
-      ui: {
-        ...settings.ui,
-        spellcheck: next,
-      },
+    await this.updateStoredSettings(settings => {
+      const current = settings.ui.spellcheck ?? DEFAULT_SPELLCHECK_SETTINGS;
+      const spellcheck: SpellcheckSettings = {
+        ...DEFAULT_SPELLCHECK_SETTINGS,
+        ...current,
+        ...updates,
+        ignoredWords: updates.ignoredWords ?? current.ignoredWords ?? [],
+        customWords: updates.customWords ?? current.customWords ?? [],
+      };
+      return { ...settings, ui: { ...settings.ui, spellcheck } };
     });
   }
 
@@ -189,12 +186,14 @@ export class CharacterSettingsService {
    * Add a word to the user's ignore list (lowercased, deduped).
    */
   async addIgnoredWord(word: string): Promise<void> {
-    const trimmed = word.trim().toLowerCase();
-    if (!trimmed) return;
-    const current = await this.getSpellcheckSettings();
-    if (current.ignoredWords.includes(trimmed)) return;
-    await this.saveSpellcheckSettings({
-      ignoredWords: [...current.ignoredWords, trimmed],
+    await this.runSettingsTransaction(async () => {
+      const trimmed = word.trim().toLowerCase();
+      if (!trimmed) return;
+      const current = await this.getSpellcheckSettings();
+      if (current.ignoredWords.includes(trimmed)) return;
+      await this.saveSpellcheckSettings({
+        ignoredWords: [...current.ignoredWords, trimmed],
+      });
     });
   }
 
@@ -202,12 +201,14 @@ export class CharacterSettingsService {
    * Add a word to the personal dictionary (lowercased, deduped).
    */
   async addCustomWord(word: string): Promise<void> {
-    const trimmed = word.trim().toLowerCase();
-    if (!trimmed) return;
-    const current = await this.getSpellcheckSettings();
-    if (current.customWords.includes(trimmed)) return;
-    await this.saveSpellcheckSettings({
-      customWords: [...current.customWords, trimmed],
+    await this.runSettingsTransaction(async () => {
+      const trimmed = word.trim().toLowerCase();
+      if (!trimmed) return;
+      const current = await this.getSpellcheckSettings();
+      if (current.customWords.includes(trimmed)) return;
+      await this.saveSpellcheckSettings({
+        customWords: [...current.customWords, trimmed],
+      });
     });
   }
 
@@ -230,14 +231,7 @@ export class CharacterSettingsService {
    * Save AI configuration
    */
   async saveAISettings(aiConfig: AIConfig): Promise<void> {
-    const settings = await this.getSettings();
-    
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      ai: persistableAIConfig(aiConfig),
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, ai: persistableAIConfig(aiConfig) }));
   }
 
   /**
@@ -256,17 +250,7 @@ export class CharacterSettingsService {
    * Save sampler settings
    */
   async saveSamplerSettings(sampler: SamplerSettings): Promise<void> {
-    const settings = await this.getSettings();
-    
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      sampler: {
-        ...DEFAULT_SETTINGS.sampler,
-        ...sampler,
-      },
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, sampler: { ...DEFAULT_SETTINGS.sampler, ...sampler } }));
   }
 
   /**
@@ -281,46 +265,24 @@ export class CharacterSettingsService {
    * Save context panel section IDs
    */
   async saveContextSectionIds(sectionIds: CharacterSection[]): Promise<void> {
-    const settings = await this.getSettings();
-    
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      contextSectionIds: sectionIds,
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, contextSectionIds: sectionIds }));
   }
 
   /**
    * Add a section to the context panel
    */
   async addContextSection(sectionId: CharacterSection): Promise<void> {
-    const settings = await this.getSettings();
-    const currentIds = settings.contextSectionIds || [];
-    
-    if (!currentIds.includes(sectionId)) {
-      const updatedSettings: CharacterVaultSettings = {
-        ...settings,
-        contextSectionIds: [...currentIds, sectionId],
-      };
-      
-      await characterDb.settings.put(updatedSettings);
-    }
+    await this.updateStoredSettings(settings => {
+      const current = settings.contextSectionIds ?? [];
+      return current.includes(sectionId) ? settings : { ...settings, contextSectionIds: [...current, sectionId] };
+    });
   }
 
   /**
    * Remove a section from the context panel
    */
   async removeContextSection(sectionId: CharacterSection): Promise<void> {
-    const settings = await this.getSettings();
-    const currentIds = settings.contextSectionIds || [];
-    
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      contextSectionIds: currentIds.filter(id => id !== sectionId),
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, contextSectionIds: (settings.contextSectionIds ?? []).filter(id => id !== sectionId) }));
   }
 
   /**
@@ -354,40 +316,21 @@ export class CharacterSettingsService {
   }
 
   async saveStudioSettings(studio: StudioSettings): Promise<void> {
-    const settings = await this.getSettings();
-    await characterDb.settings.put({
-      ...settings,
-      studio: normalizeStudioSettings(studio),
-    });
+    await this.updateStoredSettings(settings => ({ ...settings, studio: normalizeStudioSettings(studio) }));
   }
 
   /**
    * Save AI prompt settings
    */
   async savePromptSettings(prompts: PromptSettings): Promise<void> {
-    const settings = await this.getSettings();
-    
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      prompts: {
-        ...DEFAULT_SETTINGS.prompts,
-        ...prompts,
-      },
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, prompts: { ...DEFAULT_SETTINGS.prompts, ...prompts } }));
   }
 
   /**
    * Save per-operation model routing map
    */
   async savePromptModels(promptModels: PromptModelMap): Promise<void> {
-    const settings = await this.getSettings();
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      promptModels: normalizePromptModelMap(promptModels),
-    };
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, promptModels: normalizePromptModelMap(promptModels) }));
   }
 
   /**
@@ -402,12 +345,7 @@ export class CharacterSettingsService {
    * Save toolbar button layout + user-created ops
    */
   async saveToolbarConfig(toolbar: ToolbarConfig): Promise<void> {
-    const settings = await this.getSettings();
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      toolbar: normalizeToolbarConfig(toolbar),
-    };
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, toolbar: normalizeToolbarConfig(toolbar) }));
   }
 
   /**
@@ -421,9 +359,7 @@ export class CharacterSettingsService {
     agentModel?: PromptModelBinding | null,
     toolbar?: ToolbarConfig,
   ): Promise<void> {
-    const settings = await this.getSettings();
-    
-    const updatedSettings: CharacterVaultSettings = {
+    await this.updateStoredSettings(settings => ({
       ...settings,
       ai: persistableAIConfig(aiConfig),
       sampler: {
@@ -446,9 +382,7 @@ export class CharacterSettingsService {
         toolbar !== undefined
           ? normalizeToolbarConfig(toolbar)
           : normalizeToolbarConfig(settings.toolbar),
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    }));
   }
 
   /**
@@ -469,9 +403,10 @@ export class CharacterSettingsService {
    * Reset settings to defaults
    */
   async resetToDefaults(): Promise<CharacterVaultSettings> {
-    const defaultSettings: CharacterVaultSettings = {
+    return this.updateStoredSettings(settings => ({
       ...DEFAULT_CHARACTER_VAULT_SETTINGS,
       id: 'app-settings',
+      aiResetRevision: (settings.aiResetRevision ?? 0) + 1,
       ai: DEFAULT_SETTINGS.ai,
       sampler: DEFAULT_SETTINGS.sampler,
       prompts: DEFAULT_SETTINGS.prompts,
@@ -487,10 +422,7 @@ export class CharacterSettingsService {
           customTags: {},
         },
       },
-    };
-    
-    await characterDb.settings.put(defaultSettings);
-    return defaultSettings;
+    }));
   }
 
   /**
@@ -511,12 +443,7 @@ export class CharacterSettingsService {
    * Save custom section tab order.
    */
   async saveSectionOrder(sectionOrder: CharacterSection[]): Promise<void> {
-    const settings = await this.getSettings();
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      sectionOrder,
-    };
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, sectionOrder }));
   }
 
   /**
@@ -531,52 +458,41 @@ export class CharacterSettingsService {
    * Save hidden section IDs.
    */
   async saveHiddenSections(hiddenSections: CharacterSection[]): Promise<void> {
-    const settings = await this.getSettings();
-    const updatedSettings: CharacterVaultSettings = {
-      ...settings,
-      hiddenSections,
-    };
-    await characterDb.settings.put(updatedSettings);
+    await this.updateStoredSettings(settings => ({ ...settings, hiddenSections }));
   }
 
   /**
    * Reset section layout (order + hidden) to defaults.
    */
   async resetSectionLayout(): Promise<void> {
-    const settings = await this.getSettings();
-    const resetSettings: CharacterVaultSettings = { ...settings };
-    delete resetSettings.sectionOrder;
-    delete resetSettings.hiddenSections;
-    await characterDb.settings.put(resetSettings);
+    await this.updateStoredSettings(settings => {
+      const reset = { ...settings };
+      delete reset.sectionOrder;
+      delete reset.hiddenSections;
+      return reset;
+    });
   }
 
   /**
    * Clear only AI-related settings while preserving characters and other data.
    * This removes the API key and other sensitive AI configuration from storage.
    */
-  async clearAISettings(): Promise<void> {
-    const settings = await this.getSettings();
-    
-    const updatedSettings: CharacterVaultSettings = {
+  async clearAISettings(): Promise<{ ai: AIConfig; revision: number }> {
+    const { ai, aiResetRevision } = await this.updateStoredSettings(settings => ({
       ...settings,
-      // Reset AI config to defaults (clears apiKey, baseUrl, modelId); saved preset names hold no secrets
       ai: {
         ...DEFAULT_SETTINGS.ai,
         cardTargetLanguage: normalizeCardTargetLanguage(settings.ai?.cardTargetLanguage),
         customBaseUrlPresets: settings.ai?.customBaseUrlPresets ?? [],
       },
-      // Keep sampler settings as they're not sensitive
+      aiResetRevision: (settings.aiResetRevision ?? 0) + 1,
       sampler: settings.sampler ?? DEFAULT_SETTINGS.sampler,
-      // Keep prompts as they're not sensitive
       prompts: settings.prompts ?? DEFAULT_SETTINGS.prompts,
-      // Keep prompt→model routing (not sensitive; keys live under ai)
       promptModels: normalizePromptModelMap(settings.promptModels),
       agentModel: normalizeModelBinding(settings.agentModel),
-      // Keep toolbar layout (not sensitive)
       toolbar: normalizeToolbarConfig(settings.toolbar),
-    };
-    
-    await characterDb.settings.put(updatedSettings);
+    }));
+    return { ai, revision: aiResetRevision };
   }
 }
 

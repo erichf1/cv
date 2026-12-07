@@ -8,6 +8,8 @@ const gate = vi.hoisted(() => ({
 
 vi.mock('../../src/db', () => ({
   characterDb: {
+    transaction: async (_mode: string, _tables: unknown, operation: () => unknown) => operation(),
+    chatThreads: { get: async () => undefined, put: async () => undefined },
     chatMessages: {
       put: async (row: StoredChatMessage) => {
         gate.puts.push(row);

@@ -15,6 +15,7 @@ import type {
 import { characterDb } from '../db/CharacterDatabase';
 import { generateThumbnail } from '../utils/thumbnail';
 import { cardBookEntryToEntry } from './LorebookConverter';
+import { withoutLorebookEntryIdentity } from '../db/lorebookEntryIdentity';
 import { readCardV3Extras } from './cardV3Extras';
 
 const IMPORTED_CHARACTER_FLAG = 'character_vault_imported';
@@ -880,7 +881,7 @@ export class CharacterImportService {
     return {
       ...book,
       entries: book.entries.map((rawEntry: LorebookEntry) => {
-        const entry = cardBookEntryToEntry(rawEntry);
+        const entry = cardBookEntryToEntry(withoutLorebookEntryIdentity(rawEntry));
         const extCaseSensitive = entry.extensions?.case_sensitive as boolean | null | undefined;
 
         // Resolve a unique numeric id, preferring the entry's existing value,

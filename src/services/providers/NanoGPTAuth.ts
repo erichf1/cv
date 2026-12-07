@@ -99,8 +99,9 @@ export function getCallbackUrl(): string {
  * Build the NanoGPT authorization URL and persist the PKCE verifier + state
  * so the eventual code exchange can complete. Returns the URL to open.
  */
-export async function buildAuthUrl(): Promise<string> {
+export async function buildAuthUrl(signal?: AbortSignal): Promise<string> {
   const { codeVerifier, codeChallenge } = await generatePkcePair();
+  signal?.throwIfAborted();
   const state = generateState();
 
   const pending: PendingFlow = { codeVerifier, state };
@@ -122,8 +123,9 @@ export async function buildAuthUrl(): Promise<string> {
  * popup is blocked, falls back to a new tab. The relay page relies on
  * `window.opener`, so no `noopener` is used.
  */
-export async function startSignIn(): Promise<Window | null> {
-  const url = await buildAuthUrl();
+export async function startSignIn(signal?: AbortSignal): Promise<Window | null> {
+  const url = await buildAuthUrl(signal);
+  signal?.throwIfAborted();
   const popup = window.open(url, 'nanogpt-oauth', 'popup,width=560,height=720');
   if (!popup) {
     // Popup blocked — open in a new tab (opener reference preserved).
@@ -135,6 +137,17 @@ export async function startSignIn(): Promise<Window | null> {
 /** Drop PKCE verifier/state if the settings panel closes mid-flow. */
 export function cancelPendingSignIn(): void {
   sessionStorage.removeItem(PENDING_FLOW_KEY);
+}
+
+export function isPendingSignInState(state: string): boolean {
+  const raw = sessionStorage.getItem(PENDING_FLOW_KEY);
+  if (!raw) return false;
+  try {
+    const pending = JSON.parse(raw) as PendingFlow;
+    return typeof pending.state === 'string' && constantTimeEqual(pending.state, state);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -170,11 +183,12 @@ function constantTimeEqual(a: string, b: string): boolean {
  * The verifier stored alongside the original sign-in request is consumed and
  * validated against `state`.
  */
-export async function exchangeCode(code: string, state: string): Promise<string> {
+export async function exchangeCode(code: string, state: string, signal?: AbortSignal): Promise<string> {
   const codeVerifier = consumePendingFlow(state);
 
   const response = await fetch(NANOGPT_TOKEN_ENDPOINT, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       grant_type: 'authorization_code',

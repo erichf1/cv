@@ -3,7 +3,8 @@
  * Two-panel: entry list sidebar + detail editor.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChangeSet } from '@codemirror/state';
 import {
   AlertCircle,
   Book,
@@ -22,7 +23,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { CharacterBook, LorebookEntry } from '../../../db/characterTypes';
+import type { Character, CharacterBook, LorebookEntry, LorebookEntryIdentityRemap, VaultLorebook } from '../../../db/characterTypes';
+import { identifyLorebookEntry, resolveLorebookEntryIdentity, sameLorebookEntry, uniqueLorebookEntries } from '../../../db/lorebookEntryIdentity';
+import { downloadBlob } from '../../../utils/downloadBlob';
+import { formatDownloadFilename } from '../../../utils/downloadFilename';
 import { convertToSTLorebook } from '../../../services/LorebookConverter';
 import { estimateTokens, BYTES_PER_TOKEN } from '../../../services/AIService';
 import { estimateCustomContextTokensFromCharLength } from '../../../services/CustomContextService';
@@ -40,10 +44,11 @@ import { RecursionMapModal } from './RecursionMapModal';
 import {
   applyEntryFlagPatch,
   buildRecursionGraph,
+  parseKeyList,
   type RecursionEntryPatch,
 } from './recursionGraph';
-import { flushLorebookDraft } from './draftFlush';
-import type { LorebookEditorProps } from './types';
+import { flushLorebookDraft, registerLorebookDraftFlush } from './draftFlush';
+import type { EntryActionTarget, EntryPatchCapture, LorebookEditorProps, LorebookKeyField, VaultKeyDraft } from './types';
 import { FIELD_HELP } from './fieldHelp';
 import { FieldInfoTip, FieldLabel } from './FieldInfoTip';
 import {
@@ -53,20 +58,85 @@ import {
   isEntryContextEnabled,
   nextAvailableEntryId,
   normalizeCharacterBook,
-  sanitizeLorebookFilename,
 } from './utils';
 import { useLocale } from '../../../i18n';
+import { normalizeEditorText } from '../../../editor/externalSync';
+import { captureEmbeddedDraftBase, type EmbeddedDraftBase, type VaultBookEdit, type VaultBookRevision } from '../../../services/LorebookAttachmentService';
+import { applyEmbeddedBookEdit, diffEmbeddedBook, hasLorebookEntryGeneration, remapEmbeddedBookEdit, restoreDetachedEmbeddedEntry, type EmbeddedBookEdit } from '../../../services/embeddedBookEdits';
+import { cardBodyRevision, getCommittedBodyPath, hasCommittedBodyToken, ManualBodyConflict, matchesBodyChange, retainManualBodyConflict, vaultBodyRevision, type BodyDraftStep, type BodyRevision } from '../../../services/lorebookBodyChanges';
 
 export type { LorebookEditorProps } from './types';
 
+const optimisticEditOptions = { preserveReplacements: true, preserveSavedContent: true };
+
+interface KeyDraftOrigin {
+  entry: LorebookEntry;
+  base?: EmbeddedDraftBase;
+  wasSaved: boolean;
+}
+
+interface BufferedKeyDraft {
+  entry: LorebookEntry;
+  base?: EmbeddedDraftBase;
+  field: LorebookKeyField;
+  text: string;
+  origin: KeyDraftOrigin;
+  vaultRevision?: VaultBookRevision;
+  detached?: true;
+}
+
+interface EntryConfirmation extends EntryActionTarget {
+  action: 'delete' | 'duplicate';
+}
+
+interface PendingBookEdit {
+  edit: EmbeddedBookEdit;
+  base: BodyRevision | undefined;
+}
+
+function changedKeyList({ entry, field, text }: BufferedKeyDraft): string[] | undefined {
+  const parsed = parseKeyList(text);
+  const original = entry[field] ?? [];
+  if (parsed.length !== original.length || parsed.some((key, i) => key !== original[i])) return parsed;
+}
+
+function pendingAddedEntry(edits: readonly PendingBookEdit[], entry: LorebookEntry) {
+  for (const { edit, base } of edits) {
+    const added = edit.before
+      ? edit.entries.flatMap(change => change.before.length ? [] : change.after) : edit.after?.entries;
+    const row = added?.find(row => sameLorebookEntry(row, entry));
+    if (row) return { row, base };
+  }
+}
+
+function bodyDraftSteps(edits: readonly EmbeddedBookEdit[], base: LorebookEntry, displayed: LorebookEntry) {
+  let body = base.content;
+  const steps: BodyDraftStep[] = [];
+  for (const edit of edits) {
+    const row = edit.entries.find(row =>
+      row.before.length === 1 && sameLorebookEntry(row.before[0], base) && row.fields.some(({ field }) => field === 'content'));
+    const after = row?.after[0]?.content;
+    if (!row || after === undefined || row.before[0].content !== body || body === after) continue;
+    if (!row.bodyChange?.token || !matchesBodyChange(body, after, row.bodyChange.changes)) return;
+    steps.push({ changes: row.bodyChange.changes, token: row.bodyChange.token });
+    body = after;
+  }
+  if (body === displayed.content) return steps;
+}
+
 export function LorebookEditor(props: LorebookEditorProps): React.ReactElement {
-  return <LorebookEditorInner {...props} />;
+  const owner = props.vaultDraft?.revision;
+  const key = owner ? JSON.stringify(['vault', owner.id, owner.createdAt]) : JSON.stringify([
+    'embedded', props.draftBase?.characterId ?? props.attachment?.characterId ?? props.customContext?.ownerId,
+    props.draftBase?.revision?.createdAt,
+  ]);
+  return <LorebookEditorInner key={key} {...props} />;
 }
 
 function LorebookEditorInner({
   lorebook,
   onChange,
-  onDelete,
+  deleteDraft,
   setSelectedText,
   contextSectionIds,
   aiConfig,
@@ -82,61 +152,133 @@ function LorebookEditorInner({
   roleplayHighlight,
   customContext,
   attachment,
+  draftBase,
+  vaultDraft,
+  onExport,
   focusEntry,
 }: LorebookEditorProps): React.ReactElement {
   const { t } = useLocale();
-  const normalizedPropLorebook = useMemo(
-    () => normalizeCharacterBook(lorebook),
-    [lorebook],
-  );
-
-  const [draftLorebook, setDraftLorebook] = useState<CharacterBook>(normalizedPropLorebook);
-  const [selectedEntryIndex, setSelectedEntryIndex] = useState(0);
+  const [standalone, setStandalone] = useState({ source: lorebook, draft: lorebook });
+  const [acknowledged, setAcknowledged] = useState<EmbeddedDraftBase>();
+  const [vaultAcknowledged, setVaultAcknowledged] = useState<VaultLorebook>();
+  const [pendingEdits, setPendingEdits] = useState<PendingBookEdit[]>([]);
+  const [bodyConflicts, setBodyConflicts] = useState<ManualBodyConflict[]>([]);
+  const [keyDrafts, setKeyDrafts] = useState<BufferedKeyDraft[]>([]);
+  const keyDraftsRef = useRef(keyDrafts);
+  const detailFlushRef = useRef<(() => void) | null>(null);
+  const [requestedEntryId, setRequestedEntryId] = useState<number>();
   const [isBookSettingsOpen, setIsBookSettingsOpen] = useState(false);
   const [isMobileViewOpen, setIsMobileViewOpen] = useState(false);
   const [isRecursionMapOpen, setIsRecursionMapOpen] = useState(false);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
-  const [pendingDuplicateId, setPendingDuplicateId] = useState<number | null>(null);
+  const [confirmation, setConfirmation] = useState<EntryConfirmation>();
+  const [confirmationExpired, setConfirmationExpired] = useState(false);
 
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      setDraftLorebook(normalizedPropLorebook);
-      setSelectedEntryIndex((prev) =>
-        prev >= (normalizedPropLorebook.entries.length || 0) ? 0 : prev,
-      );
-      setPendingDeleteId((pending) =>
-        pending !== null && normalizedPropLorebook.entries.some((entry) => entry.id === pending)
-          ? pending
-          : null,
-      );
-      setPendingDuplicateId((pending) =>
-        pending !== null && normalizedPropLorebook.entries.some((entry) => entry.id === pending)
-          ? pending
-          : null,
-      );
-    }, 0);
-    return () => clearTimeout(timeoutId);
-  }, [normalizedPropLorebook]);
+  const embedded = !!draftBase?.revision;
+  if (!embedded && !vaultDraft && standalone.source !== lorebook) setStandalone({ source: lorebook, draft: lorebook });
+  const awaitingRefresh = !!acknowledged?.revision && !!draftBase?.revision
+    && (!draftBase.characterId || acknowledged.characterId === draftBase.characterId)
+    && acknowledged.revision.createdAt === draftBase.revision.createdAt
+    && (acknowledged.revision.embeddedBookRevision ?? 0) > (draftBase.revision.embeddedBookRevision ?? 0);
+  if (acknowledged && !awaitingRefresh) setAcknowledged(undefined);
+  const displayedBase = useMemo(() => awaitingRefresh
+    ? { ...acknowledged, attachment: draftBase?.attachment }
+    : draftBase, [acknowledged, awaitingRefresh, draftBase]);
+  const awaitingVaultRefresh = vaultAcknowledged && vaultDraft && vaultAcknowledged.id === vaultDraft.revision.id
+    && vaultAcknowledged.createdAt === vaultDraft.revision.createdAt && vaultAcknowledged.updatedAt > vaultDraft.revision.updatedAt;
+  if (vaultAcknowledged && !awaitingVaultRefresh) setVaultAcknowledged(undefined);
+  const savedBook = awaitingRefresh ? acknowledged.book : awaitingVaultRefresh ? vaultAcknowledged.book : lorebook;
+  const vaultRevision = awaitingVaultRefresh ? vaultAcknowledged : vaultDraft?.revision;
+  const savedRevision = useMemo(() => vaultRevision ? vaultBodyRevision(vaultRevision)
+    : displayedBase?.characterId && displayedBase.revision ? cardBodyRevision(displayedBase.characterId, {
+      ...displayedBase.revision, lorebookBodyRevisions: displayedBase.lorebookBodyRevisions,
+    }) : undefined,
+  [vaultRevision, displayedBase]);
+  const entryRemaps = vaultRevision?.entryIdentityRemaps ?? displayedBase?.entryIdentityRemaps;
+  const replayEdits = useMemo(() => {
+    if (!pendingEdits.length) return [];
+    const savedRows = uniqueLorebookEntries(savedBook);
+    return pendingEdits.map(({ edit, base }) => {
+      const replay = entryRemaps?.length ? remapEmbeddedBookEdit(edit, entryRemaps) : edit;
+      if (!savedRevision) return replay;
+      const entries = replay.entries.flatMap(row => {
+        const token = row.bodyChange?.token;
+        const origin = row.bodyChange?.base ?? base;
+        const saved = token && savedRows.get(row.id);
+        if (!token || !origin || !saved || row.before.length !== 1 || !sameLorebookEntry(row.before[0], saved)
+          || !hasCommittedBodyToken(origin, savedRevision, saved, token, entryRemaps)) return [row];
+        const fields = row.fields.filter(({ field }) => field !== 'content');
+        return fields.length ? [{ ...row, fields, bodyChange: undefined, bodyAcceptance: undefined, bodyDraft: undefined }] : [];
+      });
+      return { ...replay, entries };
+    });
+  }, [pendingEdits, entryRemaps, savedBook, savedRevision]);
+  const guarded = embedded || !!vaultDraft;
+  const optimisticBook = useMemo(() => guarded
+    ? replayEdits.reduce((book, edit) => applyEmbeddedBookEdit(book, edit, optimisticEditOptions), savedBook)
+    : standalone.draft, [guarded, replayEdits, savedBook, standalone.draft]);
+  const draftLorebook = useMemo(() => normalizeCharacterBook(optimisticBook), [optimisticBook]);
+  const draftBookRef = useRef(optimisticBook);
+  draftBookRef.current = optimisticBook;
 
   const entries = draftLorebook.entries;
+  const lostEntry = (draft: BufferedKeyDraft) => !draft.detached && (
+    !entries.some(entry => entry.id === draft.entry.id)
+    || (draft.origin.wasSaved && (!hasLorebookEntryGeneration(entries, draft.entry) || !hasLorebookEntryGeneration(savedBook?.entries, draft.entry)))
+  );
+  if (keyDrafts.some(lostEntry)) {
+    setKeyDrafts(keyDrafts.map(draft => lostEntry(draft) ? { ...draft, detached: true } : draft));
+  }
+  useLayoutEffect(() => { keyDraftsRef.current = keyDrafts; }, [keyDrafts]);
+  const matchingEntryIndex = useCallback((target: EntryActionTarget, current: LorebookEntry[]) => {
+    if (target.base?.characterId !== displayedBase?.characterId || target.base?.revision?.createdAt !== displayedBase?.revision?.createdAt
+      || target.vaultRevision?.id !== vaultRevision?.id || target.vaultRevision?.createdAt !== vaultRevision?.createdAt) return -1;
+    const resolved = resolveLorebookEntryIdentity(target.entry, entryRemaps ?? []);
+    if (!resolved || !hasLorebookEntryGeneration(current, resolved)
+      || (target.wasSaved && !hasLorebookEntryGeneration(savedBook?.entries, resolved))) return -1;
+    return current.findIndex(entry => sameLorebookEntry(entry, resolved));
+  }, [displayedBase, entryRemaps, savedBook, vaultRevision]);
+  if (confirmation && matchingEntryIndex(confirmation, entries) < 0) {
+    setConfirmation(undefined);
+    setConfirmationExpired(true);
+  }
   const entriesRef = useRef(entries);
-  entriesRef.current = entries;
+  useLayoutEffect(() => {
+    entriesRef.current = entries;
+  }, [entries]);
   const bookName = draftLorebook.name ?? '';
   const bookDescription = draftLorebook.description ?? '';
-  const safeSelectedIndex = selectedEntryIndex < entries.length ? selectedEntryIndex : 0;
+  const safeSelectedIndex = requestedEntryId === undefined ? 0 : Math.max(0, entries.findIndex(entry => entry.id === requestedEntryId));
   const selectedEntry = entries[safeSelectedIndex];
-
-  useEffect(() => {
+  const savedEntry = selectedEntry && savedBook?.entries.find(row => sameLorebookEntry(row, selectedEntry));
+  const getBodyPath = useCallback((base: BodyRevision, row: LorebookEntry, wasSaved: boolean) =>
+    savedRevision && savedEntry && hasLorebookEntryGeneration(savedBook?.entries, savedEntry)
+      ? getCommittedBodyPath(base, row, savedRevision, savedEntry, wasSaved, entryRemaps) : undefined,
+  [savedRevision, savedBook, savedEntry, entryRemaps]);
+  const addedEntry = useMemo(() => selectedEntry && !savedEntry ? pendingAddedEntry(pendingEdits, selectedEntry) : undefined,
+    [pendingEdits, savedEntry, selectedEntry]);
+  const bodyBase = savedEntry ?? addedEntry?.row;
+  const optimisticBodySteps = useMemo(() => bodyBase && selectedEntry && bodyDraftSteps(replayEdits, bodyBase, selectedEntry),
+    [replayEdits, bodyBase, selectedEntry]);
+  const matchesEntryCapture = useCallback((capture: EntryActionTarget) =>
+    matchingEntryIndex(capture, entries) === safeSelectedIndex, [matchingEntryIndex, entries, safeSelectedIndex]);
+  const selectedEntryId = selectedEntry?.id;
+  const [previousSelectedEntryId, setPreviousSelectedEntryId] = useState(selectedEntryId);
+  if (previousSelectedEntryId !== selectedEntryId) {
+    setPreviousSelectedEntryId(selectedEntryId);
+    setRequestedEntryId(selectedEntryId);
     setIsOptionsOpen(false);
-  }, [selectedEntry?.id]);
+  }
+  if (isRecursionMapOpen && entries.length === 0) {
+    setIsRecursionMapOpen(false);
+  }
 
   useEffect(() => {
     if (!focusEntry) return;
     const index = entriesRef.current.findIndex((entry) => entry.id === focusEntry.id);
     if (index < 0) return;
-    setSelectedEntryIndex(index);
+    setRequestedEntryId(focusEntry.id);
     setIsMobileViewOpen(true);
   }, [focusEntry]);
 
@@ -152,12 +294,6 @@ function LorebookEditorInner({
 
   // If the book is emptied while the map is open, drop the open flag so it
   // does not reappear when the next entry is added.
-  useEffect(() => {
-    if (entries.length === 0) {
-      setIsRecursionMapOpen(false);
-    }
-  }, [entries.length]);
-
   const showRecursionMap = isRecursionMapOpen && entries.length > 0;
 
   const buildUpdatedLorebook = useCallback(
@@ -167,110 +303,305 @@ function LorebookEditorInner({
       newDesc: string,
       extras?: Partial<Pick<CharacterBook, 'scan_depth' | 'token_budget' | 'recursive_scanning'>>,
     ): CharacterBook => ({
+      ...draftLorebook,
       name: newName,
       description: newDesc,
-      scan_depth: extras?.scan_depth !== undefined ? extras.scan_depth : draftLorebook.scan_depth,
-      token_budget:
-        extras?.token_budget !== undefined ? extras.token_budget : draftLorebook.token_budget,
-      recursive_scanning:
-        extras?.recursive_scanning !== undefined
-          ? extras.recursive_scanning
-          : draftLorebook.recursive_scanning,
       entries: newEntries,
-      extensions: draftLorebook.extensions || {},
+      ...extras,
     }),
-    [
-      draftLorebook.extensions,
-      draftLorebook.scan_depth,
-      draftLorebook.token_budget,
-      draftLorebook.recursive_scanning,
-    ],
+    [draftLorebook],
   );
 
-  const persistLorebook = useCallback(
-    (updatedLorebook: CharacterBook) => {
-      setDraftLorebook(updatedLorebook);
-      onChange(updatedLorebook);
-    },
-    [onChange],
-  );
+  const dismissVaultBodyConflict = vaultDraft?.dismissBodyConflict;
+  const rememberBodyConflict = useCallback((error: unknown) => {
+    if (error instanceof ManualBodyConflict && !dismissVaultBodyConflict) setBodyConflicts(conflicts => retainManualBodyConflict(conflicts, error));
+  }, [dismissVaultBodyConflict]);
+
+  const dismissBodyConflict = useCallback((conflict: ManualBodyConflict) => {
+    if (dismissVaultBodyConflict) dismissVaultBodyConflict(conflict);
+    else setBodyConflicts(conflicts => conflicts.filter(candidate => candidate !== conflict));
+  }, [dismissVaultBodyConflict]);
+
+  const submitEdit = useCallback((edit: EmbeddedBookEdit, base: EmbeddedDraftBase, save: () => void | Promise<Character | void>) => {
+    draftBookRef.current = applyEmbeddedBookEdit(draftBookRef.current, edit, optimisticEditOptions);
+    const pending = { edit, base: base.characterId && base.revision ? cardBodyRevision(base.characterId, base.revision) : undefined };
+    setPendingEdits(edits => [...edits, pending]);
+    const acknowledge = (committed: Character | void) => {
+      if (committed) setAcknowledged(captureEmbeddedDraftBase(committed, undefined));
+      setPendingEdits(edits => edits.filter(item => item !== pending));
+    };
+    void Promise.resolve(save()).then(acknowledge, error => {
+      rememberBodyConflict(error);
+      acknowledge(undefined);
+    });
+  }, [rememberBodyConflict]);
+
+  const submitVaultEdit = useCallback((save: VaultBookEdit, edits: EmbeddedBookEdit[], drafts?: VaultKeyDraft[], resolvedBody?: ManualBodyConflict) => {
+    if (!vaultDraft) return;
+    for (const edit of edits) {
+      draftBookRef.current = applyEmbeddedBookEdit(draftBookRef.current, edit, optimisticEditOptions);
+    }
+    const base = 'revision' in save ? vaultBodyRevision(save.revision) : undefined;
+    const submitted = edits.map(edit => ({ edit, base }));
+    setPendingEdits(pending => [...pending, ...submitted]);
+    const settle = (committed?: VaultLorebook) => {
+      if (committed) setVaultAcknowledged(committed);
+      if (committed && resolvedBody) dismissBodyConflict(resolvedBody);
+      setPendingEdits(pending => pending.filter(item => !submitted.includes(item)));
+    };
+    void vaultDraft.onSave(save, drafts).then(settle, error => {
+      rememberBodyConflict(error);
+      settle();
+    });
+  }, [dismissBodyConflict, rememberBodyConflict, vaultDraft]);
+
+  const persistLorebook = useCallback((updated: CharacterBook, base = displayedBase, original = vaultRevision ? optimisticBook : draftBookRef.current,
+    options?: Pick<EmbeddedBookEdit, 'confirmedEntry' | 'duplicate'> & { vaultRevision?: VaultBookRevision; optimisticRemap?: LorebookEntryIdentityRemap; bodyEdit?: EntryPatchCapture }) => {
+    const revision = options?.vaultRevision ?? vaultRevision;
+    const confirmedEntry = options?.confirmedEntry;
+    const optimistic = (edit: EmbeddedBookEdit) => options?.optimisticRemap ? remapEmbeddedBookEdit(edit, [options.optimisticRemap]) : edit;
+    const makeEdit = () => {
+      const edit = diffEmbeddedBook(original, updated);
+      if (!edit) return;
+      if (confirmedEntry) edit.confirmedEntry = confirmedEntry;
+      if (options?.duplicate) edit.duplicate = options.duplicate;
+      const bodyEdit = options?.bodyEdit;
+      const row = bodyEdit && edit.entries.find(row => row.id === bodyEdit.entry.id);
+      if (row) {
+        row.bodyAcceptance = bodyEdit?.bodyAcceptance;
+        row.bodyDraft = bodyEdit?.bodyDraft;
+      }
+      if (row && bodyEdit?.bodyChanges) {
+        row.bodyChange = { changes: bodyEdit.bodyChanges, token: bodyEdit.bodyToken ?? Symbol(), base: bodyEdit.bodyRevision };
+      }
+      return edit;
+    };
+    if (revision) {
+      const change = makeEdit();
+      if (change) submitVaultEdit({ revision, change }, [optimistic(change)], undefined, options?.bodyEdit?.resolvedBodyConflict);
+      return;
+    }
+    if (!base?.revision) {
+      draftBookRef.current = updated;
+      setStandalone({ source: lorebook, draft: updated });
+      void onChange?.(updated, base);
+      return;
+    }
+    const edit = makeEdit();
+    if (edit) submitEdit(optimistic(edit), base, () => onChange?.(updated, { ...base, edits: [edit] }));
+  }, [displayedBase, lorebook, onChange, optimisticBook, submitEdit, submitVaultEdit, vaultRevision]);
 
   const handleEntryPersistUpdate = useCallback(
-    (updatedEntry: LorebookEntry) => {
-      const newEntries = [...entries];
-      newEntries[safeSelectedIndex] = updatedEntry;
-      persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
+    (id: number, patch: Partial<LorebookEntry>, draft?: EmbeddedDraftBase, capture?: EntryPatchCapture) => {
+      const current = draftBookRef.current;
+      const original = current?.entries.some(entry => entry.id === id) ? current : draft?.book;
+      if (!original) return;
+      const guarded = draft?.revision || vaultRevision;
+      if (capture && !guarded && !hasLorebookEntryGeneration(original.entries, capture.entry)) return;
+      const before = capture && guarded
+        ? { ...original, entries: original.entries.map(entry => entry.id === id ? capture.entry : entry) }
+        : original;
+      const updated = { ...before, entries: before.entries.map(entry => entry.id === id ? { ...entry, ...patch } : entry) };
+      persistLorebook(updated, draft, before, {
+        vaultRevision: capture?.vaultRevision, optimisticRemap: capture?.optimisticRemap, bodyEdit: patch.content !== undefined ? capture : undefined,
+      });
     },
-    [entries, safeSelectedIndex, bookName, bookDescription, buildUpdatedLorebook, persistLorebook],
+    [persistLorebook, vaultRevision],
   );
 
+  const bodyConflict = (vaultDraft?.bodyConflicts ?? bodyConflicts).find(({ revision }) => savedRevision && revision.id === savedRevision.id
+    && revision.kind === savedRevision.kind && revision.createdAt === savedRevision.createdAt);
+  const resolveBodyConflict = (useDraft: boolean) => {
+    if (!bodyConflict) return;
+    const { current, draft, revision } = bodyConflict;
+    if (!useDraft || !current || !vaultDraft || normalizeEditorText(current.content) === draft) dismissBodyConflict(bodyConflict);
+    if (!useDraft || !current || normalizeEditorText(current.content) === draft) return;
+    const before = normalizeEditorText(current.content);
+    const bodyChanges = ChangeSet.of({ from: 0, to: before.length, insert: draft }, before.length);
+    handleEntryPersistUpdate(current.id, { content: draft }, displayedBase, {
+      entry: current, vaultRevision, bodyChanges, bodyRevision: revision,
+      bodyDraft: { base: revision, row: current, wasSaved: true, queued: [], reviewRequired: true },
+      resolvedBodyConflict: bodyConflict,
+    });
+  };
+
+  const applyGeneratedKeys = useCallback((target: EntryActionTarget, keys: string[]) => {
+    const original = draftBookRef.current;
+    if (!original) return;
+    const index = matchingEntryIndex(target, original.entries);
+    if (index < 0) return;
+
+    const { id, entryIdentity } = original.entries[index];
+    const base = target.base;
+    const owner = base?.characterId && base.revision ? { id: base.characterId, createdAt: base.revision.createdAt } : undefined;
+    const generatedKeys = { entry: { id, entryIdentity }, keys, wasSaved: target.wasSaved, owner };
+    const optimistic: EmbeddedBookEdit = {
+      before: original, after: original, fields: [], entries: [], generatedKeys,
+    };
+    const updated = applyEmbeddedBookEdit(original, optimistic);
+    if (!updated) return;
+    optimistic.after = updated;
+    const captured = { ...optimistic, generatedKeys: { ...generatedKeys, entry: target.entry } };
+    if (target.vaultRevision) {
+      submitVaultEdit({ revision: target.vaultRevision, change: captured }, [optimistic]);
+    } else if (base?.revision) {
+      submitEdit(optimistic, base, () => onChange?.(updated, { ...base, edits: [captured] }));
+    } else if (updated !== original) {
+      persistLorebook(updated);
+    }
+  }, [matchingEntryIndex, onChange, persistLorebook, submitEdit, submitVaultEdit]);
+  const applyGeneratedKeysRef = useRef(applyGeneratedKeys);
+  useLayoutEffect(() => { applyGeneratedKeysRef.current = applyGeneratedKeys; }, [applyGeneratedKeys]);
+  const captureEntry = (entry: LorebookEntry, base = displayedBase): EntryActionTarget => ({
+    entry, wasSaved: hasLorebookEntryGeneration(savedBook?.entries, entry), base, vaultRevision,
+  });
+  const beginKeyGeneration = (entry: LorebookEntry) => {
+    const target = captureEntry(entry);
+    return (keys: string[]) => applyGeneratedKeysRef.current(target, keys);
+  };
+
+  const updateKeyDrafts = (drafts: BufferedKeyDraft[]) => {
+    keyDraftsRef.current = drafts;
+    setKeyDrafts(drafts);
+  };
+
+  const changeKeyInput = (field: LorebookKeyField, text: string, entry: LorebookEntry) => {
+    const drafts = keyDraftsRef.current;
+    const attached = drafts.filter(draft => !draft.detached && sameLorebookEntry(draft.entry, entry));
+    const pending = attached.find(draft => draft.field === field);
+    const base = displayedBase?.revision ? { ...displayedBase, book: draftBookRef.current } : displayedBase;
+    const wasSaved = guarded && hasLorebookEntryGeneration(savedBook?.entries, entry);
+    const origin = attached[0]?.origin ?? { entry, base, wasSaved };
+    const revision = vaultRevision && { id: vaultRevision.id, createdAt: vaultRevision.createdAt, updatedAt: vaultRevision.updatedAt };
+    updateKeyDrafts(pending ? drafts.map(draft => draft === pending ? { ...draft, text } : draft) : [
+      ...drafts, { entry, field, text, base, origin, vaultRevision: revision },
+    ]);
+  };
+
+  const persistKeyDraft = useCallback((draft: BufferedKeyDraft) => {
+    const { entry, field, base } = draft;
+    const parsed = changedKeyList(draft);
+    if (parsed) handleEntryPersistUpdate(entry.id, { [field]: parsed }, base, draft);
+  }, [handleEntryPersistUpdate]);
+
+  const persistKeyDrafts = useCallback((drafts: BufferedKeyDraft[]) => {
+    if (vaultDraft) {
+      const edits = drafts.flatMap(draft => {
+        const keys = changedKeyList(draft);
+        const { vaultRevision: revision, entry, field, text } = draft;
+        return revision && keys ? [{ revision, entry, field, text, keys }] : [];
+      });
+      if (!edits.length) return;
+      const book = draftBookRef.current;
+      const optimisticEdits = book ? edits.flatMap(({ entry, field, keys }) => {
+        const before = { ...book, entries: [entry] };
+        const change = diffEmbeddedBook(before, { ...before, entries: [{ ...entry, [field]: keys }] });
+        return change ? [change] : [];
+      }) : [];
+      submitVaultEdit({ keys: edits }, optimisticEdits, edits);
+      return;
+    }
+    const detached = new Map<KeyDraftOrigin, LorebookEntry>();
+    for (const draft of drafts) {
+      if (!draft.detached) {
+        persistKeyDraft(draft);
+        continue;
+      }
+      const parsed = changedKeyList(draft);
+      if (parsed) {
+        const updated = detached.get(draft.origin) ?? draft.origin.entry;
+        detached.set(draft.origin, { ...updated, [draft.field]: parsed });
+      }
+    }
+    for (const [{ entry, base }, updated] of detached) {
+      if (!base?.revision || !base.book) continue;
+      const edit = restoreDetachedEmbeddedEntry(base.book, entry, updated);
+      void Promise.resolve(onChange?.(edit.after, { ...base, edits: [edit] })).catch(() => {});
+    }
+  }, [onChange, persistKeyDraft, submitVaultEdit, vaultDraft]);
+
+  const flushKey = (entry: LorebookEntry, field: LorebookKeyField) => {
+    const drafts = keyDraftsRef.current;
+    const pending = drafts.filter(draft => draft.entry.id === entry.id && draft.field === field);
+    const attached = pending.find(draft => !draft.detached && sameLorebookEntry(draft.entry, entry))
+      ?? pending.find(draft => !draft.detached);
+    const origins = new Set(pending.filter(draft => draft.detached).map(draft => draft.origin));
+    const flushing = drafts.filter(draft => draft === attached || (draft.detached && origins.has(draft.origin)));
+    if (!flushing.length) return;
+    updateKeyDrafts(drafts.filter(draft => !flushing.includes(draft)));
+    persistKeyDrafts(flushing);
+  };
+
+  useEffect(() => registerLorebookDraftFlush(() => {
+    detailFlushRef.current?.();
+    const drafts = keyDraftsRef.current;
+    if (!drafts.length) return;
+    updateKeyDrafts([]);
+    persistKeyDrafts(drafts);
+  }), [persistKeyDrafts]);
+
+  const handleDeleteBook = (decision: EmbeddedDraftBase) => {
+    if (!deleteDraft) return;
+    const edit = diffEmbeddedBook(decision.book, undefined);
+    if (edit) submitEdit(edit, decision, () => deleteDraft.save(decision));
+    else void deleteDraft.save(decision);
+  };
+
   const handleAddEntry = useCallback(() => {
-    const newEntry = createBlankLorebookEntry(nextAvailableEntryId(entries));
+    const newEntry = identifyLorebookEntry(createBlankLorebookEntry(nextAvailableEntryId(entries)));
     const newEntries = [...entries, newEntry];
     persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
-    setSelectedEntryIndex(newEntries.length - 1);
+    setRequestedEntryId(newEntry.id);
     setIsMobileViewOpen(true);
   }, [entries, bookName, bookDescription, buildUpdatedLorebook, persistLorebook]);
 
-  const handleDuplicateEntry = useCallback(
-    (index: number) => {
-      const entry = entries[index];
-      if (!entry) return;
-      setPendingDuplicateId(entry.id);
-    },
-    [entries],
-  );
-
-  const handleConfirmDuplicateEntry = useCallback(() => {
-    if (pendingDuplicateId === null) return;
-    const id = pendingDuplicateId;
-    setPendingDuplicateId(null);
-    const index = entries.findIndex((entry) => entry.id === id);
-    if (index < 0) return;
+  const openEntryConfirmation = useCallback((action: EntryConfirmation['action'], index: number) => {
     const entry = entries[index];
-    const newId = nextAvailableEntryId(entries);
-    const duplicated: LorebookEntry = {
-      ...entry,
-      id: newId,
-      keys: [...(entry.keys || [])],
-      secondary_keys: entry.secondary_keys ? [...entry.secondary_keys] : undefined,
-      extensions: entry.extensions ? { ...entry.extensions } : {},
-    };
-    const newEntries = [...entries];
-    newEntries.splice(index + 1, 0, duplicated);
-    persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
-    setSelectedEntryIndex(index + 1);
-    setIsMobileViewOpen(true);
-  }, [entries, bookName, bookDescription, buildUpdatedLorebook, persistLorebook, pendingDuplicateId]);
+    if (!entry) return;
+    setConfirmationExpired(false);
+    setConfirmation({ action, entry, wasSaved: hasLorebookEntryGeneration(savedBook?.entries, entry), base: displayedBase, vaultRevision });
+  }, [entries, savedBook, displayedBase, vaultRevision]);
+  const handleDuplicateEntry = useCallback((index: number) => openEntryConfirmation('duplicate', index), [openEntryConfirmation]);
+  const handleDeleteEntry = useCallback((index: number) => openEntryConfirmation('delete', index), [openEntryConfirmation]);
 
-  const handleDeleteEntry = useCallback(
-    (index: number) => {
-      const entry = entries[index];
-      if (!entry) return;
-      setPendingDeleteId(entry.id);
-    },
-    [entries],
-  );
-
-  const handleConfirmDeleteEntry = useCallback(
-    () => {
-      if (pendingDeleteId === null) return;
-      const id = pendingDeleteId;
-      const index = entries.findIndex((entry) => entry.id === id);
-      setPendingDeleteId(null);
-      if (index < 0) return;
-
-      const newEntries = entries.filter((_, i) => i !== index);
-      persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
-
-      if (selectedEntryIndex >= newEntries.length) {
-        setSelectedEntryIndex(Math.max(0, newEntries.length - 1));
-      } else if (selectedEntryIndex > index) {
-        setSelectedEntryIndex(selectedEntryIndex - 1);
-      }
-    },
-    [entries, selectedEntryIndex, bookName, bookDescription, buildUpdatedLorebook, persistLorebook, pendingDeleteId],
-  );
+  const confirmEntryAction = () => {
+    if (!confirmation) return;
+    setConfirmation(undefined);
+    const original = draftBookRef.current;
+    const current = original?.entries ?? [];
+    const index = matchingEntryIndex(confirmation, current);
+    if (!original || index < 0) {
+      setConfirmationExpired(true);
+      return;
+    }
+    const entry = current[index];
+    const entries = [...current];
+    let duplicate: EmbeddedBookEdit['duplicate'];
+    if (confirmation.action === 'delete') {
+      entries.splice(index, 1);
+      if (selectedEntryId === entry.id) setRequestedEntryId(entries[Math.min(index, entries.length - 1)]?.id);
+    } else {
+      const id = nextAvailableEntryId(current);
+      const savedSource = savedBook?.entries.find(row => sameLorebookEntry(row, entry));
+      const addedSource = !savedSource ? pendingAddedEntry(pendingEdits, entry) : undefined;
+      const sourceBase = savedSource ?? addedSource?.row;
+      const sourceRevision = addedSource?.base ?? savedRevision;
+      const queued = sourceBase && bodyDraftSteps(replayEdits, sourceBase, entry);
+      duplicate = { id, draft: sourceRevision && sourceBase && queued?.length !== 0
+        ? { base: sourceRevision, row: sourceBase, wasSaved: !!savedSource, queued } : undefined };
+      entries.splice(index + 1, 0, identifyLorebookEntry({
+        ...entry, id, keys: [...(entry.keys || [])],
+        secondary_keys: entry.secondary_keys ? [...entry.secondary_keys] : undefined,
+        extensions: { ...entry.extensions },
+      }));
+      setRequestedEntryId(id);
+      setIsMobileViewOpen(true);
+    }
+    const { id, entryIdentity } = confirmation.entry;
+    persistLorebook({ ...original, entries }, confirmation.base, original, {
+      confirmedEntry: { id, entryIdentity }, duplicate, vaultRevision: confirmation.vaultRevision,
+    });
+  };
 
   const filteredEntries = useMemo(() => {
     const sorted = [...entries].sort((a, b) => a.id - b.id);
@@ -295,27 +626,29 @@ function LorebookEditorInner({
 
   // Rows get stable handlers that call the latest logic, so a content save only re-renders the edited row.
   const rowActionsRef = useRef<Record<'remove' | 'duplicate' | 'toggleContext', (index: number) => void> | null>(null);
-  rowActionsRef.current = {
-    remove: handleDeleteEntry,
-    duplicate: handleDuplicateEntry,
-    toggleContext: (index) => {
-      const entry = entries[index];
-      if (!entry) return;
-      const newEntries = [...entries];
-      newEntries[index] = {
-        ...entry,
-        extensions: { ...entry.extensions, context_enabled: !isEntryContextEnabled(entry) },
-      };
-      persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
-    },
-  };
+  useLayoutEffect(() => {
+    rowActionsRef.current = {
+      remove: handleDeleteEntry,
+      duplicate: handleDuplicateEntry,
+      toggleContext: (index) => {
+        const entry = entries[index];
+        if (!entry) return;
+        const newEntries = [...entries];
+        newEntries[index] = {
+          ...entry,
+          extensions: { ...entry.extensions, context_enabled: !isEntryContextEnabled(entry) },
+        };
+        persistLorebook(buildUpdatedLorebook(newEntries, bookName, bookDescription));
+      },
+    };
+  }, [bookDescription, bookName, buildUpdatedLorebook, entries, handleDeleteEntry, handleDuplicateEntry, persistLorebook]);
   const rowHandlers = useMemo(() => {
     const indexOf = (id: number) => entriesRef.current.findIndex((entry) => entry.id === id);
     return {
       onSelect: (id: number) => {
         const index = indexOf(id);
         if (index < 0) return;
-        setSelectedEntryIndex(index);
+        setRequestedEntryId(id);
         setIsMobileViewOpen(true);
       },
       onDelete: (id: number) => rowActionsRef.current?.remove(indexOf(id)),
@@ -384,25 +717,16 @@ function LorebookEditorInner({
 
   const handleExport = useCallback(() => {
     if (entries.length === 0) return;
+    if (onExport) {
+      void onExport();
+      return;
+    }
 
     const exportData = convertToSTLorebook(draftLorebook);
     const blob = new Blob([JSON.stringify(exportData)], { type: 'application/json' });
-    let url: string | null = null;
-
-    try {
-      url = URL.createObjectURL(blob);
-      const name = bookName.trim() || `${characterName || 'character'}'s Lorebook`;
-      const filename = sanitizeLorebookFilename(name, '.json');
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } finally {
-      if (url) URL.revokeObjectURL(url);
-    }
-  }, [draftLorebook, bookName, characterName, entries.length]);
+    const name = bookName.trim() ? bookName : `${characterName || 'character'}'s Lorebook`;
+    downloadBlob(blob, formatDownloadFilename(name, '.json', 'lorebook'));
+  }, [draftLorebook, bookName, characterName, entries.length, onExport]);
 
   const usageColorClass =
     contextSummary.status === 'good'
@@ -419,6 +743,27 @@ function LorebookEditorInner({
 
   const editor = (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      {bodyConflict && (
+        <section className="shrink-0 space-y-2 border-b border-danger/40 bg-danger-soft p-3 text-sm">
+          <p role="alert">{t(bodyConflict.message)}</p>
+          {bodyConflict.current && (
+            <textarea readOnly rows={2} aria-label={t('Saved lorebook body')} value={bodyConflict.current.content}
+              className="w-full rounded-md border border-border bg-surface p-2" />
+          )}
+          <textarea readOnly rows={2} aria-label={t('Unsaved lorebook body')} value={bodyConflict.draft}
+            className="w-full rounded-md border border-border bg-surface p-2" />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="rounded-md border border-border px-3 py-1" onClick={() => resolveBodyConflict(false)}>
+              {t('Keep saved body')}
+            </button>
+            {bodyConflict.current && (
+              <button type="button" className="rounded-md border border-border px-3 py-1" onClick={() => resolveBodyConflict(true)}>
+                {t('Use draft body')}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       <div className="flex min-h-0 flex-1 overflow-hidden md:flex-row">
       <div
         className={`
@@ -565,11 +910,11 @@ function LorebookEditorInner({
                   </button>
                 )}
               </div>
-              {onDelete && (
+              {deleteDraft && (
                 <div className="border-t border-border pt-2">
                   <DeleteEmbeddedLorebookButton
-                    entryCount={entries.length}
-                    onDelete={onDelete}
+                    prepare={deleteDraft.prepare}
+                    onDelete={handleDeleteBook}
                   />
                 </div>
               )}
@@ -772,7 +1117,7 @@ function LorebookEditorInner({
                   type="text"
                   value={selectedEntry.comment || ''}
                   onChange={(e) =>
-                    handleEntryPersistUpdate({ ...selectedEntry, comment: e.target.value })
+                    handleEntryPersistUpdate(selectedEntry.id, { comment: e.target.value })
                   }
                   placeholder={selectedEntry.name || t('Entry #{id}', { id: selectedEntry.id })}
                   aria-label={t('Entry title')}
@@ -834,8 +1179,23 @@ function LorebookEditorInner({
               <LorebookEntryDetail
                 key={selectedEntry.id}
                 entry={selectedEntry}
+                savedEntry={guarded ? savedEntry : undefined}
+                addedEntry={addedEntry}
+                savedRevision={savedRevision}
+                getBodyPath={getBodyPath}
+                optimisticBodySteps={optimisticBodySteps}
+                focusEditorNonce={focusEntry?.focusEditor && focusEntry.id === selectedEntry.id ? focusEntry.nonce : undefined}
                 allEntries={entries}
                 onPersistUpdate={handleEntryPersistUpdate}
+                captureEntry={captureEntry}
+                matchesEntryCapture={matchesEntryCapture}
+                beginKeyGeneration={beginKeyGeneration}
+                draftBase={guarded ? { ...displayedBase, attachment: displayedBase?.attachment, book: optimisticBook } : displayedBase}
+                draftFlushRef={detailFlushRef}
+                keyInputs={Object.fromEntries(keyDrafts.filter(draft => !draft.detached && sameLorebookEntry(draft.entry, selectedEntry))
+                  .map(draft => [draft.field, draft.text]))}
+                onKeyChange={changeKeyInput}
+                onKeyBlur={(field) => flushKey(selectedEntry, field)}
                 onOpenRecursionMap={() => handleOpenRecursionMap()}
                 aiConfig={aiConfig}
                 samplerSettings={samplerSettings}
@@ -885,26 +1245,31 @@ function LorebookEditorInner({
         />
       )}
 
+      {confirmationExpired && (
+        <p role="status" className="px-3 py-2 text-sm text-fg-muted">
+          {t('The lorebook entry changed. Open the action again to confirm.')}
+        </p>
+      )}
       <ConfirmDeleteDialog
-        open={pendingDeleteId !== null}
+        open={confirmation?.action === 'delete'}
         title={t('Delete lorebook entry?')}
         message={
           (() => {
-            const pending = pendingDeleteId !== null ? entries.find((entry) => entry.id === pendingDeleteId) : undefined;
+            const pending = confirmation?.entry;
             return pending
               ? `“${pending.comment || pending.name || `Entry ${pending.id}`}” will be removed immediately. This cannot be undone.`
               : 'This entry will be removed immediately. This cannot be undone.';
           })()
         }
-        onConfirm={handleConfirmDeleteEntry}
-        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={confirmEntryAction}
+        onCancel={() => setConfirmation(undefined)}
       />
       <ConfirmDialog
-        open={pendingDuplicateId !== null}
+        open={confirmation?.action === 'duplicate'}
         title={t('Duplicate lorebook entry?')}
         message={
           (() => {
-            const pending = pendingDuplicateId !== null ? entries.find((entry) => entry.id === pendingDuplicateId) : undefined;
+            const pending = confirmation?.entry;
             const nextId = nextAvailableEntryId(entries);
             return pending
               ? `A copy of “${pending.comment || pending.name || `Entry ${pending.id}`}” will be created as entry #${nextId}.`
@@ -912,8 +1277,8 @@ function LorebookEditorInner({
           })()
         }
         confirmLabel={t('Duplicate')}
-        onConfirm={handleConfirmDuplicateEntry}
-        onCancel={() => setPendingDuplicateId(null)}
+        onConfirm={confirmEntryAction}
+        onCancel={() => setConfirmation(undefined)}
       />
     </div>
   );
@@ -924,7 +1289,6 @@ function LorebookEditorInner({
     <LorebookAttachmentProvider
       characterId={attachment.characterId}
       embeddedBook={attachment.embeddedBook}
-      characterName={attachment.characterName}
       onCopyIntoEmbedded={attachment.onCopyIntoEmbedded}
       closeSignal={isOptionsOpen}
       onMenuOpen={() => setIsOptionsOpen(false)}

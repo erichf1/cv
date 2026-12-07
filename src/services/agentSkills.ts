@@ -20,26 +20,7 @@ export function resolveAgentSkills(stored: readonly AgentSkill[] | undefined): A
   return stored ? stored.map((skill) => ({ ...skill })) : cloneDefaultAgentSkills();
 }
 
-/** Unedited defaults are stored as missing, so later default updates still reach the user. */
-export function isDefaultAgentSkills(skills: readonly AgentSkill[]): boolean {
-  return (
-    skills.length === DEFAULT_AGENT_SKILLS.length &&
-    skills.every((skill, index) => {
-      const builtin = DEFAULT_AGENT_SKILLS[index];
-      return (
-        skill.enabled !== false &&
-        skill.id === builtin.id &&
-        skill.name === builtin.name &&
-        skill.description === builtin.description &&
-        skill.content === builtin.content
-      );
-    })
-  );
-}
-
-/** What settings store: nothing for the unedited defaults, and never a skill left completely blank. */
-export function storableAgentSkills(skills: readonly AgentSkill[]): AgentSkill[] | undefined {
-  if (isDefaultAgentSkills(skills)) return undefined;
+export function storableAgentSkills(skills: readonly AgentSkill[]): AgentSkill[] {
   return skills.filter((skill) => skill.name.trim() || skill.description.trim() || skill.content.trim());
 }
 

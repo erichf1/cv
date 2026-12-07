@@ -301,7 +301,7 @@ describe('live-base merging', () => {
 
   it('rebases added entries when the id is taken in the live book', () => {
     const original = book();
-    const proposed = book([entry({ id: 0, content: 'Agent entry.' })]);
+    const proposed = book([entry({ id: 0, name: 'Agent entry', content: 'Agent entry.' })]);
     const changes = diffBookChanges(original, proposed);
     const decisions = defaultDecisions(changes);
     const live = book([entry({ id: 0, content: 'User entry added meanwhile.' })]);
@@ -330,7 +330,7 @@ describe('live-base merging', () => {
       originalBook: book([entry({ id: 1, content: 'Old.' })]),
       proposedBook: book([
         entry({ id: 1, content: 'Agent rewrite.' }),
-        entry({ id: 2, content: 'Agent add.' }),
+        entry({ id: 2, name: 'Agent addition', content: 'Agent add.' }),
       ]),
     };
     const latest = {
@@ -384,7 +384,7 @@ describe('live-base merging', () => {
   it('reports the new id when an added entry collides with one added in the editor', () => {
     const payload = {
       originalBook: book([entry({ id: 0, content: 'A.' })]),
-      proposedBook: book([entry({ id: 0, content: 'A.' }), entry({ id: 1, comment: 'Agent', content: 'Agent.' })]),
+      proposedBook: book([entry({ id: 0, content: 'A.' }), entry({ id: 1, name: 'Agent entry', comment: 'Agent', content: 'Agent.' })]),
     };
     const latest = book([entry({ id: 0, content: 'A.' }), entry({ id: 1, comment: 'User', content: 'User.' })]);
     const changes = diffLorebookReview(payload);

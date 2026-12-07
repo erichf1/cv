@@ -1,5 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ChatActionIdentity } from '../../db/chatRunTypes';
+import React, { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { characterDb } from '../../db';
 import { AIChatView } from '../../components/ai/AIChatView';
 import { useEditLastMessage } from '../../components/ai/hooks/useEditLastMessage';
 import type { ChatMessage } from '../../components/ai/types';
@@ -8,15 +11,15 @@ import type {
   AIConfig,
   CharacterBook,
   CharacterSpec,
-  ChatOwnerType,
+  LorebookEntryIdentityRemap,
   PromptSettings,
   SamplerSettings,
 } from '../../db/characterTypes';
 import { stripFences } from '../core/stripFences';
 import { computeCharacterAgentContextUsage, usageStatus } from '../hosts/character/contextUsage';
 import { AgentReviewModal } from '../review/AgentReviewModal';
-import { applyCharacterReview, diffCharacterReview, formatReviewOutcome } from '../review/diff';
-import type { CharacterReviewPayload } from '../review/types';
+import { reviewAgainstLatest } from '../session/reviewConflicts';
+import { needsCardOnlyReview } from '../session/ownerAdapters';
 import type { ReviewDecisions } from '../review/types';
 import { AgentChatMessage } from './AgentChatMessage';
 import { AgentReviewStatus } from './AgentReviewStatus';
@@ -25,7 +28,6 @@ import { LiveSpeech } from './LiveSpeech';
 import { LiveThinking } from './LiveThinking';
 import {
   CHARACTER_LOOKUP_TOOLS,
-  CONTINUE_MESSAGE,
   interruptedRunMessageIds,
   messageNotices,
   shouldRenderAgentMessage,
@@ -39,8 +41,7 @@ import { contextMeterHistory, keptEditsOptions } from './loopHistory';
 import { characterMentions, skillMentions } from './mentions';
 import { characterSuggestions } from './suggestions';
 import type { AgentToolTarget } from './types';
-import { useCharacterAgent, type PersistAgentCard } from './useCharacterAgent';
-import { useLeaveWarning } from './useLeaveWarning';
+import { useCharacterAgent } from './useCharacterAgent';
 import { useLocale } from '../../i18n';
 
 export interface CharacterAgentChatProps {
@@ -49,21 +50,16 @@ export interface CharacterAgentChatProps {
   promptSettings: PromptSettings;
   getSpec: () => CharacterSpec;
   getBook: () => CharacterBook;
-  persist: PersistAgentCard;
-  getCustomContext: () => Promise<string | null>;
-  flushDraft: () => void | Promise<void>;
-  takeSnapshot: () => Promise<void>;
+  entryIdentityRemaps?: readonly LorebookEntryIdentityRemap[];
   customContextIncluded: boolean;
   customContextCharLength?: number;
   headerLeading?: ReactNode;
   headerActions?: ReactNode;
   onClose?: () => void;
-  onRunningChange?: (running: boolean) => void;
   onOpenTarget?: (target: AgentToolTarget) => void;
   requireReview?: boolean;
   keepEdits?: boolean;
   skills?: readonly AgentSkill[];
-  chatOwnerType: ChatOwnerType;
   chatOwnerId: string;
 }
 
@@ -73,111 +69,65 @@ export function CharacterAgentChat({
   promptSettings,
   getSpec,
   getBook,
-  persist,
-  getCustomContext,
-  flushDraft,
-  takeSnapshot,
+  entryIdentityRemaps,
   customContextIncluded,
   customContextCharLength = 0,
   headerLeading,
   headerActions,
   onClose,
-  onRunningChange,
   onOpenTarget,
   requireReview = false,
   keepEdits = false,
   skills,
-  chatOwnerType,
   chatOwnerId,
 }: CharacterAgentChatProps): React.ReactElement {
   const { t } = useLocale();
-  const [review, setReview] = useState<CharacterReviewPayload | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [isApplyingReview, setIsApplyingReview] = useState(false);
-  const shouldReview = useCallback(() => requireReview, [requireReview]);
-  const holdRunRef = useRef<() => void>(() => undefined);
-
-  const handlePendingReview = useCallback((pending: CharacterReviewPayload) => {
-    if (diffCharacterReview(pending).length === 0) return;
-    holdRunRef.current();
-    setReview(pending);
-    setReviewOpen(true);
-  }, []);
-
   const session = useCharacterAgent({
     aiConfig,
     samplerSettings,
     promptSettings,
-    getSpec,
-    getBook,
-    persist,
-    getCustomContext,
-    flushDraft,
-    takeSnapshot,
-    shouldReview,
-    onPendingReview: handlePendingReview,
-    onRunningChange,
-    chatOwnerType,
     chatOwnerId,
+    requireReview,
     keepEditsInContext: keepEdits,
     skills,
   });
-  const { noteReviewOutcome, holdRunForReview, noteRenumberedEntries } = session;
+  const reviewRun = session.run?.status === 'needs_review' ? session.run : undefined;
+  const pending = reviewRun?.review;
+  const review = pending?.kind === 'character' ? pending.payload : null;
+  const reviewsBook = !!review?.proposedBook;
+  const reviewAttachment = useLiveQuery(async () => reviewsBook ? {
+    characterId: chatOwnerId,
+    row: await characterDb.getCharacterLorebookAttachments(chatOwnerId),
+  } : undefined, [chatOwnerId, reviewsBook]);
+  const cardOnly = !!reviewRun && reviewsBook && reviewAttachment?.characterId === chatOwnerId
+    && needsCardOnlyReview(reviewRun, reviewAttachment.row);
+  const reviewId = review && reviewRun ? `${reviewRun.id}:${reviewRun.sequence}` : undefined;
   useEffect(() => {
-    holdRunRef.current = holdRunForReview;
-  }, [holdRunForReview]);
-  useLeaveWarning(session.isProcessing || review != null);
+    if (!reviewId) return;
+    setReviewOpen(true);
+  }, [reviewId]);
 
-  const handleApplyReview = useCallback(
-    async (decisions: ReviewDecisions) => {
-      if (!review) return;
-      const outcome = formatReviewOutcome(diffCharacterReview(review), decisions);
-      const staged = applyCharacterReview(review, decisions);
-      if (!staged.spec && !staged.book) {
-        noteReviewOutcome(outcome);
-        setReview(null);
-        setReviewOpen(false);
-        return;
-      }
-      setIsApplyingReview(true);
-      try {
-        await takeSnapshot();
-        const renumbered = new Map<number, number>();
-        await persist((latest) => {
-          renumbered.clear();
-          return applyCharacterReview(review, decisions, latest, renumbered);
-        });
-        noteRenumberedEntries(renumbered);
-        noteReviewOutcome(formatReviewOutcome(diffCharacterReview(review), decisions, renumbered));
-      } finally {
-        setIsApplyingReview(false);
-        setReview(null);
-        setReviewOpen(false);
-      }
-    },
-    [noteRenumberedEntries, noteReviewOutcome, persist, review, takeSnapshot],
-  );
+  const resolveReview = session.resolveReview;
+  const latestSpec = review ? getSpec() : undefined;
+  const latestBook = review ? getBook() : undefined;
+  const handleApplyReview = useCallback(async (decisions: ReviewDecisions | null) => {
+    if (!reviewRun) return;
+    setIsApplyingReview(true);
+    try {
+      if (await resolveReview(reviewRun, decisions, latestBook ? { book: latestBook, spec: latestSpec } : undefined, cardOnly ? 'card-only' : undefined)) setReviewOpen(false);
+    } finally {
+      setIsApplyingReview(false);
+    }
+  }, [cardOnly, latestBook, latestSpec, resolveReview, reviewRun]);
 
-  const handleDiscardReview = useCallback(() => {
-    noteReviewOutcome(formatReviewOutcome([], null));
-    setReview(null);
-    setReviewOpen(false);
-  }, [noteReviewOutcome]);
+  const handleDiscardReview = useCallback(() => { void handleApplyReview(null); }, [handleApplyReview]);
 
-  const handleAskGuarded = useCallback(
-    (question: string) => {
-      if (review) {
-        setReviewOpen(true);
-        return Promise.resolve();
-      }
-      return session.handleAsk(question);
-    },
-    [review, session],
-  );
-
-  const handleContinue = useCallback(() => {
-    void handleAskGuarded(CONTINUE_MESSAGE);
-  }, [handleAskGuarded]);
+  const handleContinue = useCallback((messageId: string) => {
+    if (review) setReviewOpen(true);
+    else void session.handleContinue(messageId);
+  }, [review, session]);
 
   const handleRegenerateGuarded = useCallback(() => {
     if (review) {
@@ -199,7 +149,7 @@ export function CharacterAgentChat({
     [review, session],
   );
 
-  const { lastUserIndex, editingId, startEdit, cancelEdit, commitEdit } = useEditLastMessage(
+  const { lastUserIndex, editingId, editingTail, editIsStale, startEdit, cancelEdit, finishEdit } = useEditLastMessage(
     session.chatHistory,
     session.handleDeleteMessage,
   );
@@ -216,11 +166,14 @@ export function CharacterAgentChat({
   );
 
   const handleComposerAsk = useCallback(
-    (question: string) => {
-      if (!review) commitEdit();
-      return handleAskGuarded(question);
+    (question: string, identity?: ChatActionIdentity) => {
+      if (review) {
+        setReviewOpen(true);
+        return Promise.resolve();
+      }
+      return session.handleAsk(question, editingId, finishEdit, editingTail, identity);
     },
-    [commitEdit, handleAskGuarded, review],
+    [editingId, editingTail, finishEdit, review, session],
   );
 
   const contextLabels = useMemo(() => {
@@ -334,7 +287,7 @@ export function CharacterAgentChat({
           onOpenTarget={onOpenTarget}
           onContinue={
             lastIndex === session.chatHistory.length - 1 && !session.isProcessing
-              ? handleContinue
+              ? () => handleContinue(last.id)
               : undefined
           }
           onEdit={
@@ -343,7 +296,7 @@ export function CharacterAgentChat({
               : undefined
           }
           onCancelEdit={
-            message.id === editingId ? () => cancelEdit(setComposerText) : undefined
+            !editIsStale && message.id === editingId ? () => cancelEdit(setComposerText) : undefined
           }
         />
       );
@@ -351,6 +304,7 @@ export function CharacterAgentChat({
     [
       cancelEdit,
       editingId,
+      editIsStale,
       handleContinue,
       handleDeleteGuarded,
       handleEditGuarded,
@@ -368,8 +322,8 @@ export function CharacterAgentChat({
   );
 
   const reviewChanges = useMemo(
-    () => (review ? diffCharacterReview(review) : []),
-    [review],
+    () => review && latestBook ? reviewAgainstLatest({ kind: 'character', payload: review }, latestBook, latestSpec, entryIdentityRemaps) : [],
+    [review, latestBook, latestSpec, entryIdentityRemaps],
   );
   const hasPendingReview = review != null;
 
@@ -395,6 +349,11 @@ export function CharacterAgentChat({
             onOpen={() => setReviewOpen(true)}
           />
           {headerActions}
+          {(session.run?.interrupted || session.run?.status === 'failed') && !review && !session.isProcessing && (
+            <button type="button" onClick={() => void (session.run?.interrupted ? session.handleRetry() : session.handleRegenerate())} className="rounded border border-border px-2 py-1 text-xs">
+              {t('Retry from last user message')}
+            </button>
+          )}
         </>
       }
       showReasoning={false}
@@ -403,13 +362,18 @@ export function CharacterAgentChat({
       contextUsage={contextUsage}
       chatHistory={session.chatHistory}
       isProcessing={session.isProcessing}
-      error={session.chatHistory.length === 0 ? session.error : null}
+      error={session.error && !Object.values(session.errorByMessageId).includes(session.error)
+        ? session.error
+        : session.run?.status === 'failed' && !session.error ? session.run.detail ?? null : null}
       isStreaming={session.isStreaming}
       streamingContent={session.streamingContent}
       streamingReasoning={session.streamingReasoning}
+      actionIdentity={session.actionIdentity}
       handleAsk={handleComposerAsk}
+      staleEdit={editIsStale ? { cancel: cancelEdit, keepAsNew: finishEdit } : undefined}
       handleRegenerate={handleRegenerateGuarded}
       handleNewChat={session.handleNewChat}
+      prepareNewChat={session.prepareNewChat}
       handleDeleteMessage={handleDeleteGuarded}
       handleAbort={session.handleAbort}
       clearError={session.clearError}
@@ -427,7 +391,7 @@ export function CharacterAgentChat({
             <span className="text-xs">
               {session.busyAction
                 ? formatAgentBusyLabel(session.busyAction, getBook().entries)
-                : t('Working…')}
+                : t(session.run?.status === 'queued' ? 'Queued' : session.run?.status === 'stopping' ? 'Stopping' : 'Working…')}
             </span>
           </div>
           {aiConfig.showReasoning !== false ? (
@@ -439,8 +403,13 @@ export function CharacterAgentChat({
     />
     {review && reviewOpen && (
       <AgentReviewModal
+        key={reviewId}
         changes={reviewChanges}
-        isApplying={isApplyingReview}
+        currentBook={latestBook}
+        proposedBook={review.proposedBook}
+        error={session.error}
+        cardOnly={cardOnly}
+        isApplying={isApplyingReview || session.isHydrating || session.isProcessing}
         onApply={(decisions) => void handleApplyReview(decisions)}
         onDiscard={handleDiscardReview}
         onMinimize={() => setReviewOpen(false)}

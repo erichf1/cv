@@ -118,6 +118,20 @@ describe('CharacterExportService.exportFullVaultAsZip', () => {
 });
 
 describe('VaultRestoreService.loadPreview', () => {
+  it('excludes malformed spellcheck lists from the ZIP settings preview', async () => {
+    const zip = new JSZip();
+    const backup = buildSettingsBackup(makeSavedSettings(), false);
+    zip.file('settings.json', JSON.stringify({
+      ...backup,
+      settings: { ...backup.settings, ui: { ...backup.settings.ui, spellcheck: { ignoredWords: [{}] } } },
+    }));
+    zip.file('characters/Hero.json', '{}');
+    const { preview } = await vaultRestoreService.loadPreview(await zipFile(zip));
+    expect(preview.settings).toBeNull();
+    expect(preview.settingsError).toBe('Invalid spellcheck ignored words list.');
+    expect(preview.characterPaths).toEqual(['characters/Hero.json']);
+  });
+
   it('rejects non-ZIP files', async () => {
     const file = new File(['not a zip'], 'backup.zip', { type: 'application/zip' });
     await expect(vaultRestoreService.loadPreview(file)).rejects.toThrow(/readable ZIP/i);

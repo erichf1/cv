@@ -74,6 +74,7 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
     onEvent,
     onChunk,
     onPrompt,
+    checkpoint,
     isAborted = () => false,
     maxTurns = DEFAULT_MAX_TURNS,
     maxActionsPerTurn = DEFAULT_MAX_ACTIONS_PER_TURN,
@@ -161,6 +162,7 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
 
     for (let index = 0; index < toRun.length; index += 1) {
       if (isAborted()) {
+        if (results.length) await checkpoint?.();
         return finish('abort');
       }
       const action = toRun[index];
@@ -208,6 +210,7 @@ export async function runLoop(options: RunLoopOptions): Promise<RunLoopResult> {
       return finish('complete');
     }
 
+    await checkpoint?.();
     messages.push({
       role: 'assistant',
       content: content || '',

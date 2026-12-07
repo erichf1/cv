@@ -4,15 +4,13 @@ import { characterSettingsService } from './CharacterSettingsService';
 import { FULL_BACKUP_KIND, FULL_BACKUP_VERSION, type FullBackupManifest } from './CharacterExportService';
 import { lorebookService, nameFromLorebookFile } from './LorebookService';
 import {
-  normalizeBackupData,
+  backupSuppliesFavorites,
+  commitSettingsBackup,
   parseSettingsBackup,
   type SettingsBackupFile,
 } from './SettingsBackupService';
-import { normalizeMacroHighlight, normalizeRoleplayHighlight } from '../db/characterTypes';
-import { isDefaultAgentSkills } from './agentSkills';
 import { characterDb } from '../db/CharacterDatabase';
-import { notifyFavoritesChanged, setFavoriteTags } from '../pages/ai-creation-studio/tags/tagData';
-import { getStoredApiKey, normalizeBaseUrl } from '../utils/aiBaseUrl';
+import { notifyFavoritesChanged, setFavoriteTags, type TaggedRef } from '../pages/ai-creation-studio/tags/tagData';
 
 export interface RestorePreview {
   mode: 'full' | 'legacy';
@@ -29,6 +27,18 @@ export interface RestorePreview {
 export interface LoadedRestore {
   zip: JSZip;
   preview: RestorePreview;
+  settingsRevision?: number;
+}
+
+type RestoreMetadata =
+  | { stage: 'settings'; path: 'settings.json'; backup: SettingsBackupFile; revision?: number }
+  | { stage: 'studioFavorites'; path: 'settings.json'; tags: TaggedRef[]; revision?: number }
+  | { stage: 'favorite'; path: string; characterId: string };
+
+class SettingsRestoreExpired extends Error {
+  constructor() {
+    super('Settings changed. Choose the backup again to confirm.');
+  }
 }
 
 export interface RestoreResult {
@@ -37,7 +47,8 @@ export interface RestoreResult {
   lorebooksImported: number;
   lorebooksFailed: number;
   settingsApplied: boolean;
-  errors: { path: string; error: string }[];
+  errors: { path: string; error: string; stage?: RestoreMetadata['stage'] }[];
+  pendingMetadata?: RestoreMetadata[];
 }
 
 export type RestoreProgress = (done: number, total: number) => void;
@@ -155,7 +166,8 @@ export class VaultRestoreService {
 
   async restore(loaded: LoadedRestore, onProgress?: RestoreProgress): Promise<RestoreResult> {
     const { zip, preview } = loaded;
-    const errors: { path: string; error: string }[] = [];
+    const errors: RestoreResult['errors'] = [];
+    const pendingMetadata: RestoreMetadata[] = [];
     let charactersImported = 0;
     let charactersFailed = 0;
     let lorebooksImported = 0;
@@ -179,7 +191,7 @@ export class VaultRestoreService {
         if (result.success) {
           charactersImported += 1;
           if (result.character && favorites.has(path)) {
-            await characterDb.setFavorite(result.character.id, true).catch(() => undefined);
+            pendingMetadata.push({ stage: 'favorite', path, characterId: result.character.id });
           }
         } else {
           charactersFailed += 1;
@@ -197,7 +209,7 @@ export class VaultRestoreService {
         const entry = zip.file(path);
         if (!entry) throw new Error('Entry is missing from the archive.');
         const data = JSON.parse(await entry.async('string'));
-        await lorebookService.importFromData(data, nameFromLorebookFile(basename(path)));
+        await lorebookService.importFromData(data, nameFromLorebookFile(basename(path)), 'backup');
         lorebooksImported += 1;
       } catch (err) {
         lorebooksFailed += 1;
@@ -206,82 +218,76 @@ export class VaultRestoreService {
       tick();
     }
 
-    let settingsApplied = false;
     if (preview.settings && !preview.settingsError) {
-      await this.applySettingsBackup(preview.settings);
-      settingsApplied = true;
+      pendingMetadata.push({ stage: 'settings', path: 'settings.json', backup: preview.settings, revision: loaded.settingsRevision });
     }
 
-    return {
+    return this.retryMetadata({
       charactersImported,
       charactersFailed,
       lorebooksImported,
       lorebooksFailed,
-      settingsApplied,
+      settingsApplied: false,
       errors,
-    };
+      pendingMetadata,
+    });
   }
 
-  async applySettingsBackup(backup: SettingsBackupFile): Promise<void> {
-    const data = normalizeBackupData(backup.settings);
-    const current = await characterSettingsService.getAISettings();
-    const sameBase = normalizeBaseUrl(current.baseUrl) === normalizeBaseUrl(data.ai.baseUrl);
+  async retryMetadata(result: RestoreResult): Promise<RestoreResult> {
+    const { pendingMetadata, ...completed } = result;
+    if (!pendingMetadata?.length) return completed;
+    const next: RestoreResult = { ...completed, errors: completed.errors.filter(error => !error.stage) };
+    const jobs = [...pendingMetadata];
+    for (const item of jobs) {
+      try {
+        if (item.stage === 'favorite') {
+          await characterDb.setFavorite(item.characterId, true);
+        } else if (item.stage === 'settings') {
+          const revision = item.revision === undefined
+            ? await this.applySettingsBackup(item.backup)
+            : await this.applySettingsBackup(item.backup, item.revision);
+          if (backupSuppliesFavorites(item.backup)) {
+            jobs.push({ stage: 'studioFavorites', path: item.path, tags: item.backup.settings.studioFavorites, revision });
+          } else {
+            next.settingsApplied = true;
+          }
+        } else {
+          await this.applyStudioFavorites(item);
+          next.settingsApplied = true;
+        }
+      } catch (error) {
+        next.errors.push({
+          path: item.path,
+          stage: item.stage,
+          error: error instanceof Error ? error.message : 'Restore failed.',
+        });
+        if (!(error instanceof SettingsRestoreExpired)) (next.pendingMetadata ??= []).push(item);
+      }
+    }
+    return next;
+  }
 
-    await characterSettingsService.saveAllAISettings(
-      {
-        ...data.ai,
-        ...(current.openCodeGoProxyUrl && { openCodeGoProxyUrl: current.openCodeGoProxyUrl }),
-        ...(current.zaiCodingPlanProxyUrl && { zaiCodingPlanProxyUrl: current.zaiCodingPlanProxyUrl }),
-        ...(!backup.includeKeys && {
-          apiKey: sameBase ? current.apiKey : getStoredApiKey(current.apiKeysByBaseUrl, data.ai.baseUrl),
-          apiKeysByBaseUrl: current.apiKeysByBaseUrl,
-        }),
-      },
-      data.sampler,
-      data.prompts,
-      data.promptModels,
-      data.agentModel,
-      data.toolbar,
-    );
+  async applySettingsBackup(backup: SettingsBackupFile, expectedRevision?: number): Promise<number | undefined> {
+    const result = await commitSettingsBackup(backup, expectedRevision);
+    if (!result.applied) throw new SettingsRestoreExpired();
+    return result.settings.aiResetRevision;
+  }
 
-    const currentSettings = await characterSettingsService.getSettings();
-    const spellcheck = data.ui.spellcheck ?? { enabled: true, language: 'en', ignoredWords: [], customWords: [] };
-    await characterSettingsService.saveSettings({
-      ...currentSettings,
-      ui: {
-        ...currentSettings.ui,
-        ...(data.ui.language !== undefined && { language: data.ui.language }),
-        showLuckyVortex: data.ui.showLuckyVortex ?? true,
-        markdownImageOpenLinks: data.ui.markdownImageOpenLinks ?? true,
-        defaultChatPanel: data.ui.defaultChatPanel ?? 'orion',
-        requireAgentReview: data.ui.requireAgentReview ?? false,
-        agentKeepEdits: data.ui.agentKeepEdits ?? false,
-        agentSkillsEnabled: data.ui.agentSkillsEnabled ?? true,
-        creatorNotesRemoteWarning: data.ui.creatorNotesRemoteWarning ?? true,
-        exportChecklist: data.ui.exportChecklist ?? true,
-        roleplayHighlight: normalizeRoleplayHighlight(data.ui.roleplayHighlight),
-        macroHighlight: normalizeMacroHighlight(data.ui.macroHighlight),
-        macroAutoConvert: data.ui.macroAutoConvert ?? true,
-      },
-      sectionOrder: data.sectionOrder,
-      hiddenSections: data.hiddenSections,
-      contextSectionIds: data.contextSectionIds,
-      studio: data.studio,
-      ...(data.agentSkills
-        ? { agentSkills: isDefaultAgentSkills(data.agentSkills) ? undefined : data.agentSkills }
-        : {}),
+  private async applyStudioFavorites({ tags, revision }: Extract<RestoreMetadata, { stage: 'studioFavorites' }>) {
+    if (typeof window === 'undefined') return;
+    const write = () => {
+      setFavoriteTags(tags, true);
+      notifyFavoritesChanged();
+    };
+    if (revision === undefined) {
+      write();
+      return;
+    }
+    await characterSettingsService.runSettingsTransaction(async () => {
+      const settings = await characterSettingsService.getSettings();
+      if ((settings.aiResetRevision ?? 0) !== revision) throw new SettingsRestoreExpired();
+      write();
     });
-
-    const storedSpell = await characterSettingsService.getSpellcheckSettings();
-    await characterSettingsService.saveSpellcheckSettings({
-      enabled: spellcheck.enabled,
-      language: spellcheck.language,
-      ignoredWords: [...new Set([...storedSpell.ignoredWords, ...spellcheck.ignoredWords])],
-      customWords: [...new Set([...storedSpell.customWords, ...spellcheck.customWords])],
-    });
-
-    setFavoriteTags(data.studioFavorites);
-    notifyFavoritesChanged();
   }
 }
 

@@ -7,6 +7,7 @@ import { LazyMarkdown } from '../../components/ai/components/LazyMarkdown';
 import { RegenerateButton } from '../../components/ai/components/RegenerateButton';
 import type { ChatMessage } from '../../components/ai/types';
 import { formatTime } from '../../components/ai/utils';
+import { REVIEW_ENTRIES_EXPIRED_NOTICE, REVIEW_ENTRIES_INVALID_NOTICE } from '../../db/chatRunTypes';
 import { FoldedText } from '../../components/ai/components/FoldedText';
 import { StatsInfoButton } from '../../components/ai/components/StatsInfoButton';
 import { TURN_LIMIT_NOTICE } from './notices';
@@ -152,7 +153,7 @@ function NoticeList({
                 : 'bg-danger-soft text-danger-soft-fg'
             }`}
           >
-            <span className="min-w-0 flex-1">{notice}</span>
+            <span className="min-w-0 flex-1">{notice === REVIEW_ENTRIES_EXPIRED_NOTICE || notice === REVIEW_ENTRIES_INVALID_NOTICE ? t(notice) : notice}</span>
             {turnLimit && onContinue ? (
               <button
                 type="button"

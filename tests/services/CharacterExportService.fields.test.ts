@@ -55,6 +55,31 @@ describe('CharacterExportService card field coverage', () => {
     expect(card.data.physical_description).toBe(PHYSICAL_DESCRIPTION);
   });
 
+  it('uses NFC filenames across JSON formats without changing the saved name', async () => {
+    const name = '한字 Cafe\u0301 👩‍🎨';
+    const character = makeCharacter({ name });
+    character.data.spec.name = name;
+    const results = await Promise.all([
+      service.exportAsJSON(character),
+      service.exportAsV2(character),
+      service.exportAsCharacterVault(character),
+    ]);
+    expect(results.map((result) => result.filename)).toEqual([
+      '한字 Café 👩‍🎨.json',
+      '한字 Café 👩‍🎨_v2.json',
+      '한字 Café 👩‍🎨.charactervault.json',
+    ]);
+    const [v3, v2, native] = await Promise.all(results.map(async (result) => JSON.parse(await result.blob!.text())));
+    expect([v3.data.name, v2.data.name, native.name, native.data.spec.name]).toEqual([name, name, name, name]);
+  });
+
+  it('keeps the native suffix inside the UTF-8 budget', async () => {
+    const name = '한'.repeat(100);
+    const result = await service.exportAsCharacterVault(makeCharacter({ name }));
+    expect(result.filename).toBe(`${'한'.repeat(73)}.charactervault.json`);
+    expect(Buffer.byteLength(result.filename!)).toBeLessThanOrEqual(240);
+  });
+
   it('writes lorebook entry options where SillyTavern reads them', async () => {
     const character = makeCharacter();
     character.data.characterBook = {

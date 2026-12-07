@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseToolTarget, renumberEntryEvents } from '../../../src/agent/ui/toolTarget';
+import { renumberEntryEvents } from '../../../src/services/chatHistoryMap';
+import { parseToolTarget } from '../../../src/agent/ui/toolTarget';
 import type { AgentToolEvent } from '../../../src/agent/ui/types';
 
 describe('parseToolTarget', () => {

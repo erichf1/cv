@@ -74,6 +74,19 @@ describe('AIChatView mentions', () => {
     type(composer, '@de');
     expect(screen.queryByRole('listbox')).toBeNull();
   });
+
+  it('keeps a Korean draft and its macro intact while Enter confirms an IME composition', () => {
+    const { composer, handleAsk } = renderView(OPTIONS);
+    const draft = '캐릭터의 다음 대사를 자연스럽게 이어 주세요. '.repeat(6) + '{{char}}';
+    type(composer, draft);
+    fireEvent.keyDown(composer, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(composer, { key: 'Enter', keyCode: 229 });
+    expect(handleAsk).not.toHaveBeenCalled();
+    expect(composer.value).toBe(draft);
+
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    expect(handleAsk).toHaveBeenCalledExactlyOnceWith(draft);
+  });
 });
 
 describe('AIChatView mention highlights', () => {

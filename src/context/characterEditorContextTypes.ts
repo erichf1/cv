@@ -4,14 +4,18 @@
  */
 
 import { createContext } from 'react';
+import type { EmbeddedBookReplacementDecision, EmbeddedDraftBase, EmbeddedDraftConflict } from '../services/LorebookAttachmentService';
 import type {
   Character,
+  CharacterBook,
   CharacterSection,
   CharacterSnapshot,
   SnapshotMetadata,
   SnapshotDiffEntry,
   CustomContextMeta,
   AgentSkill,
+  LorebookAttachmentIdentity,
+  UpdateCharacterInput,
 } from '../db/characterTypes';
 import type {
   SamplerSettings,
@@ -130,11 +134,22 @@ export interface CharacterEditorContextValue {
   /** Set the active section */
   setActiveSection: (section: CharacterSection) => void;
   /** Update the current character */
-  updateCharacter: (input: Partial<Character>) => Promise<Character>;
+  updateCharacter: (input: UpdateCharacterInput, draft?: EmbeddedDraftBase, extensionsText?: string) => Promise<Character>;
+  lorebookAttachment: LorebookAttachmentIdentity | null | undefined;
+  embeddedDraftConflict?: EmbeddedDraftConflict;
+  hasFailedSave: boolean;
+  specDraftValue?: string | string[];
+  hasFailedLinkedSync: boolean;
+  retryLinkedBookSync: () => Promise<void>;
+  discardedExtensionsRevision: number;
+  extensionsDraftText?: string;
+  recoverCharacterSave: (retry: boolean) => Promise<void>;
+  resolveEmbeddedDraft: (choice: 'saved' | 'draft') => Promise<void>;
   /** Update a specific spec field */
   updateSpecField: (field: keyof Character['data']['spec'], value: string | string[]) => Promise<Character>;
   /** Commit queued debounced character/spec saves and return the latest card */
   flushPendingSaves: () => Promise<Character | null>;
+  replaceEmbeddedLorebook: (decision: EmbeddedBookReplacementDecision, book: CharacterBook) => Promise<void>;
   /** Greeting index last shown for a character while the workspace is open; 0 when none. */
   getLastGreetingIndex: (characterId: string) => number;
   rememberGreetingIndex: (characterId: string, index: number) => void;

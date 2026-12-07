@@ -6,6 +6,7 @@ import { SkillsTab } from '../../../src/components/settings/tabs/SkillsTab';
 import { createDefaultDraft } from '../../../src/components/settings/hooks/useSettingsDraft';
 import type { AddToast, SettingsDraft } from '../../../src/components/settings/types';
 import { DEFAULT_AGENT_SKILLS } from '../../../src/db/characterTypes';
+import { createLocale, LocaleContext } from '../../../src/i18n/localeContext';
 import * as skillTransfer from '../../../src/services/agentSkillTransfer';
 
 const drafts: SettingsDraft[] = [];
@@ -54,6 +55,7 @@ describe('SkillsTab', () => {
     fireEvent.click(toggle);
     const back = latest().agentSkills.find((skill) => skill.name === 'Cut AI Slop');
     expect(back).toEqual(DEFAULT_AGENT_SKILLS.find((skill) => skill.name === 'Cut AI Slop'));
+    expect(latest().agentSkillsExplicit).toBe(true);
   });
 
   it('switches all skills off and on from the top, keeping each skill as it was', () => {
@@ -124,7 +126,7 @@ describe('SkillsTab', () => {
     render(<Harness />);
     open('Cut AI Slop');
     fireEvent.click(screen.getByRole('button', { name: /Delete/ }));
-    expect(latest().agentSkills).toHaveLength(3);
+    expect(latest().agentSkills).toHaveLength(DEFAULT_AGENT_SKILLS.length);
 
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
     expect(latest().agentSkills.map((skill) => skill.name)).not.toContain('Cut AI Slop');
@@ -136,7 +138,47 @@ describe('SkillsTab', () => {
   it('shows an empty state with no skills', () => {
     render(<Harness initial={(draft) => ({ ...draft, agentSkills: [] })} />);
     expect(screen.getByText(/No skills\./)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add back 3 default skills' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `Add back ${DEFAULT_AGENT_SKILLS.length} default skills` })).toBeTruthy();
+  });
+
+  it('keeps the list explicit when adding back every new skill produces the shipped list', () => {
+    render(<Harness initial={(draft) => ({ ...draft, agentSkills: DEFAULT_AGENT_SKILLS.slice(0, 3), agentSkillsExplicit: true })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add back 5 default skills' }));
+    expect(latest().agentSkills).toEqual(DEFAULT_AGENT_SKILLS);
+    expect(latest().agentSkillsExplicit).toBe(true);
+  });
+
+  it('restores new defaults on request and skips name and ID conflicts without editing saved rows', () => {
+    const edited = { ...DEFAULT_AGENT_SKILLS[0], enabled: false, content: 'Existing instructions.' };
+    const nameConflict = { id: 'custom-blueprint', name: ' card BLUEPRINT ', content: 'Custom.', description: '' };
+    const idConflict = { id: 'default-portrait-prompt', name: 'My portrait', content: 'Custom.', description: '' };
+    const saved = [edited, DEFAULT_AGENT_SKILLS[1], DEFAULT_AGENT_SKILLS[2], nameConflict, idConflict];
+    render(<Harness initial={(draft) => ({ ...draft, agentSkills: saved })} />);
+
+    expect(latest().agentSkills).toEqual(saved);
+    fireEvent.click(screen.getByRole('button', { name: 'Add back 3 default skills' }));
+    expect(latest().agentSkills.slice(0, saved.length)).toEqual(saved);
+    expect(latest().agentSkills.slice(saved.length).map((skill) => skill.name)).toEqual([
+      'Dialogue Examples', 'Card Playtest', 'Lorebook Consolidation',
+    ]);
+    expect(screen.queryByRole('button', { name: /Add back/ })).toBeNull();
+  });
+
+  it('shows Korean built-in labels and usage hints while keeping stored text canonical', () => {
+    const locale = createLocale('ko');
+    const custom = { id: 'custom', name: 'My guidance', description: 'Use my wording.', content: 'Original.' };
+    render(
+      <LocaleContext.Provider value={locale}>
+        <Harness initial={(draft) => ({ ...draft, agentSkills: [...draft.agentSkills, custom] })} />
+      </LocaleContext.Provider>,
+    );
+
+    expect(screen.getByText('초상화 프롬프트')).toBeTruthy();
+    expect(screen.getByText('캐릭터의 외모나 첫 장면을 바탕으로 이미지 제작용 설명을 작성할 때 사용합니다.')).toBeTruthy();
+    expect(screen.getByText('Use my wording.')).toBeTruthy();
+    open('초상화 프롬프트');
+    expect((screen.getByLabelText(locale.t('Skill name')) as HTMLInputElement).value).toBe('Portrait Prompt');
+    expect(latest().agentSkills.at(-1)).toEqual(custom);
   });
 
   it('opens the agent tools glossary on demand', () => {
@@ -183,7 +225,7 @@ describe('SkillsTab', () => {
         content: DEFAULT_AGENT_SKILLS[0].content,
       },
     ]);
-    expect(filename).toBe('charactervault-skill-greeting-writer.json');
+    expect(filename).toBe('charactervault-skill-Greeting Writer.json');
     expect(addToast).toHaveBeenCalledWith('success', 'Exported "Greeting Writer".');
   });
 
@@ -197,7 +239,7 @@ describe('SkillsTab', () => {
     const [file, filename] = downloadSpy.mock.calls[0];
     expect(file.skills).toHaveLength(DEFAULT_AGENT_SKILLS.length);
     expect(filename).toMatch(/^charactervault-skills-\d{4}-\d{2}-\d{2}\.json$/);
-    expect(addToast).toHaveBeenCalledWith('success', 'Exported 3 skills.');
+    expect(addToast).toHaveBeenCalledWith('success', `Exported ${DEFAULT_AGENT_SKILLS.length} skills.`);
 
     cleanup();
     render(<Harness initial={(draft) => ({ ...draft, agentSkills: [] })} />);
@@ -227,7 +269,7 @@ describe('SkillsTab', () => {
     expect((screen.getByRole('button', { name: 'Export (0)' }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
-    expect(screen.getByText('4 selected')).toBeTruthy();
+    expect(screen.getByText(`${DEFAULT_AGENT_SKILLS.length + 1} selected`)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
     expect(screen.getByText('1 selected')).toBeTruthy();

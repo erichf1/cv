@@ -389,6 +389,13 @@ body,
   bottom: env(safe-area-inset-bottom, 0px);
 }
 
+@media (max-width: 639px) and (max-height: 500px) {
+  [data-character-workspace]:has(:is(textarea, input[type="text"], [contenteditable="true"]):focus)
+    > [data-workspace-chrome]:not(:focus-within) {
+    display: none;
+  }
+}
+
 /* ============================================================================
    FOCUS MANAGEMENT STYLES
    ============================================================================ */

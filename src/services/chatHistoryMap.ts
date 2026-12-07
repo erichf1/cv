@@ -1,5 +1,5 @@
 import type { ChatMessage } from '../components/ai/types';
-import type { AgentToolEvent } from '../agent/ui/types';
+import type { AgentToolEvent } from '../agent';
 import type {
   ChatOwnerType,
   ChatPanel,
@@ -114,4 +114,25 @@ export function chatMessageToStored(
   }
   if (extras?.error) row.error = extras.error;
   return row;
+}
+
+/** Points a run's entry rows (text, link, and call id) at the ids its added entries were saved under. */
+export function renumberEntryEvents<T extends StoredChatToolEvent>(
+  events: T[],
+  renumbered: ReadonlyMap<number, number>,
+): T[] {
+  let changed = false;
+  const next = events.map((event) => {
+    if (event.target?.type !== 'entry') return event;
+    const from = event.target.id;
+    const id = renumbered.get(from);
+    if (id == null) return event;
+    changed = true;
+    const call = event.call?.headers.id === String(from)
+      ? { ...event.call, headers: { ...event.call.headers, id: String(id) } }
+      : event.call;
+    const message = event.message.replace(/^(ok )?#\d+/, (_match, ok = '') => `${ok}#${id}`);
+    return { ...event, message, target: { type: 'entry' as const, id }, call };
+  });
+  return changed ? next : events;
 }

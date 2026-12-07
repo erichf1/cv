@@ -216,9 +216,9 @@ If you Stop while it is still thinking, Send is available again so you can retry
 
 ### Leaving mid-run {#leaving-mid-run}
 
-A run only writes when it finishes, and a waiting review only writes when you apply it. So refreshing or closing the tab while a run is going, or while a review is waiting, makes the browser ask first. That also happens with the tab in the background. With the Agent idle, the page leaves without asking.
+A run keeps working when you close the chat panel or return to the library. Refreshing or closing the tab during active work can prompt you to stay. If you leave, the interrupted request can be retried from the chat.
 
-If you leave anyway (refresh mid-run, refresh with a review waiting, or go back to the library with a review waiting), those edits are lost. When you reopen the chat, that run says **Interrupted by leaving or refreshing the page**. Its write lines show struck through as **Not saved**, and the Agent is told nothing from that run landed. Ask again to redo the work.
+A review waiting for approval is saved with the run. You can return to it after reopening the chat or reloading the app. The proposed changes are applied when you choose **Apply**.
 
 ## Context meter
 

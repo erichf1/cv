@@ -32,6 +32,7 @@ export interface VaultModalsProps {
   onRestoreConfirm: () => void;
   onRestoreCancel: () => void;
   onRestoreDismiss: () => void;
+  onRestoreRetry: () => void;
   createPlaceholder?: string;
 }
 
@@ -60,6 +61,7 @@ export function VaultModals({
   onRestoreConfirm,
   onRestoreCancel,
   onRestoreDismiss,
+  onRestoreRetry,
   createPlaceholder = 'Character name...',
 }: VaultModalsProps): React.ReactElement {
   const { t } = useLocale();
@@ -351,8 +353,10 @@ export function VaultModals({
                   )}
                 </ul>
                 {restoreResult.errors.slice(0, 5).map((entry) => (
-                  <p key={entry.path} className="text-xs text-danger mb-1">
-                    {entry.path}: {entry.error}
+                  <p key={`${entry.stage ?? 'import'}:${entry.path}`} className="text-xs text-danger mb-1">
+                    {entry.stage === 'favorite' && <>{t('Could not restore favorite')} · </>}
+                    {entry.stage === 'studioFavorites' && <>{t('Could not restore Studio favorite tags')} · </>}
+                    {entry.path} · {entry.error}
                   </p>
                 ))}
                 {restoreResult.errors.length > 5 && (
@@ -361,10 +365,21 @@ export function VaultModals({
                   </p>
                 )}
                 <div className="flex gap-3 justify-end mt-4">
+                  {!!restoreResult.pendingMetadata?.length && (
+                    <button
+                      type="button"
+                      onClick={onRestoreRetry}
+                      disabled={isRestoring}
+                      className="px-4 py-2.5 sm:py-2 text-sm font-medium border border-border hover:bg-hover rounded-lg disabled:opacity-50"
+                    >
+                      {t('Retry remaining changes')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onRestoreDismiss}
-                    className="px-4 py-2.5 sm:py-2 text-sm font-medium bg-accent text-accent-fg hover:opacity-90 rounded-lg transition-opacity touch-manipulation"
+                    disabled={isRestoring}
+                    className="px-4 py-2.5 sm:py-2 text-sm font-medium bg-accent text-accent-fg hover:opacity-90 rounded-lg transition-opacity touch-manipulation disabled:opacity-50"
                   >
                     {t('Done')}
                   </button>

@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { Bot, MessageSquare } from 'lucide-react';
 import { useLocale } from '../../i18n';
 
@@ -12,9 +13,11 @@ const MODES: Array<{ id: ChatMode; label: string; hint: string; Icon: typeof Bot
 export function ChatModeSwitch({
   mode,
   onChange,
+  activeButtonRef,
 }: {
   mode: ChatMode;
   onChange: (mode: ChatMode) => void;
+  activeButtonRef?: Ref<HTMLButtonElement>;
 }): React.ReactElement {
   const { t } = useLocale();
   return (
@@ -28,6 +31,7 @@ export function ChatModeSwitch({
         return (
           <button
             key={id}
+            ref={active ? activeButtonRef : undefined}
             type="button"
             onClick={() => {
               if (!active) onChange(id);

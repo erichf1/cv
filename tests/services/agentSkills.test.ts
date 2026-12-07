@@ -3,7 +3,6 @@ import { DEFAULT_AGENT_SKILLS } from '../../src/db/characterTypes';
 import {
   activeAgentSkills,
   cloneDefaultAgentSkills,
-  isDefaultAgentSkills,
   isEditedDefaultSkill,
   normalizeAgentSkills,
   resolveAgentSkills,
@@ -23,20 +22,29 @@ describe('agent skills settings', () => {
     expect(resolveAgentSkills([])).toEqual([]);
   });
 
-  it('recognizes an unedited default list', () => {
-    const skills = cloneDefaultAgentSkills();
-    expect(isDefaultAgentSkills(skills)).toBe(true);
-    skills[0] = { ...skills[0], content: `${skills[0].content}\nMore.` };
-    expect(isDefaultAgentSkills(skills)).toBe(false);
-    expect(isDefaultAgentSkills(cloneDefaultAgentSkills().slice(1))).toBe(false);
-  });
-
   it('every default skill is usable and uniquely named', () => {
     expect(validateAgentSkills(DEFAULT_AGENT_SKILLS)).toBeNull();
     for (const skill of DEFAULT_AGENT_SKILLS) {
       expect(skill.name.trim()).not.toBe('');
       expect(skill.description.trim()).not.toBe('');
       expect(skill.content.trim()).not.toBe('');
+    }
+  });
+
+  it('adds the five built-ins to profiles with no list and preserves explicit pre-upgrade lists', () => {
+    const previousDefaults = DEFAULT_AGENT_SKILLS.slice(0, 3);
+    const edited = [{ ...previousDefaults[0], content: 'Custom instructions.', enabled: false }, previousDefaults[2]];
+
+    expect(resolveAgentSkills(undefined).slice(3).map(({ id, name }) => [id, name])).toEqual([
+      ['default-card-blueprint', 'Card Blueprint'],
+      ['default-dialogue-examples', 'Dialogue Examples'],
+      ['default-card-playtest', 'Card Playtest'],
+      ['default-lorebook-consolidation', 'Lorebook Consolidation'],
+      ['default-portrait-prompt', 'Portrait Prompt'],
+    ]);
+    for (const saved of [previousDefaults, edited, []]) {
+      expect(resolveAgentSkills(saved)).toEqual(saved);
+      expect(storableAgentSkills(saved)).toEqual(saved);
     }
   });
 
@@ -71,6 +79,11 @@ describe('agent skills in settings backups', () => {
   it('exports the defaults when none are stored', () => {
     const file = buildSettingsBackup(saved, false);
     expect(file.settings.agentSkills).toEqual(DEFAULT_AGENT_SKILLS);
+    expect(file.settings.agentSkillsImplicit).toBe(true);
+    const draft = { ...createDefaultDraft(), agentSkillsExplicit: true, agentSkills: [] };
+    const restored = applyBackupToDraft(draft, parseSettingsBackup(JSON.parse(JSON.stringify(file))));
+    expect(restored.agentSkills).toEqual(DEFAULT_AGENT_SKILLS);
+    expect(restored.agentSkillsExplicit).toBe(false);
   });
 
   it('round-trips custom skills into the draft', () => {
@@ -81,21 +94,26 @@ describe('agent skills in settings backups', () => {
     expect(applyBackupToDraft(createDefaultDraft(), file).agentSkills).toEqual(custom);
   });
 
+  it('round-trips an edited and disabled built-in or an intentionally empty list', () => {
+    const portrait = DEFAULT_AGENT_SKILLS.find((skill) => skill.id === 'default-portrait-prompt')!;
+    for (const agentSkills of [[{ ...portrait, enabled: false, content: 'Keep the original crop.' }], []]) {
+      const file = parseSettingsBackup(JSON.parse(JSON.stringify(buildSettingsBackup({ ...saved, agentSkills }, false))));
+      const restored = applyBackupToDraft(createDefaultDraft(), file).agentSkills;
+      expect(restored).toEqual(agentSkills);
+      expect(storableAgentSkills(restored)).toEqual(agentSkills);
+    }
+  });
+
   it('keeps the current skills when a backup predates skills', () => {
     const file = buildSettingsBackup(saved, false);
     delete file.settings.agentSkills;
+    delete file.settings.agentSkillsImplicit;
     const draft = { ...createDefaultDraft(), agentSkills: [{ id: 'y', name: 'Keep', description: '', content: 'k' }] };
     expect(applyBackupToDraft(draft, parseSettingsBackup(file)).agentSkills).toEqual(draft.agentSkills);
   });
 });
 
 describe('agent skill on/off and defaults', () => {
-  it('stores a turned-off default list, since it is no longer the defaults', () => {
-    const skills = cloneDefaultAgentSkills();
-    skills[2] = { ...skills[2], enabled: false };
-    expect(isDefaultAgentSkills(skills)).toBe(false);
-  });
-
   it('keeps only enabled: false when normalizing', () => {
     const [off, on, junk] =
       normalizeAgentSkills([
@@ -144,8 +162,8 @@ describe('activeAgentSkills', () => {
 });
 
 describe('storableAgentSkills', () => {
-  it('stores nothing for the defaults and drops skills left completely blank', () => {
-    expect(storableAgentSkills(cloneDefaultAgentSkills())).toBeUndefined();
+  it('preserves a list equal to the defaults and drops skills left completely blank', () => {
+    expect(storableAgentSkills(cloneDefaultAgentSkills())).toEqual(DEFAULT_AGENT_SKILLS);
     const blank = { id: 'b', name: ' ', description: '', content: '' };
     const named = { id: 'n', name: 'Tone', description: '', content: '' };
     expect(storableAgentSkills([blank, ...cloneDefaultAgentSkills()])).toEqual(DEFAULT_AGENT_SKILLS);

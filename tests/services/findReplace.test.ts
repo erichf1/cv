@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterBook, CharacterSpec, LorebookEntry } from '../../src/db/characterTypes';
+import { editorText } from '../../src/editor/externalSync';
 import {
   applyFindReplace,
   collectFindTargets,
   findInCard,
+  invertBodyChanges,
   MAX_FIND_MATCHES,
   preserveCase,
   sameFindReplaceCard,
@@ -198,6 +200,22 @@ describe('applyFindReplace', () => {
     if (!applied.ok) throw new Error(applied.error);
     expect(applied.spec?.description).toBe('Mira is a paralegal. KISUKI hates mornings.');
     expect(applied.count).toBe(found.total - 1);
+  });
+
+  it('reports and inverts the exact replacement ranges in a body with CRLF line endings', () => {
+    const row = entry({ content: 'alpha\r\nalpha\r\nomega' });
+    const c = { book: book([row]) };
+    const { groups } = find(c, 'alpha\r\n', '');
+    const applied = applyFindReplace(c, groups, new Set([groups[0].matches[0].id]));
+    if (!applied.ok) throw new Error(applied.error);
+
+    const ranges: number[][] = [];
+    const changes = applied.bodyChanges.get(row.id)!;
+    changes.iterChangedRanges((from, to) => ranges.push([from, to]));
+    expect(ranges).toEqual([[6, 12]]);
+    expect(applied.book?.entries[0].content).toBe('alpha\r\nomega');
+    const inverse = invertBodyChanges(c.book, applied.bodyChanges).get(row.id)!;
+    expect(inverse.apply(editorText('alpha\nomega')).toString()).toBe('alpha\nalpha\nomega');
   });
 
   it('refuses to empty the name, first message or a greeting', () => {

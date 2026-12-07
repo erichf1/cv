@@ -12,6 +12,15 @@ import {
 import type { LorebookEntry } from '../../src/db/characterTypes';
 
 describe('LorebookConverter', () => {
+  it.each([
+    { entries: {} },
+    { entries: {}, originalData: { name: 'Book', description: '', entries: [], extensions: [] } },
+    { entries: {}, originalData: { name: 'Book', description: '', entries: [{ id: 1 }], extensions: {} } },
+    { entries: {}, originalData: { name: 'Book', description: '', entries: [], extensions: {}, scan_depth: 'bad' } },
+  ])('rejects an empty entry map without valid exported metadata (%j)', data => {
+    expect(importLorebook(data)).toBeNull();
+  });
+
   it('maps ST at-depth position and role into curated fields', () => {
     const entry = convertSTEntry({
       uid: 1,
@@ -189,6 +198,7 @@ describe('LorebookConverter', () => {
       id,
       keys: [],
       content,
+      name: `Name ${content}`,
       extensions: {},
       enabled: true,
     });
@@ -206,6 +216,13 @@ describe('LorebookConverter', () => {
     expect(exported.entries['2'].content).toBe('b');
     expect(exported.entries['3'].content).toBe('c');
     expect(exported.entries['0'].content).toBe('d');
+    exported.entries['2'].comment = 'Edited comment';
+    exported.entries['2'].content = 'Edited body';
+    const imported = importLorebook(exported);
+    expect(imported?.entries.map(({ id, name }) => [id, name])).toEqual([
+      [1, 'Name a'], [2, 'Name b'], [3, 'Name c'], [0, 'Name d'],
+    ]);
+    expect(imported?.entries[1]).toMatchObject({ content: 'Edited body', comment: 'Edited comment' });
   });
 
   it('imports book-level scan settings from ST originalData', () => {

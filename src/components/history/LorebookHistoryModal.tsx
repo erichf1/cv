@@ -10,6 +10,7 @@ import type {
   VaultLorebook,
 } from '../../db/characterTypes';
 import { useLorebookContext } from '../../context';
+import { captureVaultRevision, EmbeddedBookDecisionExpired, validateVaultSource, type VaultBookRevision } from '../../services/LorebookAttachmentService';
 import { lorebookSnapshotService } from '../../services/LorebookSnapshotService';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useLocale } from '../../i18n';
@@ -33,24 +34,23 @@ function formatWhen(iso: string): string {
 export function LorebookHistoryModal({
   lorebookId,
   onClose,
-  onFlushPending,
+  withPreparedVault,
   onToast,
 }: {
   lorebookId: string;
   onClose: () => void;
-  onFlushPending: () => Promise<VaultLorebook | null>;
+  withPreparedVault: <T>(operation: (book: VaultLorebook) => T | Promise<T>) => Promise<{ value: T } | undefined>;
   onToast: (type: 'success' | 'info' | 'error', title: string, message: string) => void;
 }): React.ReactElement {
   const { t } = useLocale();
-  const { refreshLorebooks, openLorebook } = useLorebookContext();
+  const { refreshLorebooks } = useLorebookContext();
   const [items, setItems] = useState<LorebookSnapshotMetadata[]>([]);
   const [selected, setSelected] = useState<LorebookSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<
-    | { kind: 'restore' }
+    | { kind: 'restore' | 'baseline'; snapshot: LorebookSnapshot; vault: VaultBookRevision }
     | { kind: 'delete'; id: string }
-    | { kind: 'baseline' }
     | null
   >(null);
 
@@ -90,27 +90,47 @@ export function LorebookHistoryModal({
     setSelected(snap ?? null);
   };
 
-  const handleRestore = async () => {
-    if (!selected) return;
-    setPendingConfirm({ kind: 'restore' });
+  const captureHistoryAction = async (kind: 'restore' | 'baseline') => {
+    if (!selected || (kind === 'baseline' && selected.source !== 'open')) return;
+    setBusy(true);
+    try {
+      const prepared = await withPreparedVault(captureVaultRevision);
+      if (prepared) setPendingConfirm({ kind, snapshot: selected, vault: prepared.value });
+    } catch (error) {
+      onToast('error', t('Could not read lorebook'), error instanceof Error ? t(error.message) : t('Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runHistoryAction = async <T,>(decision: { snapshot: LorebookSnapshot; vault: VaultBookRevision },
+    operation: (live: VaultLorebook) => Promise<T>,
+  ) => {
+    setPendingConfirm(null);
+    return withPreparedVault(async live => {
+      await validateVaultSource(decision.vault, live, true);
+      const latest = await lorebookSnapshotService.getById(decision.snapshot.id);
+      if (!latest || latest.lorebookId !== live.id || latest.payloadHash !== decision.snapshot.payloadHash) {
+        throw new EmbeddedBookDecisionExpired('The selected revision changed. Choose it again.');
+      }
+      return operation(live);
+    });
   };
 
   const handleConfirmRestore = async () => {
-    if (!selected) {
-      setPendingConfirm(null);
-      return;
-    }
-    setPendingConfirm(null);
+    if (pendingConfirm?.kind !== 'restore') return;
     setBusy(true);
     try {
-      await lorebookSnapshotService.restore(selected.id);
-      await openLorebook(lorebookId);
+      const result = await runHistoryAction(pendingConfirm, () => lorebookSnapshotService.restore(pendingConfirm.snapshot.id));
+      if (!result) return;
       await refreshLorebooks();
       await reload({ silent: true });
       setSelected(null);
-      onToast('success', t('Lorebook restored'), t('The lorebook was restored from the selected revision.'));
-    } catch {
-      onToast('error', t('Restore failed'), t('The lorebook could not be restored from this revision.'));
+      onToast('success', t('Lorebook restored'), result.value.conflicts.length
+        ? t('One or more linked characters have different embedded lorebooks. Their edits were preserved.')
+        : t('The lorebook was restored from the selected revision.'));
+    } catch (error) {
+      onToast('error', t('Restore failed'), error instanceof Error ? t(error.message) : t('The lorebook could not be restored from this revision.'));
     } finally {
       setBusy(false);
     }
@@ -139,39 +159,23 @@ export function LorebookHistoryModal({
     }
   };
 
-  const handleUpdateBaseline = async () => {
-    if (!selected || selected.source !== 'open') return;
-    setPendingConfirm({ kind: 'baseline' });
-  };
-
   const handleConfirmUpdateBaseline = async () => {
-    if (!selected || selected.source !== 'open') {
-      setPendingConfirm(null);
-      return;
-    }
-    setPendingConfirm(null);
+    if (pendingConfirm?.kind !== 'baseline') return;
     setBusy(true);
     try {
-      const book = await onFlushPending();
-      if (!book) {
-        onToast('error', t('Update failed'), t('The current lorebook could not be read.'));
-        return;
-      }
-      const result = await lorebookSnapshotService.overwriteBaseline(book, selected.id);
-      if (result === 'updated') {
-        onToast(
-          'success',
-          t('Baseline updated'),
-          t('The opened baseline was overwritten with the current lorebook.'),
-        );
+      const result = await runHistoryAction(pendingConfirm, book =>
+        lorebookSnapshotService.overwriteBaseline(book, pendingConfirm.snapshot.id));
+      if (!result) return;
+      if (result.value === 'updated') {
+        onToast('success', t('Baseline updated'), t('The opened baseline was overwritten with the current lorebook.'));
         await reload({ silent: true });
-        const snap = await lorebookSnapshotService.getById(selected.id);
+        const snap = await lorebookSnapshotService.getById(pendingConfirm.snapshot.id);
         setSelected(snap ?? null);
       } else {
         onToast('info', t('No new revision'), t('No changes were detected since the opened baseline.'));
       }
-    } catch {
-      onToast('error', t('Update failed'), t('The opened baseline could not be overwritten.'));
+    } catch (error) {
+      onToast('error', t('Update failed'), error instanceof Error ? t(error.message) : t('The opened baseline could not be overwritten.'));
     } finally {
       setBusy(false);
     }
@@ -180,20 +184,16 @@ export function LorebookHistoryModal({
   const handleManualSnapshot = async () => {
     setBusy(true);
     try {
-      const book = await onFlushPending();
-      if (!book) {
-        onToast('error', t('Save failed'), t('The current lorebook could not be read.'));
-        return;
-      }
-      const snapshot = await lorebookSnapshotService.createFromLorebook(book, 'manual');
-      if (snapshot) {
+      const prepared = await withPreparedVault(book => lorebookSnapshotService.createFromLorebook(book, 'manual'));
+      if (!prepared) return;
+      if (prepared.value) {
         onToast('success', t('Revision saved'), t('A new manual revision was added to local history.'));
         await reload({ silent: true });
       } else {
         onToast('info', t('No new revision'), t('No changes were detected since the latest revision.'));
       }
-    } catch {
-      onToast('error', t('Save failed'), t('A manual revision could not be saved.'));
+    } catch (error) {
+      onToast('error', t('Save failed'), error instanceof Error ? t(error.message) : t('A manual revision could not be saved.'));
     } finally {
       setBusy(false);
     }
@@ -309,7 +309,7 @@ export function LorebookHistoryModal({
                   {selected.source === 'open' && (
                     <button
                       type="button"
-                      onClick={() => void handleUpdateBaseline()}
+                      onClick={() => void captureHistoryAction('baseline')}
                       disabled={busy}
                       className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm font-medium text-warning-soft-fg transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
@@ -319,7 +319,7 @@ export function LorebookHistoryModal({
                   )}
                   <button
                     type="button"
-                    onClick={() => void handleRestore()}
+                    onClick={() => void captureHistoryAction('restore')}
                     disabled={busy}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-3 py-2.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
                   >

@@ -1,3 +1,4 @@
+import { REVIEW_ENTRIES_EXPIRED_TOOL, REVIEW_NOTE_TOOL, RUN_INTERRUPTED_TOOL } from '../../db/chatRunTypes';
 import { DEFAULT_MAX_TURNS } from '../core/runLoop';
 import type { ActionResult, ParsedAction } from '../core/types';
 import { stripFences } from '../core/stripFences';
@@ -28,11 +29,7 @@ export const LOREBOOK_WRITE_TOOLS = new Set([
   'update_book_settings',
 ]);
 
-/** Stored on a run's last message after review; sent to the model, never shown. */
-export const REVIEW_NOTE_TOOL = 'review_outcome';
-
-/** Stored on a run's last message when the page was left or refreshed before its writes were saved. */
-export const RUN_INTERRUPTED_TOOL = 'run_interrupted';
+export { REVIEW_NOTE_TOOL, RUN_INTERRUPTED_TOOL };
 export const RUN_INTERRUPTED_NOTE =
   'this run was interrupted by leaving or refreshing the page; none of its edits were saved.';
 
@@ -105,7 +102,7 @@ function toolRows(
       if (withLookups) visible.push(event);
       continue;
     }
-    if (event.toolName === REVIEW_NOTE_TOOL || event.toolName === RUN_INTERRUPTED_TOOL) continue;
+    if (event.toolName === REVIEW_NOTE_TOOL || event.toolName === RUN_INTERRUPTED_TOOL || event.toolName === REVIEW_ENTRIES_EXPIRED_TOOL) continue;
 
     const id = writeEntryId(event, writeTools);
     if (id && addIndexById.has(id)) {
@@ -190,7 +187,7 @@ export function silentTurnBlocks(
 export function messageNotices(runError: string | undefined, events: AgentToolEvent[] = []): string[] {
   const notices = runError ? [runError] : [];
   for (const event of events) {
-    if (event.toolName === RUN_INTERRUPTED_TOOL) notices.push(event.message);
+    if (event.toolName === RUN_INTERRUPTED_TOOL || event.toolName === REVIEW_ENTRIES_EXPIRED_TOOL) notices.push(event.message);
   }
   return notices;
 }

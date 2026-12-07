@@ -27,6 +27,7 @@ export type LorebookDepthRole = 0 | 1 | 2;
 
 export interface LorebookEntry {
   id: number;
+  entryIdentity?: string;
   keys: string[];
   content: string;
   extensions: Record<string, unknown>;
@@ -70,6 +71,14 @@ export interface CharacterBook {
   entries: LorebookEntry[];
 }
 
+export interface LorebookEntryIdentityRemap {
+  id: number;
+  from: string | undefined;
+  to: string | null; // A null target reserves a retired alias after its row is replaced.
+}
+
+export type LorebookBodyRevisions = Readonly<Record<number, string>>;
+
 /** Standalone vault lorebook (not embedded in a character card). */
 export interface VaultLorebook {
   id: UUID;
@@ -80,12 +89,17 @@ export interface VaultLorebook {
   version: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  /** Retains the embeddable revision across vault label-only writes. */
+  bookUpdatedAt?: Timestamp;
   lastOpenedAt?: Timestamp;
+  entryIdentityRemaps?: LorebookEntryIdentityRemap[];
+  lorebookBodyRevisions?: LorebookBodyRevisions;
 }
 
 /** Lightweight row for the lorebook vault grid. */
 export interface LorebookListItem {
   id: UUID;
+  createdAt?: Timestamp;
   name: string;
   description?: string;
   tags: string[];
@@ -149,6 +163,42 @@ export interface CharacterLorebookAttachments {
   characterId: UUID;
   lorebookIds: UUID[];
   updatedAt: Timestamp;
+  attachmentId?: UUID;
+  pendingEmbeddedSync?: {
+    attachment: LorebookAttachmentIdentity;
+    revision: Pick<Character, 'createdAt' | 'embeddedBookRevision'>;
+    vaultBase?: Pick<VaultLorebook, 'createdAt' | 'updatedAt'> & { contentFingerprint: string };
+    entryIdentityRemaps?: LorebookEntryIdentityRemap[];
+  };
+  pendingVaultSync?: {
+    attachment: LorebookAttachmentIdentity;
+    source: Pick<VaultLorebook, 'createdAt' | 'updatedAt'> & { contentFingerprint: string };
+    destination: Pick<Character, 'createdAt' | 'embeddedBookRevision'> & { contentFingerprint?: string };
+  };
+  synchronization?: {
+    lorebookId: UUID;
+    baseline?: Pick<Character, 'createdAt' | 'embeddedBookRevision'> & { contentFingerprint?: string };
+    conflict?: boolean;
+    rowIdentityCopy?: Pick<CharacterLorebookAttachments, 'attachmentId' | 'updatedAt'> & {
+      cardCreatedAt: Timestamp;
+      vaultCreatedAt: Timestamp;
+      cardBookRevision?: number;
+      vaultBookUpdatedAt?: Timestamp;
+      rows: [id: number, identity: string | null][];
+    };
+  };
+}
+
+export type LorebookAttachmentIdentity = Pick<CharacterLorebookAttachments, 'attachmentId' | 'updatedAt'> & { lorebookId: UUID };
+
+export function lorebookAttachmentIdentity(row: CharacterLorebookAttachments | undefined): LorebookAttachmentIdentity | null {
+  const lorebookId = row?.lorebookIds.at(-1);
+  return row && lorebookId ? { lorebookId, attachmentId: row.attachmentId, updatedAt: row.updatedAt } : null;
+}
+
+export function sameLorebookAttachment(left: LorebookAttachmentIdentity | null | undefined, right: LorebookAttachmentIdentity | null | undefined): boolean {
+  if (!left || !right) return left === right;
+  return left.lorebookId === right.lorebookId && left.attachmentId === right.attachmentId && left.updatedAt === right.updatedAt;
 }
 
 export function createEmptyCharacterBook(name = ''): CharacterBook {
@@ -217,6 +267,9 @@ export interface Character {
   version: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  embeddedBookRevision?: number;
+  entryIdentityRemaps?: LorebookEntryIdentityRemap[];
+  lorebookBodyRevisions?: LorebookBodyRevisions;
   lastOpenedAt?: Timestamp;
   favorite?: boolean;
 }
@@ -294,7 +347,9 @@ export interface StoredChatThread {
   ownerType: ChatOwnerType;
   ownerId: string;
   panel: ChatPanel;
-  providerSessionId: string;
+  providerSessionId?: string;
+  transcriptRevision?: string;
+  conversationId?: string;
 }
 
 export interface StoredChatMessage {
@@ -563,6 +618,8 @@ export interface CharacterVaultSettings {
     macroAutoConvert?: boolean;
   };
   ai?: AIConfig;
+  aiResetRevision?: number;
+  settingsRestoreRevision?: number;
   sampler?: SamplerSettings;
   prompts?: PromptSettings;
   promptModels?: PromptModelMap;

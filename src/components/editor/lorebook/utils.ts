@@ -67,21 +67,6 @@ export function computeContextUsage(
   return { included, tokens, limit, percentage, status };
 }
 
-export function sanitizeLorebookFilename(name: string, suffix: string): string {
-  // eslint-disable-next-line no-control-regex
-  let sanitized = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
-  sanitized = sanitized.replace(/[.\s]+$/, '');
-  const reservedNames = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
-  if (reservedNames.test(sanitized)) {
-    sanitized += '_';
-  }
-  const maxLength = 200 - suffix.length;
-  if (sanitized.length > maxLength) {
-    sanitized = sanitized.slice(0, maxLength).replace(/[.\s]+$/, '');
-  }
-  return (sanitized || 'lorebook') + suffix;
-}
-
 export function createBlankLorebookEntry(id: number): LorebookEntry {
   return {
     id,
@@ -105,6 +90,7 @@ export function nextAvailableEntryId(entries: LorebookEntry[]): number {
 
 export function normalizeCharacterBook(lorebook: CharacterBook | undefined): CharacterBook {
   return {
+    ...lorebook,
     name: lorebook?.name || '',
     description: lorebook?.description || '',
     scan_depth: lorebook?.scan_depth,

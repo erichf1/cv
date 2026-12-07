@@ -49,7 +49,7 @@ You can:
 ::: details What is the Lorebook Vault?
 The home screen has a **Lorebooks** tab for standalone SillyTavern-compatible world-info books. You can create, import, export, duplicate, snapshot, and edit them without opening a character.
 
-A character can **link** one library book. Several characters can share the same book. After you link, you’ll be asked whether to copy that book onto the character. From then on they stay in sync: edits on the character update the library book and every other linked character as they save, and edits in the Lorebooks workspace update every linked character. Exporting a card includes the lorebook on that character, not the link itself. **Detach** if you want a character to stop following the library book.
+A character can **link** one library book, and several characters can share it. Copying the library book to a character establishes a synchronized version. Later changes propagate to synchronized copies, while characters with independent edits keep their versions. **Open in vault** can offer **Keep vault book** or **Replace vault book** when the versions differ. If an Agent change affects an independently edited book, its review can offer **Apply to this card only**. A card export contains the character’s own lorebook. **Detach** stops future synchronization.
 
 [Lorebook Vault →](/features/lorebook-vault) · [Lorebook Editor →](/features/lorebook-editor)
 :::

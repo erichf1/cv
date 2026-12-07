@@ -12,7 +12,6 @@ import {
   parseSkillText,
   SKILL_EXPORT_KIND,
   SKILL_EXPORT_VERSION,
-  slugifySkillName,
 } from '../../src/services/agentSkillTransfer';
 
 describe('agentSkillTransfer export', () => {
@@ -52,23 +51,33 @@ describe('agentSkillTransfer export', () => {
     ).toThrow('No named skills to export.');
   });
 
-  it('generates slug filenames for single exports and dated filenames for bulk', () => {
+  it('suggests Unicode filenames for single exports and dated filenames for bulk', () => {
     const now = new Date('2026-11-22T18:30:00.000Z');
-    expect(buildSkillExportFilename([{ name: 'Character to Image!' }], now)).toBe(
-      'charactervault-skill-character-to-image.json',
+    expect(buildSkillExportFilename([{ name: '한字 Art/É 👩‍🎨' }], now)).toBe(
+      'charactervault-skill-한字 Art_É 👩‍🎨.json',
     );
     expect(buildSkillExportFilename([{ name: 'A' }, { name: 'B' }], now)).toBe(
       'charactervault-skills-2026-11-22.json',
     );
-    expect(slugifySkillName('   !!!   ')).toBe('skill');
+    expect(buildSkillExportFilename([{ name: ' ... ' }], now)).toBe('charactervault-skill-skill.json');
+    const longName = buildSkillExportFilename([{ name: '한'.repeat(150) }], now);
+    expect(longName).toBe(`charactervault-skill-${'한'.repeat(71)}.json`);
+    expect(Buffer.byteLength(longName)).toBeLessThanOrEqual(240);
   });
 });
 
 describe('agentSkillTransfer parsing', () => {
-  it('round-trips single and bulk CharacterVault skill envelopes', () => {
+  it('round-trips the built-ins through the portable skill format', () => {
     const exported = buildSkillExportFile(DEFAULT_AGENT_SKILLS);
     const parsed = parseSkillJson(JSON.parse(JSON.stringify(exported)));
     expect(parsed).toEqual(exported.skills);
+    const portrait = DEFAULT_AGENT_SKILLS.find((skill) => skill.id === 'default-portrait-prompt')!;
+    const single = buildSkillExportFile([portrait]);
+    expect(parseSkillJson(JSON.parse(JSON.stringify(single)))).toEqual([{
+      name: 'Portrait Prompt',
+      description: portrait.description,
+      content: portrait.content,
+    }]);
   });
 
   it('accepts raw single-skill JSON objects and bare skill arrays', () => {

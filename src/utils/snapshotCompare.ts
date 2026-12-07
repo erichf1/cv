@@ -1,18 +1,22 @@
+function compareKeys(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 /** JSON with sorted keys and undefined properties dropped, so equal values serialize equally. */
-export function stableSerialize(value: unknown): string {
+export function stableSerialize(value: unknown, compare = compareKeys): string {
   if (value === null || value === undefined) {
     return JSON.stringify(value);
   }
 
   if (Array.isArray(value)) {
-    return `[${value.map(item => stableSerialize(item)).join(',')}]`;
+    return `[${value.map(item => stableSerialize(item, compare)).join(',')}]`;
   }
 
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, entryValue]) => entryValue !== undefined)
-      .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey));
-    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${stableSerialize(entryValue)}`).join(',')}}`;
+      .sort(([leftKey], [rightKey]) => compare(leftKey, rightKey));
+    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${stableSerialize(entryValue, compare)}`).join(',')}}`;
   }
 
   return JSON.stringify(value);

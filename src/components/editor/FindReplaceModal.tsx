@@ -6,6 +6,7 @@ import {
   findInCard,
   MAX_FIND_MATCHES,
   type FindMatch,
+  type FindReplaceBodyChanges,
   type FindReplaceCard,
   type FindReplaceOptions,
   type FindTarget,
@@ -27,6 +28,7 @@ interface FindReplaceModalProps {
     before: FindReplaceCard,
     after: FindReplaceCard,
     summary: { count: number; places: number },
+    bodyChanges: FindReplaceBodyChanges,
   ) => Promise<boolean>;
 }
 
@@ -353,6 +355,7 @@ export function FindReplaceModal({
         card,
         { spec: applied.spec, book: applied.book },
         { count: applied.count, places: applied.places },
+        applied.bodyChanges,
       );
       if (saved) {
         setIsPreviewingApply(false);

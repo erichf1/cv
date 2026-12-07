@@ -41,8 +41,18 @@ const INPUT_CLASS =
 
 const LABEL_CLASS = 'text-[11px] font-semibold uppercase tracking-wider text-fg-subtle';
 
-function skillLabel(skill: AgentSkill): string {
-  return skill.name.trim() || 'Untitled skill';
+function skillLabel(skill: AgentSkill, t: Translate): string {
+  const name = skill.name.trim();
+  if (!name) return t('Untitled skill');
+  return findDefaultAgentSkill(skill.id)?.name === skill.name ? t(name) : name;
+}
+
+function findRestorableDefaults(skills: readonly AgentSkill[]): AgentSkill[] {
+  const takenIds = new Set(skills.map((skill) => skill.id));
+  const takenNames = new Set(skills.map((skill) => skill.name.trim().toLowerCase()));
+  return DEFAULT_AGENT_SKILLS.filter(
+    (builtin) => !takenIds.has(builtin.id) && !takenNames.has(builtin.name.toLowerCase()),
+  );
 }
 
 function SkillSwitch({ on, label, onToggle }: { on: boolean; label: string; onToggle: () => void }) {
@@ -186,6 +196,7 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
   const patchSkill = (id: string, patch: Partial<AgentSkill>) => {
     setDraft((prev) => ({
       ...prev,
+      agentSkillsExplicit: true,
       agentSkills: prev.agentSkills.map((skill) => (skill.id === id ? { ...skill, ...patch } : skill)),
     }));
   };
@@ -193,6 +204,7 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
   const toggleSkill = (skill: AgentSkill) => {
     setDraft((prev) => ({
       ...prev,
+      agentSkillsExplicit: true,
       agentSkills: prev.agentSkills.map((item) => {
         if (item.id !== skill.id) return item;
         if (item.enabled !== false) return { ...item, enabled: false };
@@ -215,7 +227,12 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
   };
 
   const deleteSkill = (id: string) => {
-    setDraft((prev) => ({ ...prev, agentSkills: prev.agentSkills.filter((skill) => skill.id !== id) }));
+    setDraft((prev) => ({
+      ...prev,
+      agentSkillsExplicit: prev.agentSkillsExplicit || prev.agentSkills.some((skill) =>
+        skill.id === id && !!(skill.name.trim() || skill.description.trim() || skill.content.trim())),
+      agentSkills: prev.agentSkills.filter((skill) => skill.id !== id),
+    }));
     if (openId === id) setOpenId(null);
   };
 
@@ -260,7 +277,9 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
 
   const applyImport = (incoming: readonly PortableAgentSkill[], strategy: SkillImportConflictStrategy) => {
     const result = mergeImportedSkills(skills, incoming, strategy);
-    setDraft((prev) => ({ ...prev, agentSkills: result.skills }));
+    if (result.added.length || result.replaced.length) {
+      setDraft((prev) => ({ ...prev, agentSkills: result.skills, agentSkillsExplicit: true }));
+    }
     setSelectMode(false);
     setImportError(null);
     if (result.added.length === 1 && result.replaced.length === 0) {
@@ -293,16 +312,13 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
     }
   };
 
-  const takenNames = new Set(skills.map((skill) => skill.name.trim().toLowerCase()));
-  const missingDefaults = DEFAULT_AGENT_SKILLS.filter(
-    (builtin) =>
-      !skills.some((skill) => skill.id === builtin.id) && !takenNames.has(builtin.name.toLowerCase()),
-  );
+  const missingDefaults = findRestorableDefaults(skills);
 
   const restoreDefaults = () => {
     setDraft((prev) => ({
       ...prev,
-      agentSkills: [...prev.agentSkills, ...missingDefaults.map((skill) => ({ ...skill }))],
+      agentSkillsExplicit: true,
+      agentSkills: [...prev.agentSkills, ...findRestorableDefaults(prev.agentSkills).map((skill) => ({ ...skill }))],
     }));
   };
 
@@ -446,6 +462,10 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
                 const tokens = estimateTokens(skill.content);
                 const builtin = findDefaultAgentSkill(skill.id);
                 const edited = isEditedDefaultSkill(skill);
+                const label = skillLabel(skill, t);
+                const description = builtin?.description === skill.description
+                  ? t(skill.description)
+                  : skill.description.trim();
                 const canExport = skill.name.trim().length > 0;
                 const toggleOpen = () => openSkill(isOpen ? null : skill.id);
 
@@ -463,16 +483,16 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
                           checked={checked}
                           disabled={!canExport}
                           onChange={() => toggleSelected(skill.id)}
-                          aria-label={t('Select {value1} for export', { value1: skillLabel(skill) })}
+                          aria-label={t('Select {value1} for export', { value1: label })}
                           className="h-4 w-4 shrink-0 rounded border-border-strong accent-accent"
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-fg">
-                            {skillLabel(skill)}
+                            {label}
                           </span>
                           <span className="block truncate text-xs text-fg-subtle">
                             {canExport
-                              ? skill.description.trim() || t('No "when to use" line')
+                              ? description || t('No "when to use" line')
                               : t('Name this skill to export it')}
                           </span>
                         </span>
@@ -487,7 +507,7 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
                 if (!isOpen) {
                   return (
                     <li key={skill.id} className="flex items-center gap-3 px-3 py-2.5">
-                      <SkillSwitch on={on} label={t('Use {value1}', { value1: skillLabel(skill) })} onToggle={() => toggleSkill(skill)} />
+                      <SkillSwitch on={on} label={t('Use {value1}', { value1: label })} onToggle={() => toggleSkill(skill)} />
                       <button
                         type="button"
                         onClick={toggleOpen}
@@ -500,10 +520,10 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
                               on ? 'text-fg' : 'text-fg-muted'
                             }`}
                           >
-                            {skillLabel(skill)}
+                            {label}
                           </span>
                           <span className="block truncate text-xs text-fg-subtle">
-                            {skill.description.trim() || t('No "when to use" line')}
+                            {description || t('No "when to use" line')}
                           </span>
                         </span>
                         {tokens > 0 && (
@@ -518,7 +538,7 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
                 return (
                   <li key={skill.id} className="bg-muted/40">
                     <div className="flex items-center gap-3 px-3 pt-2.5 pb-2">
-                      <SkillSwitch on={on} label={t('Use {value1}', { value1: skillLabel(skill) })} onToggle={() => toggleSkill(skill)} />
+                      <SkillSwitch on={on} label={t('Use {value1}', { value1: label })} onToggle={() => toggleSkill(skill)} />
                       <input
                         value={skill.name}
                         onChange={(e) => patchSkill(skill.id, { name: e.target.value })}
@@ -618,7 +638,7 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
       {pendingDelete && (
         <ConfirmDialog
           open
-          title={t('Delete "{value1}"?', { value1: skillLabel(pendingDelete) })}
+          title={t('Delete "{value1}"?', { value1: skillLabel(pendingDelete, t) })}
           message={
             findDefaultAgentSkill(pendingDelete.id)
               ? t('You can add the default skills back from this tab.')
@@ -637,7 +657,7 @@ export const SkillsTab: React.FC<SettingsTabProps> = ({ draft, setDraft, addToas
       {pendingReset && (
         <ConfirmDialog
           open
-          title={t('Reset "{value1}" to default?', { value1: skillLabel(pendingReset) })}
+          title={t('Reset "{value1}" to default?', { value1: skillLabel(pendingReset, t) })}
           message={t('Your changes to its name, when-to-use line, and instructions will be replaced with the default text.')}
           confirmLabel={t('Reset')}
           variant="danger"

@@ -6,14 +6,17 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { CharacterAgentChat, type AgentToolTarget } from '../../agent';
+import { CharacterAgentChat, useAgentActivity, type AgentToolTarget, type ChatWorkspaceIntent } from '../../agent';
 import { useCharacterContext, CharacterEditorProvider, useCharacterEditorContext } from '../../context';
 import type { Character, CharacterBook, CharacterSection, CharacterSpec, SectionMeta } from '../../db/characterTypes';
 import { createEmptyCharacterBook, DEFAULT_EXPORT_CHECKLIST } from '../../db/characterTypes';
 import { useChatPanelMode } from '../../hooks/useChatPanelMode';
+import { downloadBlob } from '../../utils/downloadBlob';
+import { formatDownloadFilename } from '../../utils/downloadFilename';
+import { isImeComposing } from '../../utils/imeComposing';
 import { generateThumbnail } from '../../utils/thumbnail';
 import { SectionEditor } from '../editor/SectionEditor';
-import { flushChatSessions } from '../../utils/chatSessionFlush';
+import { completeChatEditorHandoff, registerChatEditor } from '../../utils/chatSessionFlush';
 import { flushLorebookDraft } from '../editor/lorebook/draftFlush';
 import { ContextPanel } from '../ai/ContextPanel';
 import { AIChatPanel } from '../ai/AIChatPanel';
@@ -23,11 +26,15 @@ import { CharacterSettingsPanel } from '../settings/CharacterSettingsPanel';
 import { CharacterHistoryModal } from '../history/CharacterHistoryModal';
 import { FindReplaceModal } from '../editor/FindReplaceModal';
 import { showUndoneToast, showUndoRefusedToast, useFindReplace } from '../editor/useFindReplace';
-import { sameFindReplaceCard, type FindReplaceCard } from '../../services/findReplace';
+import { invertBodyChanges, sameFindReplaceCard, type FindReplaceBodyChanges, type FindReplaceCard } from '../../services/findReplace';
+import { diffEmbeddedBook } from '../../services/embeddedBookEdits';
 import { estimateCharacterCardTokens, formatTokenEstimate } from '../../services/AIService';
 import { characterExportService } from '../../services/CharacterExportService';
 import { characterSnapshotService } from '../../services/CharacterSnapshotService';
-import { customContextService } from '../../services/CustomContextService';
+import {
+  captureEmbeddedDraftBase, EmbeddedBookDecisionExpired, EmbeddedDraftConflict,
+  lorebookAttachmentService, type EmbeddedBookReplacementDecision,
+} from '../../services/LorebookAttachmentService';
 import { checkCardForExport, type ExportCheckFinding } from '../../services/exportChecklist';
 import { translateDocument } from '../../i18n/translateDocument';
 import { ExportChecklistDialog } from '../ui/ExportChecklistDialog';
@@ -154,9 +161,10 @@ interface SectionTabsProps {
   activeSection: CharacterSection;
   onSectionChange: (section: CharacterSection) => void;
   sections: SectionMeta[];
+  inert: boolean;
 }
 
-function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsProps): React.ReactElement {
+function SectionTabs({ activeSection, onSectionChange, sections, inert }: SectionTabsProps): React.ReactElement {
   const { t } = useLocale();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = React.useRef<HTMLDivElement>(null);
@@ -206,7 +214,7 @@ function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsPr
   const ActiveIcon = activeSectionData ? iconMap[activeSectionData.icon] || FileText : FileText;
 
   return (
-    <div className="border-b border-border bg-surface/60 backdrop-blur-xl shrink-0 kb-open:hidden">
+    <div inert={inert} data-workspace-chrome className="border-b border-border bg-surface/60 backdrop-blur-xl shrink-0">
       {/* Desktop: Horizontal tabs */}
       <div
         ref={desktopTabsRef}
@@ -250,7 +258,7 @@ function SectionTabs({ activeSection, onSectionChange, sections }: SectionTabsPr
           <ChevronDown className={`w-4 h-4 text-fg-muted transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
         </button>
 
-        {isDropdownOpen && createPortal(
+        {isDropdownOpen && !inert && createPortal(
           <div 
             ref={portalRef}
             className="fixed inset-x-0 top-26.25 z-9999 bg-surface border-b border-border shadow-lg max-h-[50vh] overflow-y-auto md:hidden"
@@ -475,6 +483,9 @@ interface CharacterHeaderProps {
   isOpeningRevisions?: boolean;
   isContextOpen: boolean;
   isChatOpen: boolean;
+  chatPanelId: string;
+  chatTriggerRef: React.Ref<HTMLButtonElement>;
+  inert: boolean;
   onToggleContext: () => void;
   onToggleChat: () => void;
   isMobile: boolean;
@@ -492,6 +503,9 @@ function CharacterHeader({
   isOpeningRevisions = false,
   isContextOpen, 
   isChatOpen, 
+  chatPanelId,
+  chatTriggerRef,
+  inert,
   onToggleContext, 
   onToggleChat,
   isMobile,
@@ -510,6 +524,8 @@ function CharacterHeader({
     format: ExportFormat;
     name: string;
     findings: ExportCheckFinding[];
+    decision: EmbeddedBookReplacementDecision;
+    updatedAt: string;
   } | null>(null);
 
   if (!currentCharacter) return <></>;
@@ -527,48 +543,46 @@ function CharacterHeader({
   const saveTextClass =
     saveStatus === 'error' ? 'text-danger' : saveStatus === 'saving' || isDirty ? 'text-fg-muted' : 'text-fg-subtle';
 
-  const latestForExport = async () => {
-    flushLorebookDraft();
-    return (await flushPendingSaves()) ?? currentCharacter;
-  };
-
-  const runExport = async (format: ExportFormat) => {
-    const character = await latestForExport();
-    if (!character) return;
-
-    const result =
-      format === 'png'
+  const handleExport = async (format: ExportFormat, confirmation?: NonNullable<typeof exportCheck>) => {
+    try {
+      if (!confirmation) {
+        flushLorebookDraft();
+        await flushPendingSaves();
+      }
+      const prepared = confirmation
+        ? await lorebookAttachmentService.readEmbeddedDecision(confirmation.decision)
+        : await lorebookAttachmentService.prepareCharacterDecision(currentCharacter.id, currentCharacter.createdAt);
+      const character = prepared.card;
+      if (confirmation && character.updatedAt !== confirmation.updatedAt) {
+        throw new EmbeddedBookDecisionExpired('The character changed. Check it again before exporting.');
+      }
+      if (!confirmation && checkBeforeExport && 'decision' in prepared) {
+        const findings = checkCardForExport(character.data.spec, character.data.characterBook, translateDocument);
+        if (findings.length > 0) {
+          setExportCheck({ format, name: character.name, findings, decision: prepared.decision, updatedAt: character.updatedAt });
+          return;
+        }
+      }
+      const result = format === 'png'
         ? await characterExportService.exportAsPNG(character)
         : await characterExportService.exportAsJSON(character);
-    if (result.success && result.blob) {
-      const url = URL.createObjectURL(result.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = result.filename || `${character.name}.${format}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } else {
-      showEphemeralToast({ type: 'error', title: t('Export failed'), message: result.error || t('Failed to export character.') });
+      if (!result.success || !result.blob) throw new Error(result.error || 'Failed to export character.');
+      const filename = result.filename || formatDownloadFilename(character.name, `.${format}`, 'character');
+      downloadBlob(result.blob, filename);
+      if (confirmation) setExportCheck(null);
+    } catch (error) {
+      if (error instanceof EmbeddedBookDecisionExpired) setExportCheck(null);
+      const message = error instanceof Error || error instanceof DOMException
+        ? error.message : 'Failed to export character.';
+      showEphemeralToast({
+        type: 'error', title: t('Export failed'),
+        message: t(message),
+      });
     }
-  };
-
-  const handleExport = async (format: ExportFormat) => {
-    const character = await latestForExport();
-    if (!character) return;
-    const findings = checkBeforeExport
-      ? checkCardForExport(character.data.spec, character.data.characterBook, translateDocument)
-      : [];
-    if (findings.length > 0) {
-      setExportCheck({ format, name: character.name, findings });
-      return;
-    }
-    await runExport(format);
   };
 
   return (
-    <header className="h-16 flex items-center justify-between px-4 md:px-6 bg-surface/60 backdrop-blur-xl border-b border-border/60 shrink-0 kb-open:[&:not(:focus-within)]:hidden">
+    <header inert={inert} data-workspace-chrome className="h-16 flex items-center justify-between px-4 md:px-6 bg-surface/60 backdrop-blur-xl border-b border-border/60 shrink-0">
       <div className="flex items-center gap-3 md:gap-4">
         <button
           onClick={onClose}
@@ -654,6 +668,9 @@ function CharacterHeader({
             </button>
             <button
               onClick={onToggleChat}
+              ref={chatTriggerRef}
+              aria-controls={chatPanelId}
+              aria-expanded={isChatOpen}
               className={`p-2 rounded-lg transition-colors ${
                 isChatOpen 
                   ? 'bg-accent text-accent-fg' 
@@ -682,6 +699,9 @@ function CharacterHeader({
             </button>
             <button
               onClick={onToggleChat}
+              ref={chatTriggerRef}
+              aria-controls={chatPanelId}
+              aria-expanded={isChatOpen}
               className={`hidden lg:flex p-2 rounded-lg transition-colors ${
                 isChatOpen 
                   ? 'bg-accent text-accent-fg' 
@@ -736,11 +756,7 @@ function CharacterHeader({
           characterName={exportCheck.name}
           findings={exportCheck.findings}
           onCancel={() => setExportCheck(null)}
-          onExport={() => {
-            const { format } = exportCheck;
-            setExportCheck(null);
-            void runExport(format);
-          }}
+          onExport={() => void handleExport(exportCheck.format, exportCheck)}
           onGoTo={(target) => {
             setExportCheck(null);
             onOpenTarget(target);
@@ -865,14 +881,19 @@ function Backdrop({ isOpen, onClick }: BackdropProps): React.ReactElement {
   );
 }
 
-const DESKTOP_MIN_WIDTH_PX = 1024;
+const MOBILE_MEDIA_QUERY = '(width < 1024px)';
 
 function getIsMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.innerWidth < DESKTOP_MIN_WIDTH_PX;
+  return window.matchMedia(MOBILE_MEDIA_QUERY).matches;
 }
 
-function CharacterWorkspaceContent(): React.ReactElement {
+interface CharacterWorkspaceProps {
+  chatIntent?: ChatWorkspaceIntent;
+  onMobileAgentOpenChange?: (open: boolean) => void;
+}
+
+function CharacterWorkspaceContent({ chatIntent, onMobileAgentOpenChange }: CharacterWorkspaceProps): React.ReactElement {
   const { t } = useLocale();
   const { currentCharacter } = useCharacterContext();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -880,23 +901,18 @@ function CharacterWorkspaceContent(): React.ReactElement {
   const [isMobile, setIsMobile] = useState(getIsMobileViewport);
   const [isContextOpen, setIsContextOpen] = useState(() => !getIsMobileViewport());
   const [isChatOpen, setIsChatOpen] = useState(() => !getIsMobileViewport());
+  const lastMobile = React.useRef(isMobile);
 
   useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${DESKTOP_MIN_WIDTH_PX - 1}px)`);
-    let lastMobile: boolean | null = null;
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
 
     const apply = (mobile: boolean) => {
-      if (lastMobile === mobile) return;
-      lastMobile = mobile;
+      if (lastMobile.current === mobile) return;
+      lastMobile.current = mobile;
 
       setIsMobile(mobile);
-      if (mobile) {
-        setIsContextOpen(false);
-        setIsChatOpen(false);
-      } else {
-        setIsContextOpen(true);
-        setIsChatOpen(true);
-      }
+      setIsContextOpen(!mobile);
+      setIsChatOpen(!mobile);
     };
 
     apply(mql.matches);
@@ -919,6 +935,8 @@ function CharacterWorkspaceContent(): React.ReactElement {
     <CharacterEditorProvider>
       <CharacterWorkspaceInner
         key={currentCharacter.id}
+        chatIntent={chatIntent}
+        onMobileAgentOpenChange={onMobileAgentOpenChange}
         isSettingsOpen={isSettingsOpen}
         setIsSettingsOpen={setIsSettingsOpen}
         isContextOpen={isContextOpen}
@@ -934,7 +952,7 @@ function CharacterWorkspaceContent(): React.ReactElement {
 /**
  * Inner workspace component with access to CharacterEditorContext
  */
-interface CharacterWorkspaceInnerProps {
+interface CharacterWorkspaceInnerProps extends CharacterWorkspaceProps {
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
   isContextOpen: boolean;
@@ -945,6 +963,8 @@ interface CharacterWorkspaceInnerProps {
 }
 
 function CharacterWorkspaceInner({
+  chatIntent,
+  onMobileAgentOpenChange,
   isSettingsOpen,
   setIsSettingsOpen,
   isContextOpen,
@@ -956,7 +976,7 @@ function CharacterWorkspaceInner({
   const { t } = useLocale();
   const { closeCharacter } = useCharacterContext();
   const closingRef = React.useRef(false);
-  const [lorebookFocusEntry, setLorebookFocusEntry] = useState<{ id: number; nonce: number } | null>(
+  const [lorebookFocusEntry, setLorebookFocusEntry] = useState<{ id: number; nonce: number; focusEditor?: boolean } | null>(
     null,
   );
   const [greetingFocus, setGreetingFocus] = useState<{ index: number; nonce: number } | null>(null);
@@ -977,10 +997,15 @@ function CharacterWorkspaceInner({
     openHistory,
     isOpeningHistory,
     handleAIOperation,
-    resolveContextForAI,
     visibleSections,
     updateCharacter,
+    lorebookAttachment,
     flushPendingSaves,
+    hasFailedSave,
+    hasFailedLinkedSync,
+    retryLinkedBookSync,
+    recoverCharacterSave,
+    saveStatus,
     defaultChatPanel,
     requireAgentReview,
     agentKeepEdits,
@@ -991,22 +1016,105 @@ function CharacterWorkspaceInner({
     defaultChatPanel,
     currentCharacter?.id ?? null,
   );
+  const chatPanelId = React.useId();
+  const chatPanelRef = React.useRef<HTMLElement>(null);
+  const chatTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const activeModeButtonRef = React.useRef<HTMLButtonElement>(null);
+  const restoreFocus = React.useRef<'trigger' | 'mode' | null>(null);
+  const editorMainRef = React.useRef<HTMLElement>(null);
+  const [editorFocusRequest, setEditorFocusRequest] = useState<{ section: CharacterSection } | null>(null);
+  const isMobileAgentOpen = isMobile && isChatOpen && agentMode;
+
+  React.useLayoutEffect(() => {
+    if (!isMobileAgentOpen) return;
+    onMobileAgentOpenChange?.(true);
+    return () => onMobileAgentOpenChange?.(false);
+  }, [isMobileAgentOpen, onMobileAgentOpenChange]);
+
+  useEffect(() => {
+    if (!editorFocusRequest || isChatOpen || activeSection !== editorFocusRequest.section) return;
+    const frame = requestAnimationFrame(() => {
+      const main = editorMainRef.current;
+      const target = main?.querySelector<HTMLElement>('.cm-content')
+        ?? main?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea')
+        ?? main;
+      target?.focus({ preventScroll: true });
+      setEditorFocusRequest(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeSection, editorFocusRequest, isChatOpen]);
+
+  const closeChat = useCallback(() => {
+    restoreFocus.current = 'trigger';
+    setIsChatOpen(false);
+  }, [setIsChatOpen]);
+
+  React.useLayoutEffect(() => {
+    if (!isChatOpen && restoreFocus.current === 'trigger') {
+      chatTriggerRef.current?.focus({ preventScroll: true });
+    } else if (isChatOpen && restoreFocus.current === 'mode') {
+      activeModeButtonRef.current?.focus({ preventScroll: true });
+    } else if (isMobileAgentOpen) {
+      chatPanelRef.current?.focus({ preventScroll: true });
+    }
+    restoreFocus.current = null;
+  }, [agentMode, isChatOpen, isMobileAgentOpen]);
+
+  useEffect(() => {
+    const panel = chatPanelRef.current;
+    if (!isMobileAgentOpen || !panel) return;
+    const keepFocusInside = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' && event.key !== 'Escape') return;
+      if (event.defaultPrevented || isImeComposing(event)) return;
+      // Review and confirmation dialogs are portaled above the chat panel.
+      const modal = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')]
+        .filter((element) => element.getClientRects().length > 0).at(-1) ?? panel;
+      if (event.key === 'Escape' && modal === panel) {
+        event.preventDefault();
+        closeChat();
+      }
+      if (event.key !== 'Tab') return;
+
+      const tabbable = [...modal.querySelectorAll<HTMLElement>(
+        'button, input, textarea, select, a[href], summary, [tabindex]',
+      )].filter((element) =>
+        element.tabIndex >= 0 && !element.matches(':disabled') &&
+        !element.closest('[inert]') && element.getClientRects().length > 0 &&
+        getComputedStyle(element).visibility === 'visible',
+      );
+      const first = tabbable[0];
+      const last = tabbable.at(-1);
+      const active = document.activeElement;
+      if (!modal.contains(active) || active === modal || (event.shiftKey ? active === first : active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    };
+    document.addEventListener('keydown', keepFocusInside);
+    return () => document.removeEventListener('keydown', keepFocusInside);
+  }, [closeChat, isMobileAgentOpen]);
 
   const openAgentTarget = useCallback(
     (target: AgentToolTarget) => {
+      if (isMobileAgentOpen) {
+        setIsChatOpen(false);
+        if (target.type !== 'entry') {
+          setEditorFocusRequest({
+            section: target.type === 'greeting' ? 'alternate_greetings' : target.id as CharacterSection,
+          });
+        }
+      }
       if (target.type === 'field') {
         setActiveSection(target.id as CharacterSection);
-        return;
-      }
-      if (target.type === 'greeting') {
+      } else if (target.type === 'greeting') {
         setActiveSection('alternate_greetings');
         setGreetingFocus({ index: target.index - 1, nonce: Date.now() });
-        return;
+      } else {
+        setActiveSection('lorebook');
+        setLorebookFocusEntry({ id: target.id, nonce: Date.now(), focusEditor: isMobileAgentOpen });
       }
-      setActiveSection('lorebook');
-      setLorebookFocusEntry({ id: target.id, nonce: Date.now() });
     },
-    [setActiveSection],
+    [isMobileAgentOpen, setActiveSection, setIsChatOpen],
   );
 
   const latestFindReplaceCard = useCallback(async (): Promise<{ character: Character; card: FindReplaceCard } | null> => {
@@ -1022,23 +1130,25 @@ function CharacterWorkspaceInner({
   );
 
   const saveFindReplaceCard = useCallback(
-    (character: Character, card: FindReplaceCard) => {
+    (character: Character, card: FindReplaceCard, bodyChanges: FindReplaceBodyChanges) => {
       const spec = card.spec ?? character.data.spec;
+      const base = captureEmbeddedDraftBase(character, lorebookAttachment);
+      const edit = diffEmbeddedBook(base.book, card.book, bodyChanges);
       return updateCharacter({
         name: spec.name,
         data: { spec, characterBook: card.book, extensions: character.data.extensions },
-      });
+      }, { ...base, ...(edit && { edits: [edit] }) });
     },
-    [updateCharacter],
+    [lorebookAttachment, updateCharacter],
   );
 
   const { showReplacedToast } = findReplace;
   const applyFindReplaceResult = useCallback(
-    async (before: FindReplaceCard, after: FindReplaceCard, summary: { count: number; places: number }): Promise<boolean> => {
+    async (before: FindReplaceCard, after: FindReplaceCard, summary: { count: number; places: number }, bodyChanges: FindReplaceBodyChanges): Promise<boolean> => {
       const latest = await latestFindReplaceCard();
       if (!latest || !sameFindReplaceCard(latest.card, before)) return false;
       await characterSnapshotService.createSnapshot(latest.character, 'replace');
-      const saved = await saveFindReplaceCard(latest.character, after);
+      const saved = await saveFindReplaceCard(latest.character, after, bodyChanges);
       const savedCard: FindReplaceCard = { spec: saved.data.spec, book: saved.data.characterBook };
 
       showReplacedToast(summary, async () => {
@@ -1047,7 +1157,7 @@ function CharacterWorkspaceInner({
           showUndoRefusedToast();
           return;
         }
-        await saveFindReplaceCard(current.character, before);
+        await saveFindReplaceCard(current.character, before, invertBodyChanges(before.book, bodyChanges));
         showUndoneToast();
       });
       return true;
@@ -1066,12 +1176,13 @@ function CharacterWorkspaceInner({
     [openAgentTarget, setActiveSection],
   );
 
-  // Section editors remount per visit; a kept focus would reselect that item every time.
-  useEffect(() => {
+  const [previousSection, setPreviousSection] = useState(activeSection);
+  if (previousSection !== activeSection) {
+    setPreviousSection(activeSection);
     if (activeSection !== 'lorebook') setLorebookFocusEntry(null);
     if (activeSection !== 'alternate_greetings') setGreetingFocus(null);
-  }, [activeSection]);
-  const [agentRunning, setAgentRunning] = useState(false);
+  }
+  const agentRunning = useAgentActivity('character', currentCharacter?.id);
 
   const customContextIncluded =
     customContextMeta.enabled && customContextMeta.charLength > 0;
@@ -1099,74 +1210,66 @@ function CharacterWorkspaceInner({
       ?? createEmptyCharacterBook(currentCharacter?.name ?? '');
   }, [currentCharacter]);
 
-  const persistAgentCard = useCallback(async (
-    build: (latest: { spec: CharacterSpec; book: CharacterBook }) => {
-      spec?: CharacterSpec;
-      book?: CharacterBook;
-    },
-  ) => {
-    // The entry draft queues a card save, so flush it before reading the latest card.
+  const flushEditor = useCallback(async () => {
     flushLorebookDraft();
-    const latest = await flushPendingSaves();
-    const character = latest ?? currentCharacter;
-    if (!character) return;
-    const update = build({
-      spec: character.data.spec,
-      book: character.data.characterBook ?? createEmptyCharacterBook(character.name),
-    });
-    if (!update.spec && !update.book) return;
-    const spec = update.spec ?? character.data.spec;
-    const book = update.book ?? character.data.characterBook;
-    await updateCharacter({
-      name: spec.name,
-      data: {
-        spec,
-        characterBook: book,
-        extensions: character.data.extensions,
-      },
-    });
-  }, [currentCharacter, flushPendingSaves, updateCharacter]);
-
-  const getAgentCustomContext = useCallback(async (): Promise<string | null> => {
-    const characterId = currentCharacter?.id;
-    if (!characterId) return null;
-    return customContextService.getEnabledContent(characterId);
-  }, [currentCharacter?.id]);
-
-  const flushAgentCardDraft = useCallback(async () => {
     await flushPendingSaves();
-    flushLorebookDraft();
   }, [flushPendingSaves]);
+
+  const characterId = currentCharacter?.id;
+  const workspaceRef = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!characterId) return;
+    const unregister = registerChatEditor('character', characterId, flushEditor, () => workspaceRef.current);
+    return () => {
+      unregister();
+      void flushEditor().catch(console.error);
+    };
+  }, [characterId, flushEditor]);
+
+  const acknowledgedChatIntent = React.useRef<ChatWorkspaceIntent | undefined>(undefined);
+  useEffect(() => {
+    if (!chatIntent || chatIntent.ownerId !== characterId || acknowledgedChatIntent.current === chatIntent) return;
+    const openAgent = chatIntent.panel === 'agent';
+    if (isChatOpen && agentMode === openAgent) {
+      acknowledgedChatIntent.current = chatIntent;
+      chatIntent.acknowledge();
+      return;
+    }
+    setAgentMode(openAgent);
+    setIsChatOpen(true);
+  }, [agentMode, characterId, chatIntent, isChatOpen, setAgentMode, setIsChatOpen]);
 
   const handleClose = useCallback(async () => {
     if (closingRef.current) return;
     closingRef.current = true;
     try {
-      await flushChatSessions();
-      flushLorebookDraft();
-      await flushPendingSaves();
+      await completeChatEditorHandoff(async () => characterId, (closingId) => {
+        if (workspaceRef.current?.dataset.characterWorkspace === closingId) closeCharacter();
+      });
+    } catch (error) {
+      if (error instanceof EmbeddedDraftConflict) {
+        setActiveSection('lorebook');
+        return;
+      }
+      console.error('Failed to flush character edits:', error);
     } finally {
-      closeCharacter();
+      closingRef.current = false;
     }
-  }, [closeCharacter, flushPendingSaves]);
-
-  const takeAgentSnapshot = useCallback(async () => {
-    const latest = await flushPendingSaves();
-    const character = latest ?? currentCharacter;
-    if (!character) return;
-    await characterSnapshotService.createSnapshot(character, 'auto');
-  }, [currentCharacter, flushPendingSaves]);
+  }, [characterId, closeCharacter, setActiveSection]);
+  const handleSaveRecovery = useCallback((retry: boolean) => {
+    flushLorebookDraft();
+    void recoverCharacterSave(retry);
+  }, [recoverCharacterSave]);
 
   const chatModeSwitch = (
     <ChatModeSwitch
       mode={agentMode ? 'agent' : 'orion'}
-      onChange={(mode) => setAgentMode(mode === 'agent')}
+      activeButtonRef={activeModeButtonRef}
+      onChange={(mode) => {
+        restoreFocus.current = 'mode';
+        setAgentMode(mode === 'agent');
+      }}
     />
-  );
-
-  const stableGetContextContent = useCallback(
-    async (ids: string[]) => resolveContextForAI(ids as CharacterSection[]),
-    [resolveContextForAI]
   );
 
   // If the active section is hidden, switch to the first visible section
@@ -1186,7 +1289,10 @@ function CharacterWorkspaceInner({
   });
 
   const toggleContext = () => setIsContextOpen(!isContextOpen);
-  const toggleChat = () => setIsChatOpen(!isChatOpen);
+  const toggleChat = () => {
+    if (isChatOpen) closeChat();
+    else setIsChatOpen(true);
+  };
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const toastTimeoutsRef = React.useRef<number[]>([]);
   const isDesktop = !isMobile;
@@ -1197,7 +1303,7 @@ function CharacterWorkspaceInner({
   const closePanels = () => {
     if (isMobile) {
       setIsContextOpen(false);
-      setIsChatOpen(false);
+      if (isChatOpen) closeChat();
     }
   };
 
@@ -1227,15 +1333,18 @@ function CharacterWorkspaceInner({
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         flushLorebookDraft();
-        void flushPendingSaves();
+        void flushPendingSaves().catch((error: unknown) => {
+          if (error instanceof EmbeddedDraftConflict) setActiveSection('lorebook');
+          else console.error('Failed to flush character edits:', error);
+        });
       }
     };
     document.addEventListener('keydown', handleSaveShortcut);
     return () => document.removeEventListener('keydown', handleSaveShortcut);
-  }, [flushPendingSaves]);
+  }, [flushPendingSaves, setActiveSection]);
 
   return (
-    <div className="h-dvh w-full flex flex-col bg-bg overflow-hidden">
+    <div ref={workspaceRef} className="h-dvh w-full flex flex-col bg-bg overflow-hidden" data-character-workspace={characterId}>
       
       <CharacterHeader
         onClose={() => { void handleClose(); }}
@@ -1245,6 +1354,9 @@ function CharacterWorkspaceInner({
         isOpeningRevisions={isOpeningHistory}
         isContextOpen={isContextOpen}
         isChatOpen={isChatOpen}
+        chatPanelId={chatPanelId}
+        chatTriggerRef={chatTriggerRef}
+        inert={isMobileAgentOpen}
         onToggleContext={toggleContext}
         onToggleChat={toggleChat}
         isMobile={isMobile}
@@ -1263,13 +1375,34 @@ function CharacterWorkspaceInner({
         activeSection={activeSection} 
         onSectionChange={setActiveSection}
         sections={visibleSections}
+        inert={isMobileAgentOpen}
       />
+      {hasFailedSave && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
+          <p className="flex-1" role="alert">{t('Your character edits are still unsaved.')}</p>
+          <button type="button" disabled={saveStatus === 'saving'} className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => handleSaveRecovery(true)}>
+            {t('Retry character save')}
+          </button>
+          <button type="button" disabled={saveStatus === 'saving'} className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => handleSaveRecovery(false)}>
+            {t('Discard unsaved character edits')}
+          </button>
+        </div>
+      )}
+      {hasFailedLinkedSync && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
+          <p className="flex-1" role="alert">{t('Could not update the linked vault book.')}</p>
+          <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => void retryLinkedBookSync()}>
+            {t('Retry linked sync')}
+          </button>
+        </div>
+      )}
       
       {/* Main 3-column layout */}
       <div className="flex-1 flex overflow-hidden relative">
         
         {/* Left: AI Context */}
         <aside
+          inert={isMobileAgentOpen || (isMobile && !isContextOpen)}
           className={`
             max-lg:fixed max-lg:top-0 max-lg:left-0 max-lg:right-auto max-lg:z-40
             max-lg:h-dvh max-lg:w-80 max-lg:shadow-2xl max-lg:safe-area-bottom
@@ -1291,7 +1424,7 @@ function CharacterWorkspaceInner({
         </aside>
 
         {/* Center: editor */}
-        <main className="flex-1 flex flex-col min-w-0 relative z-0 overflow-hidden">
+        <main ref={editorMainRef} tabIndex={-1} inert={isMobileAgentOpen} className="flex-1 flex flex-col min-w-0 relative z-0 overflow-hidden">
           <div className={`flex-1 min-h-0 ${isTightLayout || isEdgeToEdgeLayout ? 'p-0' : 'p-3 md:p-4 lg:p-6 kb-open:p-1'} pb-[max(env(safe-area-inset-bottom),0px)]`}>
             <div className={`h-full w-full bg-surface/60 backdrop-blur-xl
               border border-border/60 shadow-lg overflow-hidden relative flex flex-col
@@ -1320,10 +1453,20 @@ function CharacterWorkspaceInner({
 
         {/* Right: Ask AI */}
         <aside
+          ref={chatPanelRef}
+          id={chatPanelId}
+          inert={!isChatOpen}
+          tabIndex={isMobileAgentOpen ? -1 : undefined}
+          role={isMobileAgentOpen ? 'dialog' : undefined}
+          aria-modal={isMobileAgentOpen || undefined}
+          aria-label={isMobileAgentOpen ? t('Character agent') : undefined}
           className={`
             relative
-            max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:left-auto max-lg:z-40
-            max-lg:h-dvh max-lg:w-80! max-lg:max-w-[85vw] max-lg:shadow-2xl max-lg:safe-area-bottom
+            max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:z-40
+            max-lg:h-dvh max-lg:shadow-2xl max-lg:safe-area-bottom
+            ${agentMode
+              ? 'max-lg:inset-x-0 max-lg:w-auto max-lg:max-w-none max-lg:pt-[env(safe-area-inset-top)] max-lg:pl-[env(safe-area-inset-left)] max-lg:pr-[env(safe-area-inset-right)]'
+              : 'max-lg:left-auto max-lg:w-80! max-lg:max-w-[85vw]'}
             ${isChatOpen ? 'max-lg:translate-x-0' : 'max-lg:translate-x-full'}
             ${isChatOpen && !isMobile ? 'translate-x-0 border-l border-border' : ''}
             ${!isChatOpen && !isMobile ? 'opacity-0 overflow-hidden' : ''}
@@ -1364,20 +1507,15 @@ function CharacterWorkspaceInner({
                   promptSettings={promptSettings}
                   getSpec={getAgentSpec}
                   getBook={getAgentBook}
-                  persist={persistAgentCard}
-                  getCustomContext={getAgentCustomContext}
-                  flushDraft={flushAgentCardDraft}
-                  takeSnapshot={takeAgentSnapshot}
+                  entryIdentityRemaps={currentCharacter?.entryIdentityRemaps}
                   customContextIncluded={customContextIncluded}
                   customContextCharLength={customContextCharLength}
                   headerLeading={chatModeSwitch}
-                  onClose={() => setIsChatOpen(false)}
-                  onRunningChange={setAgentRunning}
+                  onClose={closeChat}
                   onOpenTarget={openAgentTarget}
                   requireReview={requireAgentReview}
                   keepEdits={agentKeepEdits}
                   skills={agentSkills}
-                  chatOwnerType="character"
                   chatOwnerId={currentCharacter?.id ?? ''}
                 />
               ) : (
@@ -1389,9 +1527,8 @@ function CharacterWorkspaceInner({
                   samplerSettings={samplerSettings}
                   promptSettings={promptSettings}
                   onComplete={(result) => handleAIOperation(result, 'ask', selectedText)}
-                  getContextContent={stableGetContextContent}
                   activeSection={activeSection}
-                  onClose={() => setIsChatOpen(false)}
+                  onClose={closeChat}
                   isMobile={isMobile}
                   headerLeading={chatModeSwitch}
                   chatOwnerType="character"
@@ -1432,8 +1569,8 @@ function CharacterWorkspaceInner({
 /**
  * Main CharacterWorkspace component
  */
-export function CharacterWorkspace(): React.ReactElement {
-  return <CharacterWorkspaceContent />;
+export function CharacterWorkspace(props: CharacterWorkspaceProps = {}): React.ReactElement {
+  return <CharacterWorkspaceContent {...props} />;
 }
 
 export default CharacterWorkspace;

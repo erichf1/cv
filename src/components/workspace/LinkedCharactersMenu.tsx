@@ -6,8 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, Loader2, User, Users } from 'lucide-react';
-import type { CharacterListItem } from '../../db/characterTypes';
-import { lorebookAttachmentService } from '../../services/LorebookAttachmentService';
+import { lorebookAttachmentService, type LinkedCharacter } from '../../services/LorebookAttachmentService';
 import { useLocale } from '../../i18n';
 
 interface LinkedCharactersMenuProps {
@@ -24,7 +23,7 @@ export function LinkedCharactersMenu({
   const [loading, setLoading] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [linkedCount, setLinkedCount] = useState(0);
-  const [linked, setLinked] = useState<CharacterListItem[]>([]);
+  const [linked, setLinked] = useState<LinkedCharacter[]>([]);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuPosition, setMenuPosition] = useState<{ top: number; right: number } | null>(null);
@@ -236,8 +235,11 @@ export function LinkedCharactersMenu({
                           </div>
                         )}
                       </div>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
-                        {character.name || t('Untitled')}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-fg">{character.name || t('Untitled')}</span>
+                        {character.lorebookSyncConflict && (
+                          <span className="block text-xs text-warning-soft-fg">{t('Sync pending · embedded lorebook differs')}</span>
+                        )}
                       </span>
                       {isOpening ? (
                         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-muted" />
