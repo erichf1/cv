@@ -4,6 +4,7 @@
  */
 
 import type { AIConfig, AIEndpointMode, AIModelInfo } from '../../db/characterTypes';
+import type { TrustedProxy } from './trustedProxy';
 
 export interface MessagesEndpoint {
   url: string;
@@ -78,6 +79,7 @@ export interface IProviderAdapter {
   getChatHeaders(config: AIConfig, sessionId?: string): Record<string, string>;
 
   getRequestBaseUrl?(config: AIConfig): string;
+  getTrustedProxy?(config: AIConfig): TrustedProxy | undefined;
   getMessagesEndpoint?(config: AIConfig): MessagesEndpoint | undefined;
 }
 
@@ -87,6 +89,7 @@ export interface FetchModelsOptions {
   subscriptionOnly?: boolean;
   detailed?: boolean;
   signal?: AbortSignal;
+  trustedProxy?: TrustedProxy;
 }
 
 /** NanoGPT subscription state from /api/subscription/v1/usage */

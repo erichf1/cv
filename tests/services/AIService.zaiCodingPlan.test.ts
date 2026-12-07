@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isRetryableError } from '../../src/agent/core/retry';
 import { DEFAULT_SETTINGS, type AIConfig } from '../../src/db/characterTypes';
 import { AIService, type ChatMessage } from '../../src/services/AIService';
 import { ZAI_CODING_PLAN_BASE_URL } from '../../src/services/providers';
@@ -24,17 +25,20 @@ function service(ai = config()): AIService {
   return new AIService(ai, DEFAULT_SETTINGS.sampler);
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('Z.ai Coding Plan', () => {
-  it('preserves the selected protocol through the proxy in previews and requests', async () => {
+  it.each([undefined, 'fixture-proxy-token'])('preserves both protocols with proxy token %s', async (token) => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ data: [{ id: 'glm-5.4' }] }))
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'OpenAI response' } }] }))
       .mockResolvedValueOnce(Response.json({ content: [{ type: 'text', text: 'Messages response' }] }));
     vi.stubGlobal('fetch', fetchMock);
     const proxyBase = 'https://zai-proxy.example/v1';
-    const selected = config({ zaiCodingPlanProxyUrl: `${proxyBase}/` });
+    const selected = config({ zaiCodingPlanProxyUrl: `${proxyBase}/`, zaiCodingPlanProxyToken: token });
     const openAI = service(selected);
     const anthropic = service(setAIEndpointMode(selected, 'anthropic'));
     const openAIPreview = openAI.previewOperationRequest('rewrite', 'Text', []);
@@ -45,6 +49,11 @@ describe('Z.ai Coding Plan', () => {
     expect(messagesPreview.headers).toMatchObject({ 'x-api-key': '***', 'anthropic-version': '2023-06-01' });
     expect(messagesPreview.headers.Authorization).toBeUndefined();
     expect(JSON.stringify([openAIPreview, messagesPreview])).not.toContain(apiKey);
+    if (token) {
+      expect(JSON.stringify([openAIPreview, messagesPreview])).not.toContain(token);
+      expect(openAIPreview.headers['X-CV-Proxy-Token']).toBe('***');
+      expect(messagesPreview.headers['X-CV-Proxy-Token']).toBe('***');
+    }
     await expect(openAI.fetchModels()).resolves.toEqual([{ id: 'glm-5.4', name: 'glm-5.4' }]);
     await expect(openAI.chat([userMessage])).resolves.toMatchObject({ content: 'OpenAI response' });
     await expect(anthropic.chat([userMessage])).resolves.toMatchObject({ content: 'Messages response' });
@@ -54,6 +63,13 @@ describe('Z.ai Coding Plan', () => {
     expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({ Authorization: `Bearer ${apiKey}` });
     expect(fetchMock.mock.calls[2][1]?.headers).toMatchObject({ 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' });
     expect(new Headers(fetchMock.mock.calls[2][1]?.headers).has('authorization')).toBe(false);
+    for (const [, init] of fetchMock.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-cv-proxy-token')).toBe(token ?? null);
+      expect(headers.get('user-agent')).toBe(token ? null : 'SillyTavern');
+      expect(headers.has('x-opencode-client')).toBe(false);
+      expect(init?.redirect).toBe('error');
+    }
   });
 
   it('keeps the base path for OpenAI-style model discovery and completions', async () => {
@@ -62,7 +78,7 @@ describe('Z.ai Coding Plan', () => {
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Card' } }] }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const ai = service();
+    const ai = service(config({ zaiCodingPlanProxyToken: 'orphan-token' }));
     await expect(ai.fetchModels()).resolves.toEqual([{ id: 'glm-5.4', name: 'glm-5.4' }]);
     await expect(ai.chat([userMessage])).resolves.toMatchObject({ content: 'Card' });
     expect(fetchMock).toHaveBeenNthCalledWith(1, `${ZAI_CODING_PLAN_BASE_URL}/models`, expect.objectContaining({
@@ -72,6 +88,70 @@ describe('Z.ai Coding Plan', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, `${ZAI_CODING_PLAN_BASE_URL}/chat/completions`, expect.objectContaining({
       headers: expect.objectContaining({ Authorization: `Bearer ${apiKey}`, 'User-Agent': 'SillyTavern' }),
     }));
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init?.headers).has('x-cv-proxy-token')).toBe(false);
+      expect(init?.redirect).toBeUndefined();
+    }
+  });
+
+  it('distinguishes proxy auth failures from provider auth and redacts echoed tokens', async () => {
+    const token = 'fixture-echoed-token';
+    const openAI = service(config({ zaiCodingPlanProxyUrl: 'https://fixture.example/zai-coding/v1', zaiCodingPlanProxyToken: token }));
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'proxy_auth_failed' } }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 'proxy_auth_failed' } }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 'invalid_api_key' } }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ error: { message: `Bad token: ${token}` } }, { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(openAI.fetchModels()).rejects.toMatchObject({ message: 'Invalid trusted proxy token', statusCode: 401 });
+    await expect(openAI.chat([userMessage])).rejects.toThrow('Invalid trusted proxy token');
+    await expect(openAI.chat([userMessage])).rejects.toThrow('Invalid API key');
+    await expect(openAI.chat([userMessage])).rejects.toThrow('Bad token: ***');
+  });
+
+  it.each(['chat-completions', 'anthropic'] as const)('redacts authenticated proxy SSE diagnostics for %s', async (mode) => {
+    const token = 'fixture-stream-token';
+    const selected = setAIEndpointMode(config({
+      enableStreaming: true, zaiCodingPlanProxyUrl: 'https://fixture.example/zai-coding/v1', zaiCodingPlanProxyToken: token,
+    }), mode === 'anthropic' ? 'anthropic' : undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = { message: `Provider echoed ${token}`, code: 503 };
+    const event = mode === 'anthropic' ? { type: 'error', error } : { error };
+    const body = `data: malformed ${token}\n\ndata: ${JSON.stringify(event)}\n\n`;
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const failure = await service(selected).chat([userMessage], undefined, vi.fn()).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ name: 'AIError', message: 'API error: Provider echoed ***', type: 'server', statusCode: 503 });
+    expect(isRetryableError(failure)).toBe(true);
+    expect(warn.mock.calls).toEqual([['[AIService] Failed to parse streaming chunk']]);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('x-cv-proxy-token')).toBe(token);
+  });
+
+  it.each(['error object', 'finish reason', 'Messages'] as const)('rejects a mixed SSE error frame before emitting its deltas (%s)', async (mode) => {
+    const token = 'fixture-stream-token';
+    const selected = config({
+      enableStreaming: true, zaiCodingPlanProxyUrl: 'https://fixture.example/zai-coding/v1', zaiCodingPlanProxyToken: token,
+    });
+    const hasErrorObject = mode !== 'finish reason';
+    const error = { message: `Provider echoed ${token}`, code: 503 };
+    const frame = mode === 'Messages' ? { type: 'content_block_delta', delta: { type: 'text_delta', text: token }, error }
+      : {
+        ...(hasErrorObject && { error }),
+        choices: [{ delta: { content: token, reasoning_content: token } }, { finish_reason: 'error' }],
+      };
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(`data: ${JSON.stringify(frame)}\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const onChunk = vi.fn();
+    const protocol = mode === 'Messages' ? setAIEndpointMode(selected, 'anthropic') : selected;
+    const failure = await service(protocol).chat([userMessage], undefined, onChunk).catch((error: unknown) => error);
+    expect(failure).toMatchObject(hasErrorObject
+      ? { name: 'AIError', message: 'API error: Provider echoed ***', type: 'server', statusCode: 503 }
+      : { name: 'AIError', message: expect.any(String), type: 'server' });
+    expect(String(failure)).not.toContain(token);
+    if (hasErrorObject) expect(isRetryableError(failure)).toBe(true);
+    expect(onChunk).not.toHaveBeenCalled();
   });
 
   it('preserves regular Z.ai traffic and omits v1 hints for both valid v4 bases', async () => {
@@ -166,10 +246,14 @@ describe('Z.ai Coding Plan', () => {
     });
   });
 
-  it('streams thinking, text and tool arguments through to message_stop', async () => {
+  it('streams signed thinking, text and tool arguments through an authenticated proxy', async () => {
+    const selected = { ...messagesConfig, zaiCodingPlanProxyUrl: 'https://fixture.example/zai-coding/v1', zaiCodingPlanProxyToken: 'fixture-signed-token' };
     const events = [
       { type: 'message_start', message: { usage: { input_tokens: 20 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
       { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Outline' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'fixture-signed-token' } },
+      { type: 'content_block_stop', index: 0 },
       { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Card' } },
       { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tool-1', name: 'lookup_entry', input: {} } },
       { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"id":' } },
@@ -191,9 +275,10 @@ describe('Z.ai Coding Plan', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(body)));
 
     const onChunk = vi.fn();
-    await expect(service(messagesConfig).chat([userMessage], undefined, onChunk)).resolves.toMatchObject({
+    await expect(service(selected).chat([userMessage], undefined, onChunk)).resolves.toMatchObject({
       content: 'Card',
       reasoning: 'Outline',
+      anthropicContent: expect.arrayContaining([{ type: 'thinking', thinking: 'Outline', signature: 'fixture-signed-token' }]),
       finishReason: 'tool_calls',
       toolCalls: [{ id: 'tool-1', name: 'lookup_entry', arguments: '{"id":1}' }],
       usage: { promptTokens: 20 },

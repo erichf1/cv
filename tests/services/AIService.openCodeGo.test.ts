@@ -80,8 +80,87 @@ describe('OpenCode Go', () => {
       expect(request.get('User-Agent')).toBe(identity);
       expect(request.get('x-opencode-client')).toBe(identity);
       expect(request.get('Authorization')).toBe(`Bearer ${apiKey}`);
+      expect(request.has('x-cv-proxy-token')).toBe(false);
     }
+    expect(fetchMock.mock.calls.every(([, init]) => init?.redirect === 'error')).toBe(true);
     expect(headers[3].get('x-opencode-session')).not.toBe(sessionId);
+  });
+
+  it('authenticates cold catalog discovery and Messages with a redacted preview', async () => {
+    const proxy = 'https://fixture.example/opencode-go/v1';
+    const token = 'go-fixture-token';
+    const selected = setAIEndpointMode(config({
+      openCodeGoProxyUrl: proxy, openCodeGoProxyToken: token, modelId: 'MINIMAX-M3',
+    }), 'per-model');
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'MiniMax-M3', type: 'chat' }] }))
+      .mockResolvedValueOnce(Response.json({ content: [{ type: 'text', text: 'Card' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const ai = service(selected);
+    const preview = ai.previewOperationRequest('rewrite', 'Text', []);
+    expect(preview.headers['X-CV-Proxy-Token']).toBe('***');
+    expect(JSON.stringify(preview)).not.toContain(token);
+    await expect(ai.chat([userMessage])).resolves.toMatchObject({ content: 'Card' });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`${proxy}/models`, `${proxy}/messages`]);
+    const [catalog, messages] = fetchMock.mock.calls.map(([, init]) => {
+      expect(init?.redirect).toBe('error');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-cv-proxy-token')).toBe(token);
+      expect(headers.get('x-opencode-client')).toBe(identity);
+      expect(headers.get('user-agent')).toBeNull();
+      return headers;
+    });
+    expect(catalog.get('authorization')).toBe(`Bearer ${apiKey}`);
+    expect(messages.get('x-api-key')).toBe(apiKey);
+    expect(messages.get('anthropic-version')).toBe('2023-06-01');
+    expect(messages.get('x-opencode-session')).toBe(catalog.get('x-opencode-session'));
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).model).toBe('MiniMax-M3');
+  });
+
+  it('revalidates a cold catalog after a token or provider credential changes', async () => {
+    const proxy = 'https://rotate.example/opencode-go/v1';
+    const selected = config({ openCodeGoProxyUrl: proxy, openCodeGoProxyToken: 'first-token' });
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+      String(url).endsWith('/models') ? Response.json({ data: [{ id: 'minimax-m3' }] }) : completions());
+    vi.stubGlobal('fetch', fetchMock);
+    const ai = service(selected);
+    await ai.fetchModels();
+    ai.updateConfig({ ...selected, openCodeGoProxyToken: 'rotated-token' });
+    await ai.chat([userMessage]);
+    ai.updateConfig({ ...selected, openCodeGoProxyToken: 'rotated-token', apiKey: 'rotated-provider-key' });
+    await ai.chat([userMessage]);
+    const catalogs = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/models'));
+    expect(catalogs.map(([, init]) => new Headers(init?.headers).get('x-cv-proxy-token')))
+      .toEqual(['first-token', 'rotated-token', 'rotated-token']);
+    expect(new Headers(catalogs[2][1]?.headers).get('authorization')).toBe('Bearer rotated-provider-key');
+  });
+
+  it('does not send a configured proxy token to direct or unrelated targets', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ data: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const direct = config({ openCodeGoProxyToken: 'orphan-token' });
+    const other = config({
+      baseUrl: 'https://unrelated.example/v1',
+      openCodeGoProxyUrl: 'https://unrelated.example/v1',
+      openCodeGoProxyToken: 'mis-scoped-token',
+    });
+    await service(direct).fetchModels();
+    await service(other).fetchModels();
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init?.headers).has('x-cv-proxy-token')).toBe(false);
+      expect(init?.redirect).toBeUndefined();
+    }
+  });
+
+  it('discards an in-flight catalog result when its settings change', async () => {
+    const selected = config({ openCodeGoProxyUrl: 'https://late.example/opencode-go/v1', openCodeGoProxyToken: 'first-token' });
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+    const ai = service(selected);
+    const models = ai.fetchModels();
+    ai.updateConfig({ ...selected, openCodeGoProxyToken: 'changed-token' });
+    finish(Response.json({ data: [{ id: 'minimax-m3' }] }));
+    await expect(models).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('uses the legacy Messages authentication and conversion in auto mode', async () => {

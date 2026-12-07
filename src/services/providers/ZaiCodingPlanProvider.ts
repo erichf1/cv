@@ -1,7 +1,7 @@
 import type { AIConfig } from '../../db/characterTypes';
 import { getAIEndpointMode, normalizeBaseUrl } from '../../utils/aiBaseUrl';
 import { OpenAICompatProvider } from './OpenAICompatProvider';
-import { normalizeTrustedProxyUrl } from './trustedProxy';
+import { normalizeTrustedProxyUrl, type TrustedProxy } from './trustedProxy';
 import type { ExtendedAIModelInfo, FetchModelsOptions, MessagesEndpoint } from './types';
 
 export const ZAI_CODING_PLAN_BASE_URL = 'https://api.z.ai/api/coding/paas/v4';
@@ -30,11 +30,16 @@ export class ZaiCodingPlanProvider extends OpenAICompatProvider {
   }
 
   getRequestBaseUrl(config: AIConfig): string {
-    const proxyUrl = normalizeZaiCodingPlanProxyUrl(config.zaiCodingPlanProxyUrl);
-    if (config.zaiCodingPlanProxyUrl?.trim() && !proxyUrl) {
+    const proxy = this.getTrustedProxy(config);
+    if (config.zaiCodingPlanProxyUrl?.trim() && !proxy) {
       throw new Error('Enter a valid Z.ai Coding Plan proxy URL.');
     }
-    return proxyUrl ?? ZAI_CODING_PLAN_BASE_URL;
+    return proxy?.baseUrl ?? ZAI_CODING_PLAN_BASE_URL;
+  }
+
+  getTrustedProxy(config: AIConfig): TrustedProxy | undefined {
+    const baseUrl = normalizeZaiCodingPlanProxyUrl(config.zaiCodingPlanProxyUrl);
+    if (baseUrl) return { baseUrl, token: config.zaiCodingPlanProxyToken?.trim() || undefined };
   }
 
   getChatHeaders(): Record<string, string> {

@@ -765,7 +765,9 @@ export interface AIConfig {
   cardTargetLanguage?: Language;
   endpointModesByBaseUrl?: Record<string, AIEndpointMode>;
   openCodeGoProxyUrl?: string;
+  openCodeGoProxyToken?: string;
   zaiCodingPlanProxyUrl?: string;
+  zaiCodingPlanProxyToken?: string;
   apiKey: string;
   apiKeysByBaseUrl?: Record<string, string>;
   modelId: string;
