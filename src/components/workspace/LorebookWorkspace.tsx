@@ -89,6 +89,18 @@ const REQUIRED_FIND_TARGETS = ['book:name'];
 type RetriableBookEdit = Exclude<VaultBookEdit, { keys: unknown }>;
 type LinkedCharacterSelection = Pick<LinkedCharacter, 'id' | 'createdAt' | 'attachment'>;
 
+type VaultOwner = Pick<VaultLorebook, 'id' | 'createdAt'>;
+
+interface LinkedDeliveryFailure extends VaultOwner {
+  error: unknown;
+  source?: VaultLorebook;
+  outgoing?: DeferredLorebookCopy;
+}
+
+function sameVaultOwner(left: VaultOwner | null | undefined, right: VaultOwner | null | undefined): boolean {
+  return !!left && !!right && left.id === right.id && left.createdAt === right.createdAt;
+}
+
 interface RetainedBookWrite {
   edit: RetriableBookEdit;
   resolve: (saved: VaultLorebook | undefined) => void;
@@ -192,7 +204,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   const pendingSaveRef = useRef<Promise<VaultLorebook | null>>(Promise.resolve(null));
   const linkedSyncTimerRef = useRef<number | null>(null);
   const linkedSyncRef = useRef<DeferredLorebookCopy | null>(null);
-  const [linkedSyncFailure, setLinkedSyncFailure] = useState<{ id: string; error: unknown } | null>(null);
+  const [linkedSyncFailure, setLinkedSyncFailure] = useState<LinkedDeliveryFailure | null>(null);
   const linkedSyncFailureRef = useRef(linkedSyncFailure);
   const vaultSaveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const linkedSyncPromiseRef = useRef<Promise<void>>(Promise.resolve());
@@ -375,16 +387,25 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
     }
   }, []);
 
-  const syncLinkedCharacters = useCallback(async (retry: boolean, resumeId?: string) => {
+  const syncLinkedCharacters = useCallback(async (retry: boolean, selected?: VaultOwner) => {
     const pending = linkedSyncRef.current;
-    const id = pending?.lorebook.id ?? resumeId;
-    if (!id || (linkedSyncFailureRef.current && !retry)) return;
+    const owner = retry ? selected : pending?.lorebook ?? selected;
+    if (!owner) return;
+    const outgoing = pending && sameVaultOwner(pending.lorebook, owner) ? pending : undefined;
+    const previousFailure = linkedSyncFailureRef.current;
+    if (!retry && sameVaultOwner(previousFailure, owner)) return;
+    const { id, createdAt } = owner;
+    let source: VaultLorebook | undefined;
     try {
-      const { conflicts } = await runLinkedLorebookTransaction(() =>
-        lorebookAttachmentService.prepareVaultSource(id, undefined, pending ?? undefined));
-      if (linkedSyncRef.current === pending) linkedSyncRef.current = null;
-      linkedSyncFailureRef.current = null;
-      setLinkedSyncFailure(null);
+      const { conflicts } = await runLinkedLorebookTransaction(async () => {
+        source = await lorebookAttachmentService.readVaultDecision(id, { createdAt });
+        return lorebookAttachmentService.prepareVaultSource(id, { createdAt }, outgoing);
+      });
+      if (outgoing && linkedSyncRef.current === outgoing) linkedSyncRef.current = null;
+      if (sameVaultOwner(previousFailure, owner) && linkedSyncFailureRef.current === previousFailure) {
+        linkedSyncFailureRef.current = null;
+        setLinkedSyncFailure(null);
+      }
       if (conflicts.length) {
         showEphemeralToast({
           type: 'info',
@@ -394,16 +415,17 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         });
       }
     } catch (error) {
-      const failure = { id, error };
+      if (error instanceof EmbeddedBookDecisionExpired || linkedSyncFailureRef.current !== previousFailure) return;
+      const failure = { id, createdAt, error, outgoing, source };
       linkedSyncFailureRef.current = failure;
       setLinkedSyncFailure(failure);
     }
   }, []);
 
-  const flushLinkedSync = useCallback((retry = false, resumeId?: string) => {
+  const flushLinkedSync = useCallback((retry = false, selected?: VaultOwner) => {
     if (linkedSyncTimerRef.current !== null) window.clearTimeout(linkedSyncTimerRef.current);
     linkedSyncTimerRef.current = null;
-    linkedSyncPromiseRef.current = linkedSyncPromiseRef.current.then(() => syncLinkedCharacters(retry, resumeId));
+    linkedSyncPromiseRef.current = linkedSyncPromiseRef.current.then(() => syncLinkedCharacters(retry, selected));
     return linkedSyncPromiseRef.current;
   }, [syncLinkedCharacters]);
 
@@ -637,12 +659,20 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
     const saved = await flushLocalLorebook(owner);
     if (!saved || !isCurrentVault(saved)) return;
     const failure = linkedSyncFailureRef.current;
-    if (failure?.id === saved.id) throw failure.error;
     const pendingCopy = linkedSyncRef.current;
-    const outgoing = pendingCopy?.lorebook.id === saved.id && pendingCopy.lorebook.createdAt === saved.createdAt ? pendingCopy : undefined;
+    const outgoing = pendingCopy && sameVaultOwner(pendingCopy.lorebook, saved) ? pendingCopy : undefined;
     let recoveryFailed = false;
     const result = await runLinkedLorebookTransaction(async () => {
-      const { book, conflicts } = await lorebookAttachmentService.prepareVaultSource(saved.id, captureVaultRevision(saved), outgoing).catch(error => {
+      const revision = captureVaultRevision(saved);
+      const matchingFailure = failure && sameVaultOwner(failure, saved) ? failure : undefined;
+      if (matchingFailure?.source) {
+        await lorebookAttachmentService.readVaultDecision(saved.id, revision);
+        if (await lorebookAttachmentService.hasPendingVaultDelivery(matchingFailure.source)) {
+          throw matchingFailure.error;
+        }
+      }
+      const delivery = matchingFailure && outgoing === matchingFailure.outgoing ? undefined : outgoing;
+      const { book, conflicts } = await lorebookAttachmentService.prepareVaultSource(saved.id, revision, delivery).catch(error => {
         recoveryFailed = true;
         throw error;
       });
@@ -651,14 +681,20 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
       const latest = await characterDb.getLorebook(book.id);
       return { value, latest, conflicts };
     }).catch(error => {
-      if (recoveryFailed && outgoing && linkedSyncRef.current === outgoing && !(error instanceof EmbeddedBookDecisionExpired)) {
-        const failure = { id: saved.id, error };
-        linkedSyncFailureRef.current = failure;
-        setLinkedSyncFailure(failure);
+      if (recoveryFailed && isCurrentVault(saved) && linkedSyncFailureRef.current === failure && !(error instanceof EmbeddedBookDecisionExpired)) {
+        const nextFailure = {
+          id: saved.id, createdAt: saved.createdAt, source: saved, error, outgoing,
+        };
+        linkedSyncFailureRef.current = nextFailure;
+        setLinkedSyncFailure(nextFailure);
       }
       throw error;
     });
     if (outgoing && linkedSyncRef.current === outgoing) linkedSyncRef.current = null;
+    if (sameVaultOwner(failure, saved) && linkedSyncFailureRef.current === failure) {
+      linkedSyncFailureRef.current = null;
+      setLinkedSyncFailure(null);
+    }
     if (isCurrentVault(saved)) {
       if (result.latest) currentLorebookRef.current = result.latest;
       reportLinkedConflicts(result.conflicts);
@@ -690,7 +726,9 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
     if (recoveredOnOpen.current === owner) return;
     recoveredOnOpen.current = owner;
     // Linked replacement reviews already recover before opening. Dismissing one does not apply new deliveries.
-    if (lorebookId && pendingReplacement?.vault.id !== lorebookId) void flushLinkedSync(false, lorebookId);
+    if (lorebookId && lorebookCreatedAt !== undefined && pendingReplacement?.vault.id !== lorebookId) {
+      void flushLinkedSync(false, { id: lorebookId, createdAt: lorebookCreatedAt });
+    }
   }, [flushLinkedSync, lorebookId, lorebookCreatedAt, pendingReplacement?.vault.id]);
   const displayedKeyReview = keyReview.filter(draft => draft.revision.id === lorebookId);
   const activeBookWriteFailure = retainedBookWrites.some(write => bookWriteMatches(write, currentLorebook));
@@ -701,7 +739,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
   ));
   const hasUnresolvedDrafts = useCallback((id: string | null) => {
     const owner = currentLorebookRef.current;
-    return !!id && (linkedSyncFailureRef.current?.id === id || (owner?.id === id && !!localDraftError(owner)));
+    return !!id && owner?.id === id && (sameVaultOwner(linkedSyncFailureRef.current, owner) || !!localDraftError(owner));
   }, [localDraftError]);
   const handleExportLorebook = useCallback(async () => {
     try {
@@ -886,7 +924,7 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         }
         if (isCurrentVault(owner)) await openCharacter(selection.id, { linkedDecision: decision, request });
       } catch (error) {
-        if (error instanceof ChatEditorHandoffSuperseded || !isCurrentVault(owner) || hasUnresolvedDrafts(owner.id)) return;
+        if (!request.isCurrent() || error instanceof ChatEditorHandoffSuperseded || !isCurrentVault(owner) || hasUnresolvedDrafts(owner.id)) return;
         if (!(error instanceof EmbeddedBookDecisionExpired)) {
           setLinkedOpenFailure({
             owner: { id: owner.id, createdAt: owner.createdAt },
@@ -1050,10 +1088,10 @@ export function LorebookWorkspace({ chatIntent, onMobileAgentOpenChange }: {
         </div>
       </header>
 
-      {linkedSyncFailure?.id === currentLorebook.id && (
+      {sameVaultOwner(linkedSyncFailure, currentLorebook) && (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-sm text-warning-soft-fg">
           <p className="flex-1" role="alert">{t('Could not update linked characters.')}</p>
-          <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => void flushLinkedSync(true, currentLorebook.id)}>
+          <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-hover" onClick={() => void flushLinkedSync(true, currentLorebook)}>
             {t('Retry linked sync')}
           </button>
         </div>

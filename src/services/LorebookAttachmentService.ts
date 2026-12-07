@@ -11,6 +11,7 @@ import type {
   CharacterListItem,
   CharacterLorebookAttachments,
   LorebookEntry,
+  LorebookListItem,
   LorebookEntryIdentityRemap,
   LorebookAttachmentIdentity,
   UpdateCharacterInput,
@@ -40,6 +41,10 @@ export type EmbeddedBookReplacementDecision = DestinationRevision & {
 };
 export class EmbeddedBookDecisionExpired extends Error {}
 export type VaultBookRevision = Pick<VaultLorebook, 'id' | 'createdAt' | 'updatedAt' | 'entryIdentityRemaps' | 'lorebookBodyRevisions'>;
+
+export function vaultListSelectionRevision({ createdAt, updatedAt }: Pick<LorebookListItem, 'createdAt' | 'updatedAt'>) {
+  return createdAt === undefined ? { updatedAt } : { createdAt };
+}
 
 export interface VaultKeyEdit {
   revision: VaultBookRevision;
@@ -1294,8 +1299,10 @@ export class LorebookAttachmentService {
 
   async prepareLinkedDecision(
     characterId: string, selected: LorebookAttachmentIdentity | null, targetVaultId: string, characterCreatedAt?: string,
+    targetRevision?: Partial<VaultBookRevision>,
   ) {
     return runLinkedLorebookTransaction(async () => {
+      if (targetRevision) await this.readVaultDecision(targetVaultId, targetRevision);
       const { card, decision } = await this.getEmbeddedBookReplacementTarget(characterId, selected, targetVaultId, characterCreatedAt);
       const conflicts = new Set<string>();
       for (const source of decisionVaultRevisions(decision)) {
@@ -1557,6 +1564,18 @@ export class LorebookAttachmentService {
   async writeDeferredVaultCopy(copy: DeferredLorebookCopy): Promise<LorebookCopyResult> {
     if (copy.unchanged) return { copied: 0, conflicts: [] };
     return this.applyDeferredVaultCopy(copy.lorebook.id, copy);
+  }
+
+  async hasPendingVaultDelivery(book: VaultLorebook): Promise<boolean> {
+    const source = vaultCopyBase(book);
+    const owners = await characterDb.getCharacterIdsLinkedToLorebook(book.id);
+    const links = await Promise.all(owners.map(owner => characterDb.getCharacterLorebookAttachments(owner)));
+    return links.some(link => {
+      const pending = link?.pendingVaultSync;
+      return !!pending && pending.attachment.lorebookId === book.id
+        && sameLorebookAttachment(pending.attachment, lorebookAttachmentIdentity(link))
+        && matchesPendingVaultBase(pending.source, source);
+    });
   }
 
   async resumeDeferredVaultCopy(lorebookId: string): Promise<LorebookCopyResult> {

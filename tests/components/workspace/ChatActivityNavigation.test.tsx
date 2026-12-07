@@ -338,40 +338,31 @@ it('makes global activity inert beneath the mobile Agent until the panel closes'
   expect(activity.classList.contains('z-40')).toBe(true);
 });
 
-it.each([false, true])('only leaves Import if the lorebook survives its list refresh (deleted: %s)', async deleted => {
+it.each([false, true])('only leaves Import if the lorebook survives guarded preparation (deleted: %s)', async deleted => {
   const book = {
     id: 'other-book', name: 'Other book', book: createEmptyCharacterBook('Other book'),
     version: 1, createdAt: '2026-01-01', updatedAt: '2026-01-01', tags: [],
   };
   let durable: typeof book | undefined = book;
-  let opening = false;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  const refreshStarted = vi.fn();
   vi.spyOn(characterDb, 'getLorebook').mockImplementation(async () => durable);
-  vi.spyOn(characterDb, 'updateLorebookLastOpened').mockImplementation(async () => {
-    opening = true;
-    return '2026-01-02';
-  });
-  vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async () => {
+  const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('2026-01-02');
+  const validation = vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async () => {
+    await gate;
     if (!durable) throw new Error('Lorebook not found');
     return durable;
-  });
-  vi.mocked(characterDb.getAllLorebookListItems).mockImplementation(async () => {
-    if (opening) {
-      refreshStarted();
-      await gate;
-    }
-    return [];
   });
   await act(async () => { render(<MemoryRouter initialEntries={['/import']}><App /></MemoryRouter>); });
   fireEvent.click(screen.getByRole('button', { name: 'Chat activity' }));
   fireEvent.click(within(screen.getByRole('region', { name: 'Chat activity' })).getByRole('button', { name: /Other book · Agent/ }));
-  await waitFor(() => expect(refreshStarted).toHaveBeenCalled());
+  await waitFor(() => expect(validation).toHaveBeenCalled());
+  expect(stamp).not.toHaveBeenCalled();
   expect(screen.getByText('Import route')).toBeTruthy();
   if (deleted) durable = undefined;
   await act(async () => release());
   if (deleted) {
+    expect(stamp).not.toHaveBeenCalled();
     expect((await screen.findByRole('alert')).textContent).toBe('Could not open this chat.');
     expect(screen.getByText('Import route')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Chat activity' }).getAttribute('aria-expanded')).toBe('true');
@@ -383,43 +374,33 @@ it.each([false, true])('only leaves Import if the lorebook survives its list ref
   }
 });
 
-it.each([false, true])('reports deletion while activity data refreshes (target was last row: %s)', async onlyRow => {
+it.each([false, true])('reports deletion while the Activity destination is being prepared (target was last row: %s)', async onlyRow => {
   const book = {
     id: 'other-book', name: 'Other book', book: createEmptyCharacterBook('Other book'),
     version: 1, createdAt: '2026-01-01', updatedAt: '2026-01-01', tags: [],
   };
   mocks.rows = onlyRow ? [mocks.bookRow] : [mocks.row, mocks.bookRow];
   let durable: typeof book | undefined = book;
-  let opening = false;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  const refreshStarted = vi.fn();
   vi.spyOn(characterDb, 'getLorebook').mockImplementation(async () => durable);
-  vi.spyOn(characterDb, 'updateLorebookLastOpened').mockImplementation(async () => {
-    opening = true;
-    return '2026-01-02';
-  });
+  const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('2026-01-02');
   const validation = vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async () => {
+    await gate;
     if (!durable) throw new Error('Lorebook not found');
     return durable;
-  });
-  vi.mocked(characterDb.getAllLorebookListItems).mockImplementation(async () => {
-    if (opening) {
-      refreshStarted();
-      await gate;
-    }
-    return [];
   });
   const app = () => <MemoryRouter initialEntries={['/import']}><App /></MemoryRouter>;
   const { rerender } = render(app());
   fireEvent.click(screen.getByRole('button', { name: 'Chat activity' }));
   fireEvent.click(within(screen.getByRole('region', { name: 'Chat activity' })).getByRole('button', { name: /Other book · Agent/ }));
-  await waitFor(() => expect(refreshStarted).toHaveBeenCalled());
+  await waitFor(() => expect(validation).toHaveBeenCalled());
+  expect(stamp).not.toHaveBeenCalled();
   durable = undefined;
   mocks.rows = onlyRow ? [] : [mocks.row];
   rerender(app());
   await act(async () => release());
-  await waitFor(() => expect(validation).toHaveBeenCalled());
+  expect(stamp).not.toHaveBeenCalled();
   expect(screen.getByText('Import route')).toBeTruthy();
   expect(mocks.dismiss).not.toHaveBeenCalled();
   expect(screen.queryByRole('alert')?.textContent).toBe('Could not open this chat.');

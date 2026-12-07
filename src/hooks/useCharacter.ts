@@ -24,7 +24,7 @@ import {
 } from '../utils/workspaceExclusive';
 import { discardPendingSavesForCharacter } from '../utils/characterPendingSaveDiscard';
 import {
-  beginChatEditorOpen, cancelChatOwner, completeChatEditorHandoff, releaseChatEditors,
+  beginChatEditorOpen, cancelChatOwner, ChatEditorHandoffSuperseded, completeChatEditorHandoff, releaseChatEditors,
   type ChatEditorOpenRequest,
 } from '../utils/chatSessionFlush';
 import { showLinkedLorebookConflicts } from '../utils/linkedLorebookFeedback';
@@ -32,6 +32,10 @@ import {
   dropPendingChatWritesForOwner,
   pendingChatWritesForOwner,
 } from '../services/ChatHistoryService';
+
+import { useLibraryList } from './useLibraryList';
+
+const readCharacterList = () => characterDb.getAllCharacterListItems();
 
 const IMPORTED_CHARACTER_FLAG = 'character_vault_imported';
 
@@ -54,10 +58,11 @@ interface CharacterOpenOptions {
   createdAt?: string;
   linkedDecision?: EmbeddedBookReplacementDecision;
   request?: ChatEditorOpenRequest;
+  onSelect?: (createdAt: string) => void;
 }
 
 export interface CharacterOperations {
-  createCharacter: (input: CreateCharacterInput) => Promise<Character>;
+  createCharacter: (input: CreateCharacterInput, options?: { open?: boolean }) => Promise<Character>;
   openCharacter: (characterId: string, options?: CharacterOpenOptions) => Promise<boolean>;
   closeCharacter: () => void;
   deleteCharacter: (characterId: string) => Promise<void>;
@@ -84,22 +89,16 @@ export interface CharacterOperations {
  */
 export function useCharacter(): [CharacterResult, CharacterOperations] {
   const [characters, setCharacters] = useState<Character[]>([]);
-  const [characterListItems, setCharacterListItems] = useState<CharacterListItem[]>([]);
   const [currentCharacterId, setCurrentCharacterId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [characterListItems, refreshCharacters, setCharacterListItems] = useLibraryList(
+    readCharacterList, setError, 'Failed to refresh characters',
+  );
   const [settings, setSettings] = useState<CharacterVaultSettings | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const specUpdateSequenceRef = useRef<Map<string, number>>(new Map());
-  useEffect(() => {
-    const subscription = liveQuery(() => characterDb.getAllCharacterListItems()).subscribe({
-      next: setCharacterListItems,
-      error: (reason: Error) => setError(reason),
-    });
-    return () => subscription.unsubscribe();
-  }, []);
-
   useEffect(() => {
     if (!currentCharacterId) return;
     const subscription = liveQuery(() => characterDb.getCharacter(currentCharacterId)).subscribe({
@@ -142,11 +141,10 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
     async function loadData() {
       try {
         setIsLoading(true);
-        const [items, prefs] = await Promise.all([
-          characterDb.getAllCharacterListItems(),
+        const [, prefs] = await Promise.all([
+          refreshCharacters(),
           characterDb.getSettings(),
         ]);
-        setCharacterListItems(items);
         setSettings(prefs);
         // Don't restore last active character - always start at character selection
       } catch (err) {
@@ -156,58 +154,61 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       }
     }
     loadData();
-  }, []);
-
-  /**
-   * Refresh characters list (list items only)
-   */
-  const refreshCharacters = useCallback(async () => {
-    try {
-      const items = await characterDb.getAllCharacterListItems();
-      setCharacterListItems(items);
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error('Failed to refresh characters'));
-    }
-  }, []);
+  }, [refreshCharacters]);
 
   /**
    * Create a new character
    */
-  const createCharacter = useCallback(async (input: CreateCharacterInput): Promise<Character> => {
+  const createCharacter = useCallback(async (input: CreateCharacterInput, { open = true } = {}): Promise<Character> => {
+    const updateLibrary = (card: Character) => {
+      setCharacterListItems((prev) => [toCharacterListItem(card), ...prev.filter(item => item.id !== card.id)]);
+    };
+    if (!open) {
+      const saved = await characterDb.createCharacter(input);
+      updateLibrary(saved);
+      return saved;
+    }
     const request = beginChatEditorOpen();
-    const { character } = await completeChatEditorHandoff(async () => {
-      const created = await characterDb.createCharacter(input);
-      try {
-        return await characterDb.transaction('rw', [characterDb.characters, characterDb.characterListIndex, characterDb.settings], async () => {
+    let created: Character | undefined;
+    try {
+      const { character } = await completeChatEditorHandoff(async () => {
+        const saved = await characterDb.createCharacter(input);
+        created = saved;
+        try {
+          return await characterDb.transaction('rw', [characterDb.characters, characterDb.characterListIndex, characterDb.settings], async () => {
+            request.assertCurrent();
+            const lastOpenedAt = await characterDb.updateLastOpened(saved.id);
+            request.assertCurrent();
+            const preferences = settingsRef.current
+              ? await characterDb.updateSettings({ lastActiveCharacterId: saved.id })
+              : null;
+            request.assertCurrent();
+            return { character: { ...saved, lastOpenedAt }, preferences };
+          });
+        } catch {
           request.assertCurrent();
-          const lastOpenedAt = await characterDb.updateLastOpened(created.id);
-          request.assertCurrent();
-          const preferences = settingsRef.current
-            ? await characterDb.updateSettings({ lastActiveCharacterId: created.id })
-            : null;
-          request.assertCurrent();
-          return { character: { ...created, lastOpenedAt }, preferences };
-        });
-      } catch {
-        request.assertCurrent();
-        // The new card is still durable if writing its opening metadata fails.
-        return { character: created, preferences: null };
-      }
-    }, ({ character: opened, preferences }) => {
-      dropOpenLorebookPayload();
-      setCharacters([opened]);
-      setCharacterListItems((prev) => [toCharacterListItem(opened), ...prev.filter(item => item.id !== opened.id)]);
-      setCurrentCharacterId(opened.id);
-      if (preferences) setSettings(preferences);
-    }, { request });
-    return character;
-  }, []);
+          return { character: saved, preferences: null };
+        }
+      }, ({ character: opened, preferences }) => {
+        dropOpenLorebookPayload();
+        setCharacters([opened]);
+        updateLibrary(opened);
+        setCurrentCharacterId(opened.id);
+        if (preferences) setSettings(preferences);
+      }, { request });
+      return character;
+    } catch (error) {
+      if (!created || !(error instanceof ChatEditorHandoffSuperseded)) throw error;
+      updateLibrary(created);
+      return created;
+    }
+  }, [setCharacterListItems]);
 
   /**
    * Open a character for editing
    */
   const openCharacter = useCallback(async (characterId: string, {
-    createdAt, linkedDecision, request = beginChatEditorOpen(),
+    createdAt, linkedDecision, request = beginChatEditorOpen(), onSelect,
   }: CharacterOpenOptions = {}): Promise<boolean> => {
     const showOpenedCharacter = (saved: Awaited<ReturnType<typeof characterDb.recordLastActiveCharacter>>, lastOpenedAt: string) => {
       if (!saved) return;
@@ -220,6 +221,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       );
     };
     try {
+      request.assertCurrent();
       if (!linkedDecision) {
         await releaseChatEditors();
         request.assertCurrent();
@@ -230,6 +232,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
           return false;
         }
         createdAt = selected.createdAt;
+        onSelect?.(createdAt);
       }
 
       const { conflicts } = await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
@@ -259,7 +262,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       setError(err instanceof Error ? err : new Error('Failed to open character'));
       return false;
     }
-  }, []);
+  }, [setCharacterListItems]);
 
   /**
    * Close the current character
@@ -295,7 +298,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       setError(err instanceof Error ? err : new Error('Failed to delete character'));
       throw err;
     }
-  }, [currentCharacterId]);
+  }, [currentCharacterId, setCharacterListItems]);
 
   /**
    * Update a character
@@ -326,7 +329,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       setError(err instanceof Error ? err : new Error('Failed to update character'));
       throw err;
     }
-  }, []);
+  }, [setCharacterListItems]);
 
   /**
    * Update a specific spec field
@@ -361,7 +364,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       setError(err instanceof Error ? err : new Error('Failed to update spec field'));
       throw err;
     }
-  }, []);
+  }, [setCharacterListItems]);
 
   /**
    * Duplicate a character
@@ -391,7 +394,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       setError(err instanceof Error ? err : new Error('Failed to duplicate character'));
       throw err;
     }
-  }, []);
+  }, [setCharacterListItems]);
 
   const setCharacterFavorite = useCallback(async (
     characterId: string,
@@ -409,7 +412,7 @@ export function useCharacter(): [CharacterResult, CharacterOperations] {
       setError(err instanceof Error ? err : new Error('Failed to update favorite'));
       throw err;
     }
-  }, []);
+  }, [setCharacterListItems]);
 
   /**
    * Update settings

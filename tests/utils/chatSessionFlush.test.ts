@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   beginChatEditorOpen, cancelChatOwner, ChatEditorHandoffSuperseded, completeChatEditorHandoff, flushChatOwner,
-  registerChatEditor, registerChatOwnerCancellation, releaseChatEditors,
+  invalidateChatEditorOpens, registerChatEditor, registerChatOwnerCancellation, releaseChatEditors, runChatEditorOpen,
 } from '../../src/utils/chatSessionFlush';
 
 describe('chat editor bridge', () => {
@@ -80,5 +80,16 @@ describe('chat editor bridge', () => {
     expect(publish).not.toHaveBeenCalled();
     await expect(completeChatEditorHandoff(prepare, publish, { request: later })).resolves.toBe(true);
     expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('expires a failed preflight if navigation replaced its route', async () => {
+    let reject: (error: Error) => void = () => undefined;
+    const read = new Promise<void>((_, onFailure) => { reject = onFailure; });
+    const request = runChatEditorOpen(() => read);
+    invalidateChatEditorOpens();
+    reject(new Error('A discarded read failed'));
+    await expect(request).rejects.toBeInstanceOf(ChatEditorHandoffSuperseded);
+    await expect(runChatEditorOpen(async () => { throw new Error('Live read failure'); }))
+      .rejects.toThrow('Live read failure');
   });
 });

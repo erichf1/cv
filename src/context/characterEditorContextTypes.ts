@@ -141,6 +141,7 @@ export interface CharacterEditorContextValue {
   specDraftValue?: string | string[];
   hasFailedLinkedSync: boolean;
   retryLinkedBookSync: () => Promise<void>;
+  clearResolvedLinkedSync: () => Promise<void>;
   discardedExtensionsRevision: number;
   extensionsDraftText?: string;
   recoverCharacterSave: (retry: boolean) => Promise<void>;
@@ -148,7 +149,7 @@ export interface CharacterEditorContextValue {
   /** Update a specific spec field */
   updateSpecField: (field: keyof Character['data']['spec'], value: string | string[]) => Promise<Character>;
   /** Commit queued debounced character/spec saves and return the latest card */
-  flushPendingSaves: () => Promise<Character | null>;
+  flushPendingSaves: (mode?: 'all' | 'local') => Promise<Character | null>;
   replaceEmbeddedLorebook: (decision: EmbeddedBookReplacementDecision, book: CharacterBook) => Promise<void>;
   /** Greeting index last shown for a character while the workspace is open; 0 when none. */
   getLastGreetingIndex: (characterId: string) => number;

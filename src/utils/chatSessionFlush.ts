@@ -5,6 +5,7 @@ type Flush = () => void | Promise<void>;
 type Cancel = (type: ChatOwnerType, id: string) => Promise<void>;
 
 export interface ChatEditorOpenRequest {
+  isCurrent(): boolean;
   assertCurrent(): void;
 }
 
@@ -21,12 +22,27 @@ let cancel: Cancel | undefined;
 
 export function beginChatEditorOpen(): ChatEditorOpenRequest {
   const request = {
+    isCurrent: () => latestOpenRequest === request,
     assertCurrent() {
-      if (latestOpenRequest !== request) throw new ChatEditorHandoffSuperseded();
+      if (!request.isCurrent()) throw new ChatEditorHandoffSuperseded();
     },
   };
   latestOpenRequest = request;
   return request;
+}
+
+export function invalidateChatEditorOpens(): void {
+  latestOpenRequest = undefined;
+}
+
+export async function runChatEditorOpen<T>(operation: (request: ChatEditorOpenRequest) => Promise<T>): Promise<T> {
+  const request = beginChatEditorOpen();
+  try {
+    return await operation(request);
+  } catch (error) {
+    request.assertCurrent();
+    throw error;
+  }
 }
 
 export function registerChatEditor(

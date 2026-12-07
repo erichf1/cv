@@ -43,12 +43,12 @@ export function CharacterSelectionView({
   const { lorebookListItems, createLorebook, importLorebookFile, refreshLorebooks } =
     useLorebookContext();
 
-  const handleOpenCharacter = async (id: string) => {
-    const selected = characterListItems.find(item => item.id === id);
-    if (!selected) return;
+  const handleOpenCharacter = async (id: string, capturedCreatedAt?: string) => {
+    const createdAt = capturedCreatedAt ?? characterListItems.find(item => item.id === id)?.createdAt;
+    if (createdAt === undefined) return;
     const open = async () => {
       try {
-        if (await openCharacter(id, { createdAt: selected.createdAt })) return;
+        if (await openCharacter(id, { createdAt })) return;
         showEphemeralToast({ type: 'error', title: t('Could not open character'),
           action: { label: t('Retry'), onClick: () => void open() } });
       } catch (error) {
@@ -189,7 +189,8 @@ export function CharacterSelectionView({
       await createCharacter({ name });
       setNewItemName('');
       setIsCreating(false);
-    } catch {
+    } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
       showEphemeralToast({
         type: 'error',
         title: vaultTab === 'lorebooks' ? t('Failed to create lorebook') : t('Failed to create character'),
@@ -338,9 +339,9 @@ export function CharacterSelectionView({
             onCancel={io.cancelCardExport}
             onExport={io.confirmCardExport}
             onOpenCard={() => {
-              const { id } = io.cardExportCheck!;
+              const { id, decision } = io.cardExportCheck!;
               io.cancelCardExport();
-              void handleOpenCharacter(id);
+              void handleOpenCharacter(id, decision.createdAt);
             }}
           />
         )}

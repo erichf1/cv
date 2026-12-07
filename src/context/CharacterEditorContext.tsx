@@ -32,6 +32,7 @@ import {
   DEFAULT_MACRO_AUTO_CONVERT,
   EMPTY_CUSTOM_CONTEXT_META,
   lorebookAttachmentIdentity,
+  sameLorebookAttachment,
   normalizeDefaultChatPanel,
   normalizeMacroHighlight,
   normalizeRoleplayHighlight,
@@ -335,6 +336,20 @@ export default function CharacterEditorProvider({ children }: CharacterEditorPro
     }
   }, [enqueueLinkedBookSync]);
 
+  const clearResolvedLinkedSync = useCallback(async () => {
+    const sync = linkedBookSyncRef.current;
+    const failure = sync?.failure;
+    if (!sync || !failure) return;
+    const queue = sync.queue;
+    const link = await characterDb.getCharacterLorebookAttachments(sync.characterId);
+    const attachment = lorebookAttachmentIdentity(link);
+    if (attachment && [link?.pendingEmbeddedSync, link?.pendingVaultSync]
+      .some(job => sameLorebookAttachment(job?.attachment, attachment))) return;
+    if (linkedBookSyncRef.current !== sync || sync.failure !== failure || sync.queue !== queue) return;
+    sync.failure = undefined;
+    setFailedLinkedSyncOwner(null);
+  }, []);
+
   const saveCharacter = useCallback(async (
     characterId: string,
     input: UpdateCharacterInput,
@@ -345,7 +360,10 @@ export default function CharacterEditorProvider({ children }: CharacterEditorPro
     if (replace) {
       const sync = linkedBookSyncRef.current;
       await sync?.queue;
-      if (sync?.failure) throw sync.failure.error;
+      if (sync?.failure) {
+        await clearResolvedLinkedSync();
+        if (sync.failure) throw sync.failure.error;
+      }
       return updateCharacterBase(characterId, input, true);
     }
     return updateCharacterBase(characterId, input, false, (save) => {
@@ -356,7 +374,7 @@ export default function CharacterEditorProvider({ children }: CharacterEditorPro
       }
       void enqueueLinkedBookSync(sync, save);
     }, draft, ownerCreatedAt);
-  }, [enqueueLinkedBookSync, updateCharacterBase]);
+  }, [clearResolvedLinkedSync, enqueueLinkedBookSync, updateCharacterBase]);
 
   const updateBlockedDrafts = useCallback((update: (drafts: BlockedEmbeddedDraft[]) => BlockedEmbeddedDraft[]) => {
     blockedDraftsRef.current = update(blockedDraftsRef.current);
@@ -583,7 +601,7 @@ export default function CharacterEditorProvider({ children }: CharacterEditorPro
     }
   }, [settleSaveStatus, updateSpecFieldBase]);
 
-  const flushPendingSaves = useCallback(async (): Promise<Character | null> => {
+  const flushPendingSaves = useCallback(async (mode: 'all' | 'local' = 'all'): Promise<Character | null> => {
     const character = currentCharacterRef.current;
     if (!character) {
       return null;
@@ -623,10 +641,13 @@ export default function CharacterEditorProvider({ children }: CharacterEditorPro
     const sync = linkedBookSyncRef.current;
     if (sync?.characterId === characterId) {
       await sync.queue;
-      if (sync.failure) throw sync.failure.error;
+      if (sync.failure && mode === 'all') {
+        await clearResolvedLinkedSync();
+        if (sync.failure) throw sync.failure.error;
+      }
     }
     return await characterDb.getCharacter(characterId) ?? null;
-  }, [claimCharacterUpdate, commitQueuedCharacterUpdates, commitQueuedSpecFieldUpdate]);
+  }, [claimCharacterUpdate, clearResolvedLinkedSync, commitQueuedCharacterUpdates, commitQueuedSpecFieldUpdate]);
 
   const recoverCharacterSave = useCallback(async (retry: boolean) => {
     const character = currentCharacterRef.current;
@@ -1537,6 +1558,7 @@ export default function CharacterEditorProvider({ children }: CharacterEditorPro
     specDraftValue: specDrafts[`${currentCharacterId}:${activeSection}`]?.value,
     hasFailedLinkedSync: !!currentCharacterId && failedLinkedSyncOwner === currentCharacterId,
     retryLinkedBookSync,
+    clearResolvedLinkedSync,
     discardedExtensionsRevision,
     extensionsDraftText: extensionsDraft?.characterId === currentCharacterId && extensionsDraft.createdAt === currentCharacter?.createdAt
       ? extensionsDraft.text : undefined,

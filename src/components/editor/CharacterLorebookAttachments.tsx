@@ -10,10 +10,10 @@ import React, {
 import { createPortal } from 'react-dom';
 import { Book, Copy, ExternalLink, Link2, Trash2 } from 'lucide-react';
 import type { CharacterBook, LorebookAttachmentIdentity, LorebookListItem, VaultLorebook } from '../../db/characterTypes';
-import { lorebookAttachmentIdentity, sameLorebookAttachment } from '../../db/characterTypes';
+import { lorebookAttachmentIdentity } from '../../db/characterTypes';
 import {
   cloneBookForEmbed,
-  EmbeddedBookDecisionExpired,
+  EmbeddedBookDecisionExpired, vaultListSelectionRevision,
   lorebookAttachmentService,
   runLinkedLorebookTransaction,
   type EmbeddedBookReplacementDecision,
@@ -25,7 +25,7 @@ import { flushLorebookDraft } from './lorebook/draftFlush';
 import { FieldInfoTip } from './lorebook/FieldInfoTip';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
-import { beginChatEditorOpen, ChatEditorHandoffSuperseded } from '../../utils/chatSessionFlush';
+import { ChatEditorHandoffSuperseded, runChatEditorOpen } from '../../utils/chatSessionFlush';
 import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
 import type { LorebookAttachmentControls } from './lorebook/types';
 import { useLocale } from '../../i18n';
@@ -58,7 +58,7 @@ interface AttachmentApi {
   menuOpen: boolean;
   openMenu: (anchor: HTMLElement) => void;
   closeMenu: () => void;
-  handleAttach: (lorebookId: string) => void;
+  handleAttach: (item: LorebookListItem) => void;
   handleDetach: () => void;
   handleOpenInVault: () => void;
   canOpenInVault: boolean;
@@ -82,7 +82,7 @@ export function LorebookAttachmentProvider({
 }): React.ReactElement {
   const { t } = useLocale();
   const { lorebookListItems, openLorebook, createAndOpenLinkedLorebook, refreshLorebooks } = useLorebookContext();
-  const { currentCharacter, flushPendingSaves, lorebookAttachment } = useCharacterEditorContext();
+  const { currentCharacter, flushPendingSaves, clearResolvedLinkedSync, lorebookAttachment } = useCharacterEditorContext();
   const [resolved, setResolved] = useState<ResolvedLorebookAttachment[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -221,7 +221,7 @@ export function LorebookAttachmentProvider({
 
   const flushEditorSaves = useCallback(async () => {
     flushLorebookDraft();
-    await flushPendingSaves();
+    await flushPendingSaves('local');
   }, [flushPendingSaves]);
 
   const runRetriableOperation = useCallback(async function run<T>(
@@ -289,13 +289,17 @@ export function LorebookAttachmentProvider({
   );
 
   const handleAttach = useCallback(
-    async (lorebookId: string) => {
+    async (item: LorebookListItem) => {
       if (busy || currentCharacter?.id !== characterId) return;
+      const lorebookId = item.id;
+      const targetRevision = vaultListSelectionRevision(item);
       setBusy(true);
       try {
         await runRetriableOperation('Could not prepare lorebook attachment', async () => {
           await flushEditorSaves();
-          return lorebookAttachmentService.prepareLinkedDecision(characterId, attached?.attachment ?? null, lorebookId, currentCharacter.createdAt);
+          return lorebookAttachmentService.prepareLinkedDecision(
+            characterId, attached?.attachment ?? null, lorebookId, currentCharacter.createdAt, targetRevision,
+          );
         }, async ({ decision, source, linked, conflicts }) => {
           reportLinkedConflicts(conflicts);
           if (decision.attachment && decision.attachment.lorebookId !== lorebookId) {
@@ -348,12 +352,13 @@ export function LorebookAttachmentProvider({
           return prepared.conflicts;
         });
         showLinkedLorebookConflicts(conflicts, t);
+        void clearResolvedLinkedSync().catch(console.error);
         await Promise.allSettled([reload()]);
       });
     } finally {
       if (mountedRef.current) setBusy(false);
     }
-  }, [attached, busy, characterId, currentCharacter?.createdAt, flushEditorSaves, reload, runRetriableOperation, t]);
+  }, [attached, busy, characterId, clearResolvedLinkedSync, currentCharacter?.createdAt, flushEditorSaves, reload, runRetriableOperation, t]);
 
   const pushEmbeddedAndOpen = useCallback(
     async (lorebookId: string) => {
@@ -362,8 +367,7 @@ export function LorebookAttachmentProvider({
       }
       const selected = attached.attachment;
       let decision: EmbeddedBookReplacementDecision | undefined;
-      await runRetriableOperation('Could not open vault lorebook', async () => {
-        const request = beginChatEditorOpen();
+      await runRetriableOperation('Could not open vault lorebook', () => runChatEditorOpen(async request => {
         if (!decision) {
           await flushEditorSaves();
           if (!mountedRef.current) return;
@@ -372,7 +376,7 @@ export function LorebookAttachmentProvider({
           ));
         }
         if (mountedRef.current) await openLorebook(lorebookId, { linkedDecision: decision, reconcile: true, request });
-      });
+      }));
     },
     [attached?.attachment, characterId, currentCharacter?.createdAt, flushEditorSaves, openLorebook, runRetriableOperation],
   );
@@ -417,34 +421,36 @@ export function LorebookAttachmentProvider({
       return;
     }
 
+    const selection = { createdAt: currentCharacter?.createdAt, attachment: attached?.attachment ?? null };
     setBusy(true);
     try {
-      await flushEditorSaves();
-      if (!mountedRef.current) return;
-      const { book, decision } = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
-        createdAt: currentCharacter?.createdAt, attachment: attached?.attachment ?? null,
-      });
-      if (!mountedRef.current) return;
-      if (!sameLorebookAttachment(attached?.attachment ?? null, decision.attachment)) {
-        throw new EmbeddedBookDecisionExpired('The lorebook attachment changed. Try again.');
-      }
-      const entryCount = book?.entries.length ?? 0;
-      if (!entryCount) throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
-      const createOk = await requestConfirm({
-        title: 'Open in the lorebook vault editor?',
-        message: `A vault copy will be created from this character's embedded lorebook (${formatEntryCount(entryCount)}), attached to the character, and opened.`,
-        confirmLabel: 'Create and open',
-        variant: 'default',
-      });
-      if (!createOk) return;
-      if (!mountedRef.current) return;
-      await runRetriableOperation('Could not create vault lorebook', () => createAndOpenLinkedLorebook(decision));
-    } catch (err) {
-      console.error('Failed to open lorebook in vault:', err);
-      showEphemeralToast({
-        type: 'error',
-        title: t('Could not create vault lorebook'),
-        message: err instanceof Error ? err.message : t('Could not create or open the vault lorebook.'),
+      await runRetriableOperation('Could not create vault lorebook', () => runChatEditorOpen(async request => {
+        await flushEditorSaves();
+        if (!mountedRef.current) return;
+        request.assertCurrent();
+        const { book, decision } = await lorebookAttachmentService.prepareCharacterDecision(characterId, selection);
+        request.assertCurrent();
+        if (!mountedRef.current) return;
+        const entryCount = book?.entries.length ?? 0;
+        if (!entryCount) throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
+        const createOk = await requestConfirm({
+          title: 'Open in the lorebook vault editor?',
+          message: `A vault copy will be created from this character's embedded lorebook (${formatEntryCount(entryCount)}), attached to the character, and opened.`,
+          confirmLabel: 'Create and open',
+          variant: 'default',
+        });
+        if (!createOk || !mountedRef.current) return;
+        request.assertCurrent();
+        return { decision, request };
+      }), async (prepared) => {
+        if (!prepared?.request.isCurrent()) return;
+        const { decision } = prepared;
+        let firstAttempt = true;
+        await runRetriableOperation('Could not create vault lorebook', () => {
+          if (!firstAttempt) return runChatEditorOpen(request => createAndOpenLinkedLorebook(decision, request));
+          firstAttempt = false;
+          return createAndOpenLinkedLorebook(decision, prepared.request);
+        });
       });
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -487,7 +493,7 @@ export function LorebookAttachmentProvider({
       menuOpen,
       openMenu,
       closeMenu,
-      handleAttach: (id) => void handleAttach(id),
+      handleAttach: (item) => void handleAttach(item),
       handleDetach: () => void handleDetach(),
       handleOpenInVault: () => void handleOpenInVault(),
       canOpenInVault:
@@ -666,7 +672,7 @@ function AttachmentPanel(): React.ReactElement | null {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => handleAttach(item.id)}
+                  onClick={() => handleAttach(item)}
                   disabled={busy}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-fg hover:bg-hover disabled:opacity-50"
                 >

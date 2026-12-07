@@ -25,7 +25,8 @@ vi.mock('../../../src/context', () => ({
   useLorebookContext: () => ({ lorebookListItems: fixture.books, openLorebook: vi.fn(), refreshLorebooks: vi.fn() }),
 }));
 
-vi.mock('../../../src/services/LorebookAttachmentService', () => ({
+vi.mock('../../../src/services/LorebookAttachmentService', async importOriginal => ({
+  ...(await importOriginal()),
   lorebookAttachmentService: {
     resumeVaultCopyToCard: async () => false,
     resolve: async () => [{

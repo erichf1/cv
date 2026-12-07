@@ -16,9 +16,9 @@ import {
 import type { CharacterListItem, LorebookListItem } from '../../db/characterTypes';
 import { useCharacterContext, useLorebookContext } from '../../context';
 import {
-  EmbeddedBookDecisionExpired, lorebookAttachmentService, type EmbeddedBookReplacementDecision, type VaultBookRevision,
+  EmbeddedBookDecisionExpired, lorebookAttachmentService, vaultListSelectionRevision, type EmbeddedBookReplacementDecision, type VaultBookRevision,
 } from '../../services/LorebookAttachmentService';
-import { beginChatEditorOpen, ChatEditorHandoffSuperseded, releaseChatEditors } from '../../utils/chatSessionFlush';
+import { ChatEditorHandoffSuperseded, releaseChatEditors, runChatEditorOpen } from '../../utils/chatSessionFlush';
 import { captureListLorebook, prepareVaultDeletion, type VaultDeletionDecision } from '../../hooks/useLorebook';
 import { showEphemeralToast } from '../../utils/ephemeralToast';
 import { showLinkedLorebookConflicts } from '../../utils/linkedLorebookFeedback';
@@ -168,47 +168,59 @@ export function LorebookVaultView({
     }
   };
 
-  const handleOpen = ({ id, createdAt, updatedAt }: LorebookListItem) => {
-    let selectedCreatedAt = createdAt;
-    return runOperation('Could not open lorebook', async () => {
-      const request = beginChatEditorOpen();
+  const handleOpen = (book: LorebookListItem) => {
+    const { id } = book;
+    let selectedCreatedAt = book.createdAt;
+    return runOperation('Could not open lorebook', () => runChatEditorOpen(async request => {
       // Older list rows have only a saved revision. Resolve their incarnation once for Retry.
-      selectedCreatedAt ??= (await lorebookAttachmentService.readVaultDecision(id, { updatedAt })).createdAt;
+      selectedCreatedAt ??= (await lorebookAttachmentService.readVaultDecision(id, vaultListSelectionRevision(book))).createdAt;
       await openLorebook(id, { createdAt: selectedCreatedAt, request });
-    });
+    }));
   };
 
-  const reviewLinkedCopies = (id: string, linkedDecision: EmbeddedBookReplacementDecision) =>
-    runOperation('Could not open linked lorebook', async () => {
-      const request = beginChatEditorOpen();
-      await releaseChatEditors();
-      await openLorebook(id, { linkedDecision, request });
-    });
+  const reviewLinkedCopies = async (id: string, linkedDecision: EmbeddedBookReplacementDecision): Promise<void> => {
+    try {
+      await runChatEditorOpen(async request => {
+        await releaseChatEditors();
+        await openLorebook(id, { linkedDecision, request });
+      });
+    } catch (error) {
+      if (error instanceof ChatEditorHandoffSuperseded) return;
+      showEphemeralToast({
+        type: 'error',
+        title: t('Could not open linked lorebook'),
+        message: error instanceof Error ? t(error.message) : t('Please try again.'),
+        durationMs: 10000,
+        action: error instanceof EmbeddedBookDecisionExpired ? undefined
+          : { label: t('Retry'), onClick: () => void reviewLinkedCopies(id, linkedDecision) },
+      });
+    }
+  };
 
   const openLinkedCharacter = (book: LorebookListItem, characterId: string) => {
     const selected = charactersById.get(characterId);
     let expected: EmbeddedBookReplacementDecision | undefined;
-    return runOperation('Could not open linked character', async () => {
-      const request = beginChatEditorOpen();
+    return runOperation('Could not open linked character', () => runChatEditorOpen(async request => {
       if (!selected) throw new EmbeddedBookDecisionExpired('The linked character changed. Try again.');
       await releaseChatEditors();
       request.assertCurrent();
       if (!expected) {
         const { decision, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(characterId, {
           createdAt: selected.createdAt,
-          vault: { id: book.id, ...(book.createdAt ? { createdAt: book.createdAt } : { updatedAt: book.updatedAt }) },
+          vault: { id: book.id, ...vaultListSelectionRevision(book) },
         });
+        request.assertCurrent();
         expected = decision;
         showLinkedLorebookConflicts(conflicts, t);
       }
       await openCharacter(characterId, { linkedDecision: expected, request });
-    });
+    }));
   };
 
   const handleDuplicate = (item: LorebookListItem) => {
     let expected: VaultBookRevision | undefined;
     return runOperation('Failed to copy lorebook', async () => {
-      expected ??= await captureListLorebook(item.id, item.createdAt);
+      expected ??= await captureListLorebook(item.id, vaultListSelectionRevision(item));
       await duplicateLorebook(item.id, `${item.name} (Copy)`, expected);
     });
   };
@@ -216,7 +228,7 @@ export function LorebookVaultView({
   const handleExport = (item: LorebookListItem) => {
     let expected: VaultBookRevision | undefined;
     return runOperation('Could not export lorebook', async () => {
-      expected ??= await captureListLorebook(item.id, item.createdAt);
+      expected ??= await captureListLorebook(item.id, vaultListSelectionRevision(item));
       const conflicts = await exportLorebook(item.id, expected);
       for (const decision of conflicts) {
         const name = charactersById.get(decision.characterId)?.name;
@@ -250,7 +262,7 @@ export function LorebookVaultView({
   }, [lorebookListItems, searchQuery, linkedByBook]);
 
   const handleDelete = (item: LorebookListItem) => runOperation('Delete failed', async () => {
-    setPendingDelete(await prepareVaultDeletion(item.id, item.createdAt));
+    setPendingDelete(await prepareVaultDeletion(item.id, vaultListSelectionRevision(item)));
   });
 
   const handleConfirmDelete = async () => {

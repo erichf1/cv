@@ -7,7 +7,6 @@ import React, { createContext, type ReactNode } from 'react';
 import { useCharacter, type CharacterOperations } from '../hooks/useCharacter';
 import type {
   Character,
-  CreateCharacterInput,
   CharacterVaultSettings,
   CharacterListItem,
 } from '../db/characterTypes';
@@ -21,7 +20,7 @@ interface CharacterContextValue {
   isCharacterOpen: boolean;
 
   // Character operations
-  createCharacter: (input: CreateCharacterInput) => Promise<Character>;
+  createCharacter: CharacterOperations['createCharacter'];
   openCharacter: CharacterOperations['openCharacter'];
   closeCharacter: () => void;
   deleteCharacter: (characterId: string) => Promise<void>;

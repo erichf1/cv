@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Dexie, { liveQuery as observeDexie } from 'dexie';
-import { MemoryRouter } from 'react-router-dom';
+import { StrictMode } from 'react';
+import { HashRouter, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../../../src/App';
 import { customContextService } from '../../../src/services/CustomContextService';
@@ -30,6 +31,7 @@ vi.mock('dexie', async (importOriginal) => {
 vi.mock('dexie-react-hooks', () => ({ useLiveQuery: vi.fn() }));
 vi.mock('../../../src/utils/ephemeralToast', () => ({ showEphemeralToast: vi.fn() }));
 const mocks = vi.hoisted(() => ({
+  studio: undefined as typeof import('../../../src/pages/ai-creation-studio/AICreationStudio').AICreationStudio | undefined,
   rows: undefined as ChatRun[] | undefined,
   dismiss: vi.fn<(run: ChatRun) => Promise<void>>().mockResolvedValue(undefined),
   start: vi.fn(() => () => undefined),
@@ -58,7 +60,24 @@ vi.mock('../../../src/components/WelcomeTutorial', () => ({
 }));
 vi.mock('../../../src/components/StagingTesterNotes', () => ({ StagingTesterNotes: () => null }));
 vi.mock('../../../src/pages/ImportPage', () => ({ ImportPage: () => <main>Import route</main> }));
-vi.mock('../../../src/pages/ai-creation-studio/AICreationStudio', () => ({ AICreationStudio: () => null }));
+vi.mock('../../../src/pages/ai-creation-studio/AICreationStudio', () => ({
+  AICreationStudio: () => {
+    const Studio = mocks.studio;
+    return Studio ? <Studio /> : <main>Studio route</main>;
+  },
+}));
+vi.mock('../../../src/pages/ai-creation-studio/useAIGeneration', () => ({
+  useAIGeneration: () => ({
+    state: {
+      status: 'complete', currentField: null, completedFields: ['name', 'description', 'first_mes', 'mes_example'],
+      generatedData: { name: 'Studio card', description: 'Generated description' },
+      generatedReasoning: {}, descriptionBasis: {}, error: null, failedField: null,
+    },
+    isConfigured: true, isLoading: false, enabledFields: {},
+    start: vi.fn(), abort: vi.fn(), retryField: vi.fn(), regenerateField: vi.fn(), continueGeneration: vi.fn(),
+    reloadConfig: vi.fn(), updateGeneratedField: vi.fn(), reset: vi.fn(), setCardTargetLanguage: vi.fn(),
+  }),
+}));
 
 const character: Character = {
   id: 'other-card', name: 'Other card', data: { spec: { ...emptyCharacterSpec(), name: 'Other card' } },
@@ -81,6 +100,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  mocks.studio = undefined;
   vi.mocked(observeDexie).mockReset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -92,7 +112,7 @@ function resolveAttachment(link: CharacterLorebookAttachments, lorebook: VaultLo
   return attachment ? [{ lorebookId: attachment.lorebookId, attachment, lorebook: structuredClone(lorebook), missing: false }] : [];
 }
 
-async function mountCard(linked = false, includeSecondBook = false, extraCards: Character[] = []) {
+async function mountCard(linked = false, includeSecondBook = false, extraCards: Character[] = [], options: { checklist?: boolean; router?: 'hash' } = {}) {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const rect = document.createElement('div').getBoundingClientRect();
@@ -104,7 +124,7 @@ async function mountCard(linked = false, includeSecondBook = false, extraCards: 
   const prefs = {
     ...DEFAULT_CHARACTER_VAULT_SETTINGS, id: 'app-settings' as const,
     hiddenSections: [], ui: {
-      ...DEFAULT_CHARACTER_VAULT_SETTINGS.ui, exportChecklist:false,
+      ...DEFAULT_CHARACTER_VAULT_SETTINGS.ui, exportChecklist: options.checklist ?? false,
       spellcheck: { enabled: false, language: 'en', customWords: [], ignoredWords: [] },
     },
   };
@@ -169,7 +189,8 @@ async function mountCard(linked = false, includeSecondBook = false, extraCards: 
   const setBook=vi.spyOn(characterDb,'updateCharacter');
   localStorage.setItem('characterVaultActiveTab', 'characters');
   vi.mocked(characterDb.getAllCharacterListItems).mockImplementation(async () => [stored, ...extraCards].map(toCharacterListItem));
-  const { container } = render(<MemoryRouter><App /></MemoryRouter>);
+  const Router = options.router === 'hash' ? HashRouter : MemoryRouter;
+  const { container } = render(<Router><App />{options.router === 'hash' && <TestLocation />}</Router>);
   const open = await screen.findByRole('heading', { name: stored.name });
   await act(async () => fireEvent.click(open));
   return { container, setSpec, setBook, read: () => stored, vault:()=>vault, link:()=>link, second, deleteSecond: () => { secondExists = false; } };
@@ -2494,4 +2515,789 @@ it.each(['tile', 'Activity'] as const)('keeps the later vault-open request from 
   }
   expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
   expect(mark.mock.calls.map(([id]) => id)).toEqual([second.id]);
+});
+
+function TestLocation() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="test-location">{pathname}{search}</output>;
+}
+
+function hold() {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return { gate, release };
+}
+
+it.each(['unchanged', 'updated revision', 'list refresh after replacement'] as const)('Open card from a displayed export checklist (%s)', async scenario => {
+  const observe = vi.mocked(observeDexie);
+  let publishLists: Array<() => Promise<unknown>> = [];
+  observe.mockImplementation((query: () => unknown) => ({
+    subscribe: ({ next }: { next: (value: unknown) => void }) => {
+      const publish = async () => next(await query());
+      publishLists.push(publish);
+      return { unsubscribe: () => { publishLists = publishLists.filter(fn => fn !== publish); } };
+    },
+  }) as ReturnType<typeof observeDexie>);
+  const { read } = await mountCard(false, false, [], { checklist: true });
+  await press(screen.getByTitle('Back to characters'));
+  await press(await screen.findByRole('button', { name: 'Export Other card' }));
+  await press(await screen.findByRole('menuitem', { name: 'Export JSON' }));
+  const dialog = screen.getByRole('alertdialog', { name: 'Before you export Other card' });
+  const mark = vi.mocked(characterDb.updateLastOpened).mockClear();
+  if (scenario !== 'unchanged') {
+    const previous = read();
+    const replaced = scenario === 'list refresh after replacement';
+    const name = replaced ? 'Replacement card' : 'Updated card';
+    await act(async () => {
+      await characterDb.characters.put({
+        ...previous, name, createdAt: replaced ? 'new incarnation' : previous.createdAt,
+        updatedAt: 'new revision', data: { ...previous.data, spec: { ...previous.data.spec, name } },
+      });
+      await Promise.all(publishLists.map(publish => publish()));
+    });
+    expect(screen.getByRole('heading', { name })).toBeTruthy();
+    expect(dialog).toBeTruthy();
+  }
+  await press(within(dialog).getByRole('button', { name: 'Open card' }));
+  if (scenario === 'list refresh after replacement') {
+    expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+    expect(mark).not.toHaveBeenCalled();
+    expect(showEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'error', message: 'The linked character changed. Try again.',
+    }));
+  } else {
+    expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', read().name);
+    expect(mark).toHaveBeenCalledOnce();
+  }
+});
+
+it.each(['initial navigation', 'initial navigation in StrictMode', 'same route while open'] as const)(
+  'character direct link (%s)', async scenario => {
+    const savedURL = window.location.href;
+    const target = { ...character, id: 'direct-card', name: 'Direct card', data: { spec: { ...emptyCharacterSpec(), name: 'Direct card' } } };
+    window.history.replaceState({}, '', '/#/');
+    try {
+      await mountCard(false, false, [target], { router: 'hash' });
+      await press(screen.getByTitle('Back to characters'));
+      const get = vi.mocked(characterDb.getCharacter).getMockImplementation()!;
+      vi.mocked(characterDb.getCharacter).mockImplementation(async id => id === target.id ? structuredClone(target) : get(id));
+      const mark = vi.mocked(characterDb.updateLastOpened).mockClear();
+      const destination = `/?char=${target.id}`;
+      if (scenario !== 'same route while open') {
+        await act(async () => cleanup());
+        window.history.replaceState({}, '', '/#' + destination);
+        const app = <HashRouter><App /><TestLocation /></HashRouter>;
+        render(scenario === 'initial navigation' ? app : <StrictMode>{app}</StrictMode>);
+        expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', target.name);
+        expect(mark).toHaveBeenCalledExactlyOnceWith(target.id);
+      } else {
+        await act(async () => { window.location.hash = '#' + destination; });
+        expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', target.name);
+        expect(mark).toHaveBeenCalledExactlyOnceWith(target.id);
+      }
+      await waitFor(() => expect(screen.getByTestId('test-location').textContent).toBe('/'));
+    } finally {
+      window.history.replaceState({}, '', savedURL);
+    }
+  },
+);
+
+it.each(['unchanged', 'later Activity'] as const)('vault opening metadata when post-commit refresh is held (%s)', async scenario => {
+  if (scenario === 'later Activity') mocks.rows = [{
+    ...mocks.row, ownerType: 'lorebook', ownerId: 'second-book', ownerName: 'Second book',
+  }];
+  const { vault, second } = await mountCard(true, true);
+  await press(screen.getByTitle('Back to characters'));
+  await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+  const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+  const history: string[] = [];
+  vi.spyOn(characterDb, 'getLorebookSnapshotMetadata').mockResolvedValue([]);
+  vi.spyOn(characterDb, 'createLorebookSnapshot').mockImplementation(async input => {
+    history.push(input.lorebookId);
+    return { ...input, id: 'open-snapshot-' + input.lorebookId, createdAt: 'fixture' };
+  });
+  const baselines = vi.spyOn(lorebookSnapshotService, 'openWithBaseline');
+  const opened = new Map<string, string>();
+  const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockImplementation(async id => {
+    opened.set(id, 'opened');
+    return 'opened';
+  });
+  const list = vi.mocked(characterDb.getAllLorebookListItems).getMockImplementation()!;
+  const holdRefresh = hold();
+  const refresh = vi.mocked(characterDb.getAllLorebookListItems).mockImplementationOnce(async () => {
+    await holdRefresh.gate;
+    return list();
+  });
+  try {
+    await press(await screen.findByRole('heading', { name: vault().name }));
+    await waitFor(() => expect(stamp).toHaveBeenCalledWith(vault().id));
+    expect(refresh).toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', vault().name);
+    if (scenario === 'later Activity') {
+      await press(screen.getByRole('button', { name: 'Chat activity' }));
+      await press(within(screen.getByRole('region', { name: 'Chat activity' })).getByRole('button', { name: /Second book · Orion/ }));
+    }
+  } finally {
+    await act(async () => holdRefresh.release());
+  }
+  const displayed = await screen.findByRole('textbox', { name: 'Lorebook name' });
+  expect(displayed).toHaveProperty('value', scenario === 'unchanged' ? vault().name : second.name);
+  const expected = scenario === 'unchanged' ? [vault().id] : [vault().id, second.id];
+  expect(stamp.mock.calls.map(([id]) => id)).toEqual(expected);
+  expect(baselines.mock.calls.map(([book]) => book.id)).toEqual(expected);
+  expect(history).toEqual(expected);
+  expect([...opened.keys()]).toEqual(expected);
+});
+
+it.each(['unchanged', 'later tile'] as const)('character creation while another open is requested (%s)', async scenario => {
+  const { read } = await mountCard(false);
+  await press(screen.getByTitle('Back to characters'));
+  const held = hold();
+  const originals = vi.mocked(characterDb.getCharacter).getMockImplementation()!;
+  const rows: Character[] = [];
+  vi.mocked(characterDb.getCharacter).mockImplementation(async id => rows.find(row => row.id === id) ?? originals(id));
+  const create = vi.spyOn(characterDb, 'createCharacter').mockImplementation(async input => {
+    if (scenario === 'later tile') await held.gate;
+    const row: Character = { ...character, id: 'new-card', name: input.name,
+      data: { spec: { ...emptyCharacterSpec(), name: input.name } } };
+    rows.push(row);
+    return row;
+  });
+  await press(screen.getAllByRole('button', { name: 'Create' })[0]);
+  const title = screen.getByPlaceholderText('Character name...');
+  fireEvent.change(title, { target: { value: 'New durable card' } });
+  try {
+    await act(async () => fireEvent.submit(title.closest('form')!));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    if (scenario === 'later tile') {
+      await press(screen.getByRole('heading', { name: 'Other card' }));
+      expect(rows).toHaveLength(0);
+    }
+  } finally {
+    await act(async () => held.release());
+  }
+  expect(rows.map(row => row.name)).toEqual(['New durable card']);
+  const name = await screen.findByPlaceholderText('Character name');
+  expect(name).toHaveProperty('value', scenario === 'unchanged' ? 'New durable card' : read().name);
+  if (scenario === 'later tile') expect(showEphemeralToast).not.toHaveBeenCalledWith(expect.objectContaining({
+    type: 'error', title: 'Failed to create character',
+  }));
+});
+
+it('a vault read finishing after navigation to Studio', async () => {
+  const previousURL = window.location.href;
+  window.history.replaceState({}, '', '/#/');
+  try {
+    const { vault } = await mountCard(true, true, [], { router: 'hash' });
+    await press(screen.getByTitle('Back to characters'));
+    await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+    const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+    vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+    const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+    const realRead = lorebookAttachmentService.readVaultDecision.bind(lorebookAttachmentService);
+    const held = hold();
+    const lookup = vi.spyOn(lorebookAttachmentService, 'readVaultDecision').mockImplementationOnce(async (...args) => {
+      const book = await realRead(...args);
+      await held.gate;
+      return book;
+    });
+    try {
+      await press(await screen.findByRole('heading', { name: vault().name }));
+      await waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+      const studio = document.querySelector<HTMLAnchorElement>('a[href="#/ai-create"]')!;
+      expect(studio).toBeTruthy();
+      await act(async () => { window.location.hash = studio.hash; });
+      expect(await screen.findByText('Studio route')).toBeTruthy();
+      expect(stamp).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => held.release());
+    }
+    expect(stamp).not.toHaveBeenCalled();
+    expect(screen.getByText('Studio route')).toBeTruthy();
+    await act(async () => { window.location.hash = '#/'; });
+    expect(await screen.findByRole('heading', { name: vault().name })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Lorebook name' })).toBeNull();
+  } finally {
+    window.history.replaceState({}, '', previousURL);
+  }
+});
+
+it.each(['current', 'superseded'] as const)('reports legacy tile lookup errors for a %s request', async timing => {
+  const { vault, second } = await mountCard(true, true);
+  await press(screen.getByTitle('Back to characters'));
+  await act(async () => cleanup());
+  localStorage.setItem('characterVaultActiveTab', 'lorebooks');
+  const currentList = vi.mocked(characterDb.getAllLorebookListItems).getMockImplementation()!;
+  vi.mocked(characterDb.getAllLorebookListItems).mockImplementation(async () => (await currentList()).map(row =>
+    row.id === vault().id ? { ...row, createdAt: undefined } : row));
+  const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+  vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+  const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+  render(<MemoryRouter><App /></MemoryRouter>);
+  const held = hold();
+  const lookup = vi.spyOn(lorebookAttachmentService, 'readVaultDecision').mockImplementationOnce(async () => {
+    await held.gate;
+    throw new Error('Old tile read failed');
+  });
+  vi.mocked(showEphemeralToast).mockClear();
+  try {
+    await press(await screen.findByRole('heading', { name: vault().name }));
+    await waitFor(() => expect(lookup).toHaveBeenCalledWith(vault().id, { updatedAt: vault().updatedAt }));
+    if (timing === 'superseded') {
+      await press(screen.getByRole('heading', { name: second.name }));
+      expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+    }
+  } finally {
+    await act(async () => held.release());
+  }
+  const error = expect.objectContaining({
+    title: 'Could not open lorebook', message: 'Old tile read failed',
+  });
+  if (timing === 'superseded') {
+    expect(stamp.mock.calls.map(([id]) => id)).toEqual([second.id]);
+    expect(showEphemeralToast).not.toHaveBeenCalledWith(error);
+  } else {
+    expect(stamp).not.toHaveBeenCalled();
+    expect(showEphemeralToast).toHaveBeenCalledWith(error);
+    await press(await screen.findByRole('button', { name: 'Retry' }));
+    expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', vault().name);
+    expect(stamp.mock.calls.map(([id]) => id)).toEqual([vault().id]);
+  }
+});
+
+it.each(['available', 'unavailable in the library', 'temporarily unavailable after leaving the library', 'capture expires before Retry'] as const)(
+  'keeps Review linked copies available (%s)', async timing => {
+    const { container, read, vault, link, second } = await mountCard(true, true);
+    await press(screen.getAllByRole('button', { name: 'Lorebook' })[0]);
+    vi.spyOn(characterDb, 'updateLorebook').mockRejectedValueOnce(new Error('Temporary vault write failure'));
+    const cardBody = 'An independent card body';
+    const vaultBody = 'An independent vault body';
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: cardBody } }));
+    await press(screen.getByTitle('Back to characters'));
+    expect(link().pendingEmbeddedSync).toBeDefined();
+    await act(async () => cleanup());
+    vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+    const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+    vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+    await lorebookAttachmentService.stageVaultCopy(vault().id, { book: {
+      ...vault().book, entries: vault().book.entries.map(entry => ({ ...entry, content: vaultBody })),
+    } });
+    vi.mocked(showEphemeralToast).mockClear();
+    localStorage.setItem('characterVaultActiveTab', 'lorebooks');
+    const download = vi.spyOn(downloads, 'downloadBlob').mockImplementation(() => {});
+    render(<MemoryRouter><App /></MemoryRouter>);
+    await screen.findByRole('heading', { name: vault().name });
+    await press(screen.getAllByTitle('Export')[0]);
+    await waitFor(() => expect(download).toHaveBeenCalledOnce());
+    const review = vi.mocked(showEphemeralToast).mock.calls.find(([details]) =>
+      details.action?.label === 'Review linked copies')?.[0].action;
+    expect(review).toBeDefined();
+    if (timing !== 'unavailable in the library') {
+      await press(screen.getByRole('heading', { name: second.name }));
+      expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+    }
+    vi.mocked(showEphemeralToast).mockClear();
+    if (timing !== 'available') {
+      vi.spyOn(lorebookAttachmentService, 'readEmbeddedDecision').mockRejectedValueOnce(new Error('Temporary review read failure'));
+    }
+    await act(async () => review!.onClick());
+    if (timing === 'available') {
+      expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', vault().name);
+      expect(screen.getByRole('button', { name: 'Replace vault book' })).toBeTruthy();
+    } else {
+      if (timing === 'unavailable in the library') {
+        expect(screen.queryByRole('textbox', { name: 'Lorebook name' })).toBeNull();
+      } else {
+        expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+      }
+      expect(vi.mocked(showEphemeralToast).mock.lastCall?.[0]).toMatchObject({
+        title: 'Could not open linked lorebook', message: 'Temporary review read failure',
+      });
+      const retry = vi.mocked(showEphemeralToast).mock.lastCall?.[0].action;
+      expect(retry?.label).toBe('Retry');
+      if (timing === 'capture expires before Retry') {
+        await characterDb.characterLorebookAttachments.put({ ...link(), attachmentId: 'a different attachment' });
+      }
+      await act(async () => retry?.onClick());
+      if (timing === 'capture expires before Retry') {
+        expect(vi.mocked(showEphemeralToast).mock.lastCall?.[0].action).toBeUndefined();
+        expect(link().attachmentId).toBe('a different attachment');
+        expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+      } else {
+        expect(screen.getByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', vault().name);
+        expect(screen.getByRole('button', { name: 'Replace vault book' })).toBeTruthy();
+      }
+    }
+    expect(vault().book.entries[0].content).toBe(vaultBody);
+    expect(read().data.characterBook?.entries[0].content).toBe(cardBody);
+  },
+);
+
+it.each(['first attempt', 'Retry'] as const)('Detach recovers a stored linked-sync failure on %s', async timing => {
+  const { container, read, vault, link } = await mountCard(true);
+  await press(screen.getAllByRole('button', { name: 'Lorebook' })[0]);
+  const write = vi.spyOn(characterDb, 'updateLorebook').mockRejectedValueOnce(new Error('One-time linked vault write failure'));
+  const remove = vi.spyOn(characterDb.characterLorebookAttachments, 'delete').mockImplementation(id =>
+    Dexie.Promise.resolve(characterDb.characterLorebookAttachments.put({
+      characterId: id as string, lorebookIds: [], updatedAt: 'detached',
+    }).then(() => undefined)));
+  const original = vault().book.entries[0].content;
+  const body = 'Card editor body saved before delivery fail';
+  const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;
+  act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } }));
+  await screen.findByRole('button', { name: 'Retry linked sync' }, { timeout: 10000 });
+  expect(read().data.characterBook!.entries[0].content).toBe(body);
+  expect(vault().book.entries[0].content).toBe(original);
+  expect(link().pendingEmbeddedSync).toBeDefined();
+  await press((await screen.findAllByRole('button', { name: /^Attached:/ }))[0]);
+  if (timing === 'Retry') write.mockRejectedValueOnce(new Error('One more linked vault write failure'));
+  await press(screen.getByTitle('Detach'));
+  if (timing === 'Retry') {
+    const first = await screen.findByRole('alertdialog', { name: 'Could not detach lorebook' });
+    expect(first.textContent).toContain('One more linked vault write failure');
+    expect(link().pendingEmbeddedSync).toBeDefined();
+    await press(within(first).getByRole('button', { name: 'Retry' }));
+  }
+  expect(write).toHaveBeenCalledTimes(timing === 'Retry' ? 3 : 2);
+  expect(remove).toHaveBeenCalledOnce();
+  expect(link().lorebookIds).toEqual([]);
+  expect(link().pendingEmbeddedSync).toBeUndefined();
+  expect(vault().book.entries[0].content).toBe(body);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry linked sync' })).toBeNull(), { timeout: 10000 });
+});
+
+it.each(['open after saving', 'Activity while saving', 'replaced after saving'] as const)(
+  'Studio saves without an unseen open (%s)', async scenario => {
+    await mountCard();
+    await press(screen.getByTitle('Back to characters'));
+    await act(async () => cleanup());
+    const { AICreationStudio } = await vi.importActual<typeof import('../../../src/pages/ai-creation-studio/AICreationStudio')>(
+      '../../../src/pages/ai-creation-studio/AICreationStudio',
+    );
+    mocks.studio = AICreationStudio;
+    if (scenario === 'Activity while saving') mocks.rows = [mocks.row];
+
+    const held = hold();
+    let stored: Character | undefined;
+    const originals = vi.mocked(characterDb.getCharacter).getMockImplementation()!;
+    vi.mocked(characterDb.getCharacter).mockImplementation(async id =>
+      stored?.id === id ? structuredClone(stored) : originals(id));
+    const create = vi.spyOn(characterDb, 'createCharacter').mockImplementation(async input => {
+      if (scenario === 'Activity while saving') await held.gate;
+      const row: Character = { ...character, id: 'studio-card', name: input.name,
+        data: { spec: { ...emptyCharacterSpec(), name: input.name } } };
+      stored = row;
+      return row;
+    });
+    const stamp = vi.mocked(characterDb.updateLastOpened).mockClear();
+    vi.mocked(showEphemeralToast).mockClear();
+    render(<MemoryRouter initialEntries={['/ai-create']}><App /></MemoryRouter>);
+    try {
+      await press(await screen.findByRole('button', { name: 'Save to Vault' }));
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      if (scenario === 'Activity while saving') {
+        await press(screen.getByRole('button', { name: 'Chat activity' }));
+        await press(within(screen.getByRole('region', { name: 'Chat activity' })).getByRole('button', { name: /Other card · Orion/ }));
+        expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+        expect(stored).toBeUndefined();
+      }
+    } finally {
+      await act(async () => held.release());
+    }
+    expect(stored?.name).toBe('Studio card');
+    expect(showEphemeralToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Could not save to vault' }));
+    if (scenario === 'Activity while saving') {
+      expect(stamp).toHaveBeenCalledExactlyOnceWith(character.id);
+      expect(screen.getByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+      return;
+    }
+    expect(await screen.findByRole('heading', { name: 'Character Saved!' })).toBeTruthy();
+    expect(stamp).not.toHaveBeenCalled();
+    if (scenario === 'replaced after saving') stored = { ...stored!, createdAt: 'replacement incarnation' };
+    await press(screen.getByRole('button', { name: 'Open Character' }));
+    if (scenario === 'replaced after saving') {
+      expect(stamp).not.toHaveBeenCalled();
+      expect(showEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Could not open character', type: 'error' }));
+      expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+    } else {
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', 'Studio card');
+      expect(stamp).toHaveBeenCalledExactlyOnceWith('studio-card');
+    }
+  },
+);
+
+it.each(['tile', 'Activity', 'workspace Back'] as const)('a superseded direct link is consumed without replay on reload (%s)', async winner => {
+  const savedURL = window.location.href;
+  const target: Character = {
+    ...character, id: 'direct-card', name: 'Direct card',
+    data: { spec: { ...emptyCharacterSpec(), name: 'Direct card' } },
+  };
+  window.history.replaceState({}, '', '/#/');
+  if (winner === 'Activity') mocks.rows = [mocks.row];
+  const lookupHeld = hold();
+  try {
+    await mountCard(false, false, [target], { router: 'hash' });
+    if (winner !== 'workspace Back') await press(screen.getByTitle('Back to characters'));
+    const read = vi.mocked(characterDb.getCharacter).getMockImplementation()!;
+    let readStarted = false;
+    vi.mocked(characterDb.getCharacter).mockImplementation(async id => {
+      if (id !== target.id) return read(id);
+      readStarted = true;
+      await lookupHeld.gate;
+      return structuredClone(target);
+    });
+    const mark = vi.mocked(characterDb.updateLastOpened).mockClear();
+    await act(async () => { window.location.hash = '#/?char=' + target.id + '&keep=yes'; });
+    await waitFor(() => expect(readStarted).toBe(true));
+    if (winner === 'tile') {
+      await press(screen.getByRole('heading', { name: character.name }));
+    } else if (winner === 'workspace Back') {
+      await press(screen.getByTitle('Back to characters'));
+    } else {
+      await press(screen.getByRole('button', { name: 'Chat activity' }));
+      await press(within(screen.getByRole('region', { name: 'Chat activity' }))
+        .getByRole('button', { name: /Other card · Orion/ }));
+    }
+    await act(async () => lookupHeld.release());
+    const expectedOpens = winner === 'workspace Back' ? [] : [character.id];
+    if (winner !== 'workspace Back') {
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', character.name);
+      await press(screen.getByTitle('Back to characters'));
+    }
+    expect(mark.mock.calls.map(([id]) => id)).toEqual(expectedOpens);
+    expect(screen.getByTestId('test-location').textContent).toBe('/?keep=yes');
+    if (winner === 'Activity') expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(mocks.row);
+    expect(screen.getByRole('heading', { name: character.name })).toBeTruthy();
+    expect(window.location.hash).toBe('#/?keep=yes');
+    await act(async () => cleanup());
+    render(<HashRouter><App /><TestLocation /></HashRouter>);
+    expect(await screen.findByRole('heading', { name: target.name })).toBeTruthy();
+    expect(mark.mock.calls.map(([id]) => id)).toEqual(expectedOpens);
+    expect(screen.getByTestId('test-location').textContent).toBe('/?keep=yes');
+  } finally {
+    lookupHeld.release();
+    window.history.replaceState({}, '', savedURL);
+  }
+});
+
+it.each(['ordinary open', 'linked open', 'create'] as const)(
+  'a late vault refresh preserves the live deletion (%s)', async operation => {
+    const observe = vi.mocked(observeDexie);
+    const publish = new Set<() => Promise<void>>();
+    observe.mockImplementation((query: () => unknown) => ({
+      subscribe: ({ next }: { next: (value: unknown) => void }) => {
+        const emit = async () => next(await query());
+        publish.add(emit);
+        return { unsubscribe: () => publish.delete(emit) };
+      },
+    }) as unknown as ReturnType<typeof observeDexie>);
+    const { vault, second, deleteSecond } = await mountCard(true, true);
+    if (operation !== 'linked open') {
+      await press(screen.getByTitle('Back to characters'));
+      await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+      expect(screen.getByRole('heading', { name: second.name })).toBeTruthy();
+    }
+    const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+    vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+    const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+    const created = { ...vault(), id: 'new-book', name: 'New book' };
+    if (operation === 'create') {
+      vi.spyOn(characterDb, 'createLorebook').mockResolvedValue(created);
+      vi.spyOn(lorebookSnapshotService, 'createFromLorebook').mockResolvedValue(null);
+      const read = vi.mocked(characterDb.getLorebook).getMockImplementation()!;
+      vi.mocked(characterDb.getLorebook).mockImplementation(id => id === created.id ? Promise.resolve(created) : read(id));
+    }
+    const oldRefresh = hold();
+    const list = vi.mocked(characterDb.getAllLorebookListItems).getMockImplementation()!;
+    let capturedList: Awaited<ReturnType<typeof characterDb.getAllLorebookListItems>> | undefined;
+    vi.mocked(characterDb.getAllLorebookListItems).mockImplementationOnce(async () => {
+      capturedList = await list();
+      await oldRefresh.gate;
+      return capturedList;
+    });
+    try {
+      if (operation === 'linked open') {
+        await press(screen.getAllByRole('button', { name: 'Lorebook' })[0]);
+        await press((await screen.findAllByRole('button', { name: 'Attached: Embedded' }))[0]);
+        await press(screen.getByRole('button', { name: 'Open in vault' }));
+      } else if (operation === 'create') {
+        await press(screen.getAllByRole('button', { name: 'New Lorebook' })[0]);
+        fireEvent.change(screen.getByPlaceholderText('Lorebook name...'), { target: { value: created.name } });
+        await press(screen.getByRole('button', { name: 'Create' }));
+      } else {
+        await press(screen.getByRole('heading', { name: vault().name }));
+      }
+      const opened = operation === 'create' ? created : vault();
+      expect(await screen.findByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', opened.name);
+      await waitFor(() => expect(capturedList?.some(item => item.id === second.id)).toBe(true));
+      deleteSecond();
+      expect(await characterDb.getLorebook(second.id)).toBeUndefined();
+      await act(async () => { await Promise.all([...publish].map(emit => emit())); });
+      await press(screen.getByTitle('Back to vault'));
+      const tab = await screen.findByRole('button', { name: /^Lorebooks/ });
+      if (!screen.queryByRole('heading', { name: vault().name })) await press(tab);
+      await screen.findByRole('heading', { name: vault().name });
+      expect(screen.queryByRole('heading', { name: second.name })).toBeNull();
+    } finally {
+      await act(async () => oldRefresh.release());
+    }
+    expect(screen.queryByRole('heading', { name: second.name })).toBeNull();
+    expect(stamp.mock.calls.map(([id]) => id)).toEqual(operation === 'create' ? [] : [vault().id]);
+    expect(await characterDb.getLorebook(second.id)).toBeUndefined();
+  },
+);
+
+it.each(['current', 'superseded by Activity'] as const)('linked creation preflight presents a rejection (%s)', async timing => {
+  mocks.rows = [{ ...mocks.row, ownerType: 'lorebook', ownerId: 'second-book', ownerName: 'Second book' }];
+  const { read, link, second } = await mountCard(true, true);
+  await act(async () => characterDb.characterLorebookAttachments.put({ ...link(), lorebookIds: [] }));
+  vi.mocked(useLiveQuery).mockReturnValue(undefined);
+  const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+  vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+  const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+  const create = vi.spyOn(characterDb, 'createLorebook');
+  const held = hold();
+  const capture = vi.spyOn(lorebookAttachmentService, 'prepareCharacterDecision').mockImplementationOnce(async () => {
+    await held.gate;
+    throw new Error('Held embedded-book read failed');
+  });
+  await press(screen.getAllByRole('button', { name: 'Lorebook' })[0]);
+  await press((await screen.findAllByRole('button', { name: 'Attach lorebook' }))[0]);
+  try {
+    await press(screen.getByRole('button', { name: 'Open in vault' }));
+    await waitFor(() => expect(capture).toHaveBeenCalledOnce());
+    if (timing === 'superseded by Activity') {
+      await press(screen.getByRole('button', { name: 'Chat activity' }));
+      await press(within(screen.getByRole('region', { name: 'Chat activity' }))
+        .getByRole('button', { name: /Second book · Orion/ }));
+      expect(await screen.findByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+      expect(mocks.dismiss).toHaveBeenCalledOnce();
+    }
+  } finally {
+    await act(async () => held.release());
+  }
+  const failure = expect.objectContaining({
+    type: 'error', title: 'Could not create vault lorebook', message: 'Held embedded-book read failed',
+  });
+  if (timing === 'current') {
+    const retry = await screen.findByRole('alertdialog', { name: 'Could not create vault lorebook' });
+    expect(retry.textContent).toContain('Held embedded-book read failed');
+    await press(within(retry).getByRole('button', { name: 'Retry' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Open in the lorebook vault editor?' });
+    await press(within(confirm).getByRole('button', { name: 'Cancel' }));
+  } else {
+    expect(showEphemeralToast).not.toHaveBeenCalledWith(failure);
+    expect(screen.queryByRole('alertdialog', { name: 'Could not create vault lorebook' })).toBeNull();
+  }
+  expect(create).not.toHaveBeenCalled();
+  expect(link().lorebookIds).toEqual([]);
+  expect(read().data.characterBook!.entries[0].content).toBe('Original embedded body');
+  expect(stamp.mock.calls.map(([id]) => id)).toEqual(timing === 'current' ? [] : [second.id]);
+});
+
+it.each(['unchanged', 'replaced after selection', 'replacement picker with a legacy target'] as const)(
+  'the attachment picker validates the displayed selection (%s)', async timing => {
+    const { vault, link, second } = await mountCard(true, true);
+    const replacing = timing === 'replacement picker with a legacy target';
+    if (replacing) {
+      const list = vi.mocked(characterDb.getAllLorebookListItems).getMockImplementation()!;
+      vi.mocked(characterDb.getAllLorebookListItems).mockImplementation(async () =>
+        (await list()).map(item => item.id === second.id ? { ...item, createdAt: undefined } : item));
+      await press(screen.getByTitle('Back to characters'));
+      await act(async () => cleanup());
+      render(<MemoryRouter><App /></MemoryRouter>);
+      await press(await screen.findByRole('heading', { name: character.name }));
+    } else {
+      await act(async () => characterDb.characterLorebookAttachments.put({ ...link(), lorebookIds: [] }));
+      vi.mocked(useLiveQuery).mockReturnValue(undefined);
+    }
+    vi.spyOn(characterDb.characterLorebookAttachments, 'get').mockImplementation(() =>
+      Dexie.Promise.resolve(structuredClone(link())));
+    let selected: VaultLorebook;
+    const prepare = lorebookAttachmentService.prepareLinkedDecision.bind(lorebookAttachmentService);
+    vi.spyOn(lorebookAttachmentService, 'prepareLinkedDecision').mockImplementationOnce(async (...args) => {
+      if (timing !== 'unchanged') {
+        second.createdAt = '2026-07-20T12:00:00.000Z';
+        second.updatedAt = second.createdAt;
+        second.name = 'Replacement lorebook';
+        second.book = { ...second.book, name: second.name };
+      }
+      const captured = await prepare(...args);
+      selected = captured.source;
+      return captured;
+    });
+    const before = second.createdAt;
+    vi.mocked(showEphemeralToast).mockClear();
+    await press(screen.getAllByRole('button', { name: 'Lorebook' })[0]);
+    await press((await screen.findAllByRole('button', { name: replacing ? 'Attached: Embedded' : 'Attach lorebook' }))[0]);
+    await press(screen.getByRole('button', { name: replacing ? 'Replace' : 'Attach' }));
+    await press(screen.getByRole('button', { name: /Second book/ }));
+    if (timing !== 'unchanged') {
+      expect(link().lorebookIds).toEqual(replacing ? [vault().id] : []);
+      expect(showEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'error', title: 'Could not prepare lorebook attachment',
+      }));
+      return;
+    }
+    const copy = await screen.findByRole('alertdialog', { name: 'Copy 1 entry?' });
+    await press(within(copy).getByRole('button', { name: 'Cancel' }));
+    expect(link().lorebookIds).toEqual([second.id]);
+    expect(selected!.createdAt).toBe(before);
+    expect(selected!.name).toBe('Second book');
+    expect(vi.mocked(showEphemeralToast).mock.calls.filter(([details]) => details.type === 'error')).toHaveLength(0);
+  },
+);
+
+it.each(['saved card unchanged', 'saved card replaced'] as const)(
+  'Studio retains its captured Open Character action after a transient read error (%s)', async timing => {
+    await mountCard();
+    await press(screen.getByTitle('Back to characters'));
+    await act(async () => cleanup());
+    const { AICreationStudio } = await vi.importActual<typeof import('../../../src/pages/ai-creation-studio/AICreationStudio')>(
+      '../../../src/pages/ai-creation-studio/AICreationStudio',
+    );
+    mocks.studio = AICreationStudio;
+    const originals = vi.mocked(characterDb.getCharacter).getMockImplementation()!;
+    let stored: Character | undefined;
+    let failed = false;
+    const read = vi.mocked(characterDb.getCharacter).mockImplementation(async id => {
+      if (stored?.id !== id) return originals(id);
+      if (!failed) {
+        failed = true;
+        throw new Error('Temporary Studio card read failure');
+      }
+      return structuredClone(stored);
+    });
+    const create = vi.spyOn(characterDb, 'createCharacter').mockImplementation(async input => {
+      stored = { ...character, id: 'studio-card', name: input.name,
+        data: { spec: { ...emptyCharacterSpec(), name: input.name } } };
+      return stored;
+    });
+    const stamp = vi.mocked(characterDb.updateLastOpened).mockClear();
+    render(<MemoryRouter initialEntries={['/ai-create']}><App /><TestLocation /></MemoryRouter>);
+    await press(await screen.findByRole('button', { name: 'Save to Vault' }));
+    expect(await screen.findByRole('heading', { name: 'Character Saved!' })).toBeTruthy();
+    expect(stored?.name).toBe('Studio card');
+    expect(stamp).not.toHaveBeenCalled();
+    read.mockClear();
+    vi.mocked(showEphemeralToast).mockClear();
+    await press(screen.getByRole('button', { name: 'Open Character' }));
+    await waitFor(() => expect(screen.getByTestId('test-location').textContent).toBe('/'));
+    expect(read).toHaveBeenCalledExactlyOnceWith('studio-card');
+    expect(stamp).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Open Character' })).toBeNull();
+    expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+    expect(vi.mocked(showEphemeralToast).mock.lastCall?.[0]).toMatchObject({ type: 'error', title: 'Could not open character' });
+    const retry = vi.mocked(showEphemeralToast).mock.lastCall?.[0].action;
+    expect(retry?.label).toBe('Retry');
+    if (timing === 'saved card replaced') {
+      stored = { ...stored!, createdAt: '2026-07-20T12:00:00.000Z', name: 'Replacement card' };
+    }
+    await act(async () => { retry!.onClick(); });
+    if (timing === 'saved card unchanged') {
+      expect(await screen.findByPlaceholderText('Character name')).toHaveProperty('value', 'Studio card');
+      expect(stamp).toHaveBeenCalledExactlyOnceWith('studio-card');
+    } else {
+      expect(stamp).not.toHaveBeenCalled();
+      expect(screen.queryByPlaceholderText('Character name')).toBeNull();
+      expect(vi.mocked(showEphemeralToast).mock.lastCall?.[0]).toMatchObject({
+        type: 'error', message: 'The linked character changed. Try again.', action: undefined,
+      });
+    }
+    expect(create).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ['Export', 'unchanged legacy row'], ['Export', 'replaced legacy row'], ['Export', 'replaced current row'],
+  ['Duplicate', 'replaced legacy row'], ['Delete', 'replaced legacy row'],
+] as const)('list %s validates the selected vault source (%s)', async (operation, timing) => {
+    const observe = vi.mocked(observeDexie);
+    const publish = new Set<() => Promise<void>>();
+    observe.mockImplementation((query: () => unknown) => ({
+      subscribe: ({ next }: { next: (value: unknown) => void }) => {
+        const emit = async () => next(await query());
+        publish.add(emit);
+        return { unsubscribe: () => publish.delete(emit) };
+      },
+    }) as unknown as ReturnType<typeof observeDexie>);
+    const { vault, second } = await mountCard(true, true);
+    const list = vi.mocked(characterDb.getAllLorebookListItems).getMockImplementation()!;
+    if (timing !== 'replaced current row') {
+      vi.mocked(characterDb.getAllLorebookListItems).mockImplementation(async () =>
+        (await list()).map(item => item.id === second.id ? { ...item, createdAt: undefined } : item));
+    }
+    await act(async () => { await Promise.all([...publish].map(emit => emit())); });
+    await press(screen.getByTitle('Back to characters'));
+    await press(await screen.findByRole('button', { name: /^Lorebooks/ }));
+    const tile = await screen.findByRole('heading', { name: second.name });
+    const button = tile.closest('article')!.querySelector<HTMLButtonElement>(`button[title="${operation}"]`)!;
+    const originalName = second.name;
+    const replacementName = 'New incarnation in storage';
+    const download = vi.spyOn(downloads, 'downloadBlob').mockImplementation(() => {});
+    const duplicate = vi.spyOn(characterDb, 'duplicateLorebook');
+    const remove = vi.spyOn(characterDb, 'deleteLorebook');
+    const read = lorebookAttachmentService.readVaultDecision.bind(lorebookAttachmentService);
+    if (timing !== 'unchanged legacy row') {
+      vi.spyOn(lorebookAttachmentService, 'readVaultDecision').mockImplementationOnce(async (...args) => {
+        second.name = replacementName;
+        second.createdAt = '2026-07-20T12:00:00.000Z';
+        second.updatedAt = second.createdAt;
+        second.book = {
+          ...second.book, name: replacementName,
+          entries: second.book.entries.map(entry => ({ ...entry, content: 'Replacement vault bytes' })),
+        };
+        return read(...args);
+      });
+    }
+    vi.mocked(showEphemeralToast).mockClear();
+    await press(button);
+    if (timing !== 'unchanged legacy row') {
+      expect(download).not.toHaveBeenCalled();
+      expect(showEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'error', title: { Export: 'Could not export lorebook', Duplicate: 'Failed to copy lorebook', Delete: 'Delete failed' }[operation],
+      }));
+      expect(duplicate).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alertdialog', { name: /Delete lorebook/ })).toBeNull();
+    } else {
+      expect(download).toHaveBeenCalledOnce();
+      const payload = JSON.parse(await download.mock.lastCall![0].text());
+      expect(payload.originalData.name).toBe(originalName);
+      expect(payload.entries['0'].content).toBe(vault().book.entries[0].content);
+    }
+  },
+);
+
+it('a vault direct-link Retry keeps the captured incarnation and other parameters', async () => {
+  const savedURL = window.location.href;
+  window.history.replaceState({}, '', '/#/');
+  try {
+    const { second } = await mountCard(true, true, [], { router: 'hash' });
+    await press(screen.getByTitle('Back to characters'));
+    const read = vi.mocked(characterDb.getLorebook).getMockImplementation()!;
+    let attempts = 0;
+    vi.mocked(characterDb.getLorebook).mockImplementation(async id => {
+      if (id === second.id && attempts++ === 0) throw new Error('Temporary book read failure');
+      return read(id);
+    });
+    const { lorebookSnapshotService } = await import('../../../src/services/LorebookSnapshotService');
+    vi.spyOn(lorebookSnapshotService, 'openWithBaseline').mockImplementation(async book => book);
+    const stamp = vi.spyOn(characterDb, 'updateLorebookLastOpened').mockResolvedValue('opened');
+    const selection = new URLSearchParams({ lorebook: second.id, lorebookCreatedAt: second.createdAt, keep: 'vault' });
+    await act(async () => { window.location.hash = '#/?' + selection.toString(); });
+    await waitFor(() => expect(vi.mocked(showEphemeralToast).mock.lastCall?.[0]).toMatchObject({
+      title: 'Could not open lorebook', action: { label: 'Retry' },
+    }));
+    expect(window.location.hash).toBe('#/?keep=vault');
+    expect(stamp).not.toHaveBeenCalled();
+    const retry = vi.mocked(showEphemeralToast).mock.lastCall![0].action!;
+    await act(async () => { retry.onClick(); });
+    expect(await screen.findByRole('textbox', { name: 'Lorebook name' })).toHaveProperty('value', second.name);
+    expect(stamp).toHaveBeenCalledExactlyOnceWith(second.id);
+    expect(window.location.hash).toBe('#/?keep=vault');
+  } finally {
+    window.history.replaceState({}, '', savedURL);
+  }
 });

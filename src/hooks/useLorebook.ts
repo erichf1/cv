@@ -3,7 +3,10 @@
  */
 
 import { liveQuery } from 'dexie';
-import { beginChatEditorOpen, cancelChatOwner, completeChatEditorHandoff, releaseChatEditors, type ChatEditorOpenRequest } from '../utils/chatSessionFlush';
+import {
+  beginChatEditorOpen, cancelChatOwner, ChatEditorHandoffSuperseded, completeChatEditorHandoff, releaseChatEditors,
+  type ChatEditorOpenRequest,
+} from '../utils/chatSessionFlush';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type {
   CreateVaultLorebookInput,
@@ -25,6 +28,10 @@ import {
   registerLorebookPayloadDrop,
 } from '../utils/workspaceExclusive';
 
+import { useLibraryList } from './useLibraryList';
+
+const readLorebookList = () => lorebookService.listItems();
+
 interface LorebookResult {
   lorebookListItems: LorebookListItem[];
   currentLorebook: VaultLorebook | null;
@@ -35,7 +42,7 @@ interface LorebookResult {
 
 export type LorebookOpenOptions = (
   { linkedDecision: EmbeddedBookReplacementDecision; reconcile?: boolean } | { createdAt?: string }
-) & { request?: ChatEditorOpenRequest };
+) & { request?: ChatEditorOpenRequest; onSelect?: (createdAt: string) => void };
 
 export interface VaultDeletionDecision {
   vault: VaultBookRevision;
@@ -43,15 +50,15 @@ export interface VaultDeletionDecision {
   name: string;
 }
 
-export async function captureListLorebook(id: string, createdAt?: string): Promise<VaultBookRevision> {
+export async function captureListLorebook(id: string, expected?: Partial<VaultBookRevision>): Promise<VaultBookRevision> {
   await releaseChatEditors();
-  return captureVaultRevision(await lorebookAttachmentService.readVaultDecision(id, { createdAt }));
+  return captureVaultRevision(await lorebookAttachmentService.readVaultDecision(id, expected));
 }
 
-export async function prepareVaultDeletion(id: string, createdAt?: string): Promise<VaultDeletionDecision> {
+export async function prepareVaultDeletion(id: string, expected?: Partial<VaultBookRevision>): Promise<VaultDeletionDecision> {
   await releaseChatEditors();
   return runLinkedLorebookTransaction(async () => {
-    const { book } = await lorebookAttachmentService.prepareVaultSource(id, { createdAt });
+    const { book } = await lorebookAttachmentService.prepareVaultSource(id, expected);
     return { vault: captureVaultRevision(book), linked: await lorebookAttachmentService.readVaultLinkedDecisions(id), name: book.name };
   });
 }
@@ -61,8 +68,9 @@ async function openPreparedLorebook(book: VaultLorebook, request: ChatEditorOpen
   const prepared = await lorebookSnapshotService.openWithBaseline(book);
   request.assertCurrent();
   const lastOpenedAt = await lorebookService.markOpened(prepared.id);
+  const live = await lorebookAttachmentService.readVaultDecision(prepared.id, captureVaultRevision(prepared));
   request.assertCurrent();
-  return { ...prepared, lastOpenedAt };
+  return { ...live, lastOpenedAt };
 }
 
 export interface LorebookOperations {
@@ -81,13 +89,13 @@ export interface LorebookOperations {
 
 export function useLorebook(): [LorebookResult, LorebookOperations] {
   const { t } = useLocale();
-  const [lorebookListItems, setLorebookListItems] = useState<LorebookListItem[]>([]);
   const [currentLorebookId, setCurrentLorebookId] = useState<string | null>(null);
   const [currentLorebook, setCurrentLorebook] = useState<VaultLorebook | null>(null);
   const openId = useRef<string | null>(null);
   const [pendingReplacement, setPendingReplacement] = useState<VaultBookReplacementDecision | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [lorebookListItems, refreshLorebooks] = useLibraryList(readLorebookList, setError, 'Failed to refresh lorebooks');
 
   /** Clear open vault lorebook from memory (used by character open and local close). */
   const dropLorebookPayload = useCallback(() => {
@@ -98,15 +106,6 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
   }, []);
 
   useEffect(() => registerLorebookPayloadDrop(dropLorebookPayload), [dropLorebookPayload]);
-
-  const refreshLorebooks = useCallback(async () => {
-    try {
-      const items = await lorebookService.listItems();
-      setLorebookListItems(items);
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error('Failed to refresh lorebooks'));
-    }
-  }, []);
 
   useEffect(() => {
     async function load() {
@@ -121,14 +120,6 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
     }
     void load();
   }, [refreshLorebooks]);
-
-  useEffect(() => {
-    const subscription = liveQuery(() => lorebookService.listItems()).subscribe({
-      next: setLorebookListItems,
-      error: (reason: Error) => setError(reason),
-    });
-    return () => subscription.unsubscribe();
-  }, []);
 
   useEffect(() => {
     if (!currentLorebookId) return;
@@ -159,15 +150,25 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
 
   const createLorebook = useCallback(async (input: CreateVaultLorebookInput) => {
     const request = beginChatEditorOpen();
-    const { opened } = await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
-      const book = await lorebookService.create(input);
-      request.assertCurrent();
-      await lorebookSnapshotService.createFromLorebook(book, 'open');
-      request.assertCurrent();
-      return { opened: book };
-    }), showOpenedLorebook, { request });
-    await refreshLorebooks();
-    return opened;
+    let created: VaultLorebook | undefined;
+    try {
+      const { opened } = await completeChatEditorHandoff(async () => {
+        created = await runLinkedLorebookTransaction(async () => {
+          const book = await lorebookService.create(input);
+          request.assertCurrent();
+          await lorebookSnapshotService.createFromLorebook(book, 'open');
+          request.assertCurrent();
+          return book;
+        });
+        return { opened: created };
+      }, showOpenedLorebook, { request });
+      void refreshLorebooks();
+      return opened;
+    } catch (error) {
+      if (!created || !(error instanceof ChatEditorHandoffSuperseded)) throw error;
+      void refreshLorebooks();
+      return created;
+    }
   }, [refreshLorebooks, showOpenedLorebook]);
 
   const createAndOpenLinkedLorebook = useCallback(async (
@@ -178,12 +179,13 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
       const created = await lorebookAttachmentService.createAndAttachFromEmbedded(decision);
       return { opened: await openPreparedLorebook(created, request) };
     }), showOpenedLorebook, { flush: 'local', request });
-    await refreshLorebooks();
+    void refreshLorebooks();
   }, [refreshLorebooks, showOpenedLorebook]);
 
   const openLorebook = useCallback(async (id: string, options?: LorebookOpenOptions) => {
     const request = options?.request ?? beginChatEditorOpen();
     try {
+      request.assertCurrent();
       if (options && 'linkedDecision' in options) {
         const { linkedDecision, reconcile } = options;
         const { conflicts } = await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => {
@@ -207,21 +209,20 @@ export function useLorebook(): [LorebookResult, LorebookOperations] {
           message: t('One or more linked characters have different embedded lorebooks. Their edits were preserved.'),
           durationMs: 6000,
         });
-        await refreshLorebooks();
+        void refreshLorebooks();
         return;
       }
       await releaseChatEditors();
       request.assertCurrent();
       const selected = await lorebookAttachmentService.readVaultDecision(id, options);
       request.assertCurrent();
-      await completeChatEditorHandoff(async () => {
-        const opened = await runLinkedLorebookTransaction(async () =>
-          openPreparedLorebook(await lorebookAttachmentService.readVaultDecision(id, { createdAt: selected.createdAt }), request));
-        await refreshLorebooks();
-        request.assertCurrent();
-        const current = await lorebookAttachmentService.readVaultDecision(id, { createdAt: opened.createdAt });
-        return { opened: current };
-      }, showOpenedLorebook, { request });
+      options?.onSelect?.(selected.createdAt);
+      await completeChatEditorHandoff(() => runLinkedLorebookTransaction(async () => ({
+        opened: await openPreparedLorebook(
+          await lorebookAttachmentService.readVaultDecision(id, { createdAt: selected.createdAt }), request,
+        ),
+      })), showOpenedLorebook, { request });
+      void refreshLorebooks();
     } catch (error) {
       request.assertCurrent();
       throw error;

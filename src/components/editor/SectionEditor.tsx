@@ -360,7 +360,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
   const exportEmbeddedLorebook = useCallback(async () => {
     try {
       flushLorebookDraft();
-      const saved = await flushPendingSaves();
+      const saved = await flushPendingSaves('local');
       if (!saved) return;
       const result = await runLinkedLorebookTransaction(async () => {
         const { book, name, conflicts } = await lorebookAttachmentService.prepareCharacterDecision(saved.id, { createdAt: saved.createdAt });
@@ -655,7 +655,7 @@ export function SectionEditor({ section, focusEntry, focusGreeting }: SectionEdi
     const prepareDeleteEmbeddedLorebook = async (): Promise<EmbeddedDraftBase | null> => {
       try {
         flushLorebookDraft();
-        const latest = await flushPendingSaves();
+        const latest = await flushPendingSaves('local');
         if (latest?.id !== currentCharacter.id || latest.createdAt !== currentCharacter.createdAt) {
           throw new EmbeddedBookDecisionExpired('The embedded lorebook changed. Review the current book before continuing.');
         }

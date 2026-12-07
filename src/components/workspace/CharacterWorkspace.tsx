@@ -547,7 +547,7 @@ function CharacterHeader({
   const handleExport = async (format: ExportFormat, confirmation?: NonNullable<typeof exportCheck>) => {
     try {
       flushLorebookDraft();
-      await flushPendingSaves();
+      await flushPendingSaves('local');
       const { card: character, decision, conflicts } = confirmation
         ? { ...(await lorebookAttachmentService.readEmbeddedDecision(confirmation.decision)), decision: confirmation.decision, conflicts: [] }
         : await lorebookAttachmentService.prepareCharacterDecision(currentCharacter.id, { createdAt: currentCharacter.createdAt });
@@ -1207,16 +1207,16 @@ function CharacterWorkspaceInner({
       ?? createEmptyCharacterBook(currentCharacter?.name ?? '');
   }, [currentCharacter]);
 
-  const flushEditor = useCallback(async () => {
+  const flushEditor = useCallback(async (mode: 'all' | 'local' = 'all') => {
     flushLorebookDraft();
-    await flushPendingSaves();
+    await flushPendingSaves(mode);
   }, [flushPendingSaves]);
 
   const characterId = currentCharacter?.id;
   const workspaceRef = React.useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!characterId) return;
-    const unregister = registerChatEditor('character', characterId, flushEditor, () => workspaceRef.current);
+    const unregister = registerChatEditor('character', characterId, flushEditor, () => workspaceRef.current, () => flushEditor('local'));
     return () => {
       unregister();
       void flushEditor().catch(console.error);

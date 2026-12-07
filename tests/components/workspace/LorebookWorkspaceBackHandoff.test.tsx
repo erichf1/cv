@@ -271,3 +271,61 @@ it.each((['Scan Depth','Token Budget','Insertion Order','Probability %'] as cons
   expect.soft(saved).toBe(desired);
   expect(reopened).toBe(String(desired));
 });
+
+it.each(['Export SillyTavern JSON', 'Export lorebook to JSON file'] as const)(
+  'standalone export and Back proceed after durable delivery recovery (%s)', async exportTitle => {
+    vi.stubGlobal('Blob', NodeBlob);
+    let card!: Character;
+    let link!: CharacterLorebookAttachments;
+    const save = vi.spyOn(characterDb, 'updateCharacterEmbeddedBook').mockImplementation(async (_id, book) => {
+      card = {
+        ...card, embeddedBookRevision: (card.embeddedBookRevision ?? 0) + 1,
+        data: { ...card.data, characterBook: structuredClone(book) },
+      };
+      return true;
+    }).mockRejectedValueOnce(new DOMException('Temporary copy failure', 'QuotaExceededError'));
+    const { view, read } = await openSource(book => {
+      card = {
+        ...structuredClone(character), name: 'Linked card', embeddedBookRevision: 1,
+        data: { ...character.data, spec: { ...character.data.spec, name: 'Linked card' }, characterBook: structuredClone(book.book) },
+      };
+      link = { characterId: card.id, lorebookIds: [book.id], attachmentId: 'attachment', updatedAt: 'linked' };
+      vi.mocked(characterDb.getAllCharacterListItems).mockImplementation(async () => [toCharacterListItem(card)]);
+      vi.mocked(characterDb.getCharacterIdsLinkedToLorebook).mockResolvedValue([card.id]);
+      vi.spyOn(characterDb, 'getLinkedCharacterIdsByLorebook').mockResolvedValue({ [book.id]: [card.id] });
+      vi.mocked(characterDb.getCharacter).mockImplementation(async () => structuredClone(card));
+      vi.mocked(characterDb.getCharacterLorebookAttachments).mockImplementation(async () => structuredClone(link));
+      vi.spyOn(characterDb.characterLorebookAttachments, 'put').mockImplementation(row => {
+        link = structuredClone(row);
+        return Dexie.Promise.resolve(row.characterId);
+      });
+    });
+    const download = vi.spyOn(downloads, 'downloadBlob').mockImplementation(() => {});
+    const body = 'Delivered after the failed first attempt';
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } });
+      flushLorebookDraft();
+    });
+    await clickButton(screen.getByTitle('Back to vault'));
+    expect(read().book.entries[0].content).toBe(body);
+    expect(card.data.characterBook?.entries[0].content).toBe(sourceRow.content);
+    expect(link.pendingVaultSync).toBeTruthy();
+    expect(save).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Retry linked sync' })).toBeTruthy();
+    await clickButton(screen.getByTitle(exportTitle));
+    expect(download).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+
+    await act(async () => { await lorebookAttachmentService.prepareVaultSource(source.id); });
+    expect(card.data.characterBook?.entries[0].content).toBe(body);
+    expect(link.pendingVaultSync).toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(2);
+    await clickButton(screen.getByTitle(exportTitle));
+    expect(download).toHaveBeenCalledOnce();
+    expect(JSON.parse(await download.mock.lastCall![0].text()).entries['0'].content).toBe(body);
+    expect(screen.queryByRole('button', { name: 'Retry linked sync' })).toBeNull();
+    expect(save).toHaveBeenCalledTimes(2);
+    await clickButton(screen.getByTitle('Back to vault'));
+    expect(await screen.findByRole('heading', { name: source.name })).toBeTruthy();
+  },
+);
